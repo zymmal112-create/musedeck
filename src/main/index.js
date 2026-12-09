@@ -13,6 +13,9 @@ const { AccountWindows, buildUserAgent, isMuseUrl } = require('./windows');
 const { registerIpc } = require('./ipc');
 const { publicState } = require('./view');
 const { createUpdater } = require('./updater');
+const { createQuotaManager } = require('./quota');
+const { createGroupManager } = require('./group');
+const { isExhausted, chooseAutoCandidate } = require('./lib/quota');
 
 const isSmoke = process.argv.includes('--smoke-test');
 const startHidden = process.argv.includes('--hidden');
@@ -46,6 +49,11 @@ let windows = null;
 let dashboard = null;
 let tray = null;
 let updater = null;
+let quota = null;
+let group = null;
+let quotaTimer = null;
+let quotaPersistTimer = null;
+const relayCooldown = new Map();
 let quitting = false;
 let startupNotice = '';
 let trayHintShown = false;
@@ -114,10 +122,30 @@ async function start() {
 
   windows = new AccountWindows({
     getAccount: (id) => findAccount(state, id),
+    getAccounts: () => (state ? state.accounts : []),
     getSettings: () => state.settings,
     onStatus: handleWindowStatus,
+    onWorkspace: broadcastWorkspace,
     logger,
     iconPath: iconPath(),
+  });
+
+  quota = createQuotaManager({
+    windows,
+    getAccount: (id) => findAccount(state, id),
+    onChange: handleQuotaChange,
+    logger,
+  });
+  windows.setOnContents((account, wc) => quota.watch(account, wc));
+
+  group = createGroupManager({
+    windows,
+    getAccount: (id) => findAccount(state, id),
+    ensureOpen: async (id) => {
+      if (!windows.isLive(id)) await openAccountById(id, '', { activate: false });
+    },
+    onProgress: broadcastGroupProgress,
+    logger,
   });
 
   updater = createUpdater({
@@ -141,6 +169,8 @@ async function start() {
     broadcast,
     windows,
     updater,
+    quota,
+    group,
     logger,
     paths,
     dashboard: () => dashboard,
@@ -152,6 +182,9 @@ async function start() {
   app.on('before-quit', () => {
     quitting = true;
     if (updater) updater.stop();
+    if (quota) quota.stop();
+    if (quotaTimer) clearInterval(quotaTimer);
+    if (quotaPersistTimer) clearTimeout(quotaPersistTimer);
     if (windows) windows.destroyAll();
   });
   app.on('window-all-closed', () => {
@@ -162,6 +195,14 @@ async function start() {
   applySettings();
   createDashboard();
   updater.start();
+
+  quotaTimer = setInterval(() => {
+    if (!state || !windows) return;
+    const live = Object.keys(windows.listOpen()).some((id) => windows.isLive(id));
+    if (!live) return;
+    quota.refreshAll().catch(() => {});
+  }, 30 * 60 * 1000);
+  quotaTimer.unref?.();
 
   if (!isSmoke) {
     createTray();
@@ -245,6 +286,65 @@ function broadcastUpdate(status) {
   }
 }
 
+function broadcastWorkspace(payload) {
+  if (!dashboard || dashboard.isDestroyed()) return;
+  try {
+    dashboard.webContents.send('workspace:changed', payload);
+  } catch {
+    // dashboard may be reloading
+  }
+}
+
+function broadcastGroupProgress(payload) {
+  if (!dashboard || dashboard.isDestroyed()) return;
+  try {
+    dashboard.webContents.send('group:progress', payload);
+  } catch {
+    // dashboard may be reloading
+  }
+}
+
+function handleQuotaChange(account, quotaValue, { persist }) {
+  if (!account) return;
+  if (persist) {
+    if (!quotaPersistTimer) {
+      quotaPersistTimer = setTimeout(() => {
+        quotaPersistTimer = null;
+        if (state) persist('quota-updated');
+      }, 1200);
+      quotaPersistTimer.unref?.();
+    }
+  }
+  broadcast('quota');
+  if (isExhausted(quotaValue)) {
+    maybeAutoRelay(account.id, quotaValue).catch((err) => {
+      logger.warn('额度自动接力失败', { id: account.id, error: err.message });
+      showNotice('error', `自动接力失败：${err.message}`);
+    });
+  }
+}
+
+async function maybeAutoRelay(id, quotaValue) {
+  if (!state || !state.settings.autoRelayQuota) return;
+  if (!isExhausted(quotaValue)) return;
+  const live = windows.listOpen();
+  const focused = windows.getActiveId() === id
+    || Object.entries(live).some(([accountId, entry]) => accountId === id && entry.focused);
+  if (!focused) return;
+  const last = relayCooldown.get(id) || 0;
+  if (Date.now() - last < 10 * 60 * 1000) return;
+  relayCooldown.set(id, Date.now());
+  const best = chooseAutoCandidate(state.accounts, id);
+  const source = findAccount(state, id);
+  if (!best) {
+    showNotice('info', `「${source ? source.name : '当前账号'}」额度已用尽，但没有可自动接力的账号`);
+    return;
+  }
+  const url = windows.getUrl(id);
+  await openAccountById(best.id, isMuseUrl(url) ? url : '');
+  showNotice('success', `「${source ? source.name : '当前账号'}」额度已用尽，已切换到「${best.name}」`);
+}
+
 function createDashboard() {
   if (dashboard && !dashboard.isDestroyed()) return dashboard;
   dashboard = new BrowserWindow({
@@ -269,6 +369,7 @@ function createDashboard() {
   });
   dashboard.setMenuBarVisibility(false);
   dashboard.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  if (windows) windows.setHost(dashboard);
 
   dashboard.once('ready-to-show', () => {
     if (!startHidden && !isSmoke) dashboard.show();
@@ -284,6 +385,7 @@ function createDashboard() {
 
   dashboard.on('closed', () => {
     dashboard = null;
+    if (windows) windows.setHost(null);
   });
 
   dashboard.webContents.setWindowOpenHandler(({ url }) => {
@@ -339,8 +441,11 @@ function refreshTray() {
     items.push({ label: '还没有添加账号', enabled: false });
   } else {
     for (const account of state.accounts.slice(0, 12)) {
+      const suffix = windows && windows.isLive(account.id)
+        ? '  · 运行中'
+        : windows && windows.isSleeping(account.id) ? '  · 休眠' : '';
       items.push({
-        label: `${account.name}${windows && windows.has(account.id) ? '  · 运行中' : ''}`,
+        label: `${account.name}${suffix}`,
         click: () => openAccountById(account.id).catch((err) => showNotice('error', err.message)),
       });
     }
@@ -350,6 +455,15 @@ function refreshTray() {
   }
   items.push(
     { type: 'separator' },
+    {
+      label: '全部休眠（释放内存）',
+      enabled: Boolean(windows && windows.liveCount),
+      click: () => {
+        const count = windows.sleepAll({ includeActive: true });
+        persist('tray-sleep-all');
+        if (count) showNotice('info', `已让 ${count} 个账号进入休眠，登录状态已保留`);
+      },
+    },
     {
       label: '全部关闭',
       enabled: Boolean(windows && windows.size),
@@ -400,30 +514,34 @@ function showNotice(kind, message) {
 
 function handleWindowStatus(payload) {
   if (!payload) return;
+  if (payload.type === 'focus' || payload.type === 'title') return;
   if (payload.type === 'error') {
     const account = findAccount(state, payload.id);
     const name = account ? account.name : '账号';
     logger.warn('账号页面加载失败', payload);
     showNotice('error', `${name} 页面加载失败（${payload.errorDescription || payload.errorCode}），可在窗口内按 Ctrl+R 重试。`);
   }
-  if (payload.type === 'opened' || payload.type === 'closed') {
+  if (payload.type === 'loaded' && payload.id && quota) {
+    quota.scheduleRefresh(payload.id);
+  }
+  if (payload.type === 'opened' || payload.type === 'closed' || payload.type === 'sleeping') {
     refreshTray();
   }
   broadcast(`window-${payload.type}`);
 }
 
-async function openAccountById(id, url) {
+async function openAccountById(id, url, { activate = true } = {}) {
   if (!state) throw new Error('应用尚未就绪');
   const account = findAccount(state, id);
   if (!account) throw new Error('账号不存在或已被删除');
   if (url && !isMuseUrl(url)) throw new Error('只能接力打开 muse.ai 页面');
-  if (!windows.has(id) && windows.size >= state.settings.maxOpenWindows) {
+  if (!windows.isLive(id) && windows.liveCount >= state.settings.maxOpenWindows) {
     throw new Error(`最多同时打开 ${state.settings.maxOpenWindows} 个账号，请先关闭一个或在设置里调高上限`);
   }
-  await windows.open(account, url);
+  const result = await windows.open(account, url, { activate });
   touchOpened(state, id);
   persist('account-open');
-  return { id, name: account.name };
+  return { id, name: account.name, mode: result && result.mode ? result.mode : 'window' };
 }
 
 function applySettings() {
@@ -600,6 +718,63 @@ async function runSmoke() {
     await delay(240);
   } catch (err) {
     result.consoleErrors.push(`settings check failed: ${err.message}`);
+  }
+
+  try {
+    result.workspace = await win.webContents.executeJavaScript(`(async () => {
+      const data = await window.musedeck.getState();
+      const id = data.accounts[0] && data.accounts[0].id;
+      if (!id) return { skipped: 'no-account' };
+      const opened = await window.musedeck.openAccount(id);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const openState = await window.musedeck.workspaceState();
+      const openUi = {
+        bodyClass: document.body.className,
+        sideHidden: document.getElementById('workspace-side').hidden,
+        rows: document.getElementById('ws-list').children.length,
+      };
+      const slept = await window.musedeck.sleepAccount(id);
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const sleepState = await window.musedeck.workspaceState();
+      const sleepUi = {
+        bodyClass: document.body.className,
+        runningText: document.getElementById('count-open').textContent,
+        sleepingText: document.getElementById('count-sleep').textContent,
+      };
+      const woke = await window.musedeck.openAccount(id);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const wakeState = await window.musedeck.workspaceState();
+      await window.musedeck.backToDashboard();
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      const backState = await window.musedeck.workspaceState();
+      const backUi = {
+        bodyClass: document.body.className,
+        sideHidden: document.getElementById('workspace-side').hidden,
+      };
+      await window.musedeck.closeAccount(id);
+      return { opened, openState, openUi, slept, sleepState, sleepUi, woke, wakeState, backState, backUi };
+    })()`, true);
+  } catch (err) {
+    result.consoleErrors.push(`workspace check failed: ${err.message}`);
+  }
+
+  try {
+    result.background = await win.webContents.executeJavaScript(`(async () => {
+      const opened = await window.musedeck.openAll();
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const state = await window.musedeck.workspaceState();
+      const ui = {
+        bodyClass: document.body.className,
+        runningText: document.getElementById('count-open').textContent,
+        limitText: document.getElementById('limit-hint').textContent,
+      };
+      await window.musedeck.closeAll();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const closedState = await window.musedeck.workspaceState();
+      return { opened, state, ui, closedState };
+    })()`, true);
+  } catch (err) {
+    result.consoleErrors.push(`background open check failed: ${err.message}`);
   }
 
   try {

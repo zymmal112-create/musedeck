@@ -32,6 +32,22 @@ contextBridge.exposeInMainWorld('musedeck', {
   focusAccount: (id) => call('account:focus', id),
   getAccountUrl: (id) => call('account:url', id),
 
+  workspaceState: () => call('workspace:state'),
+  switchWorkspace: (id) => call('workspace:switch', id),
+  backToDashboard: () => call('workspace:back'),
+  setWorkspaceLayout: (width) => call('workspace:layout', width),
+  setWorkspaceOverlay: (value) => call('workspace:overlay', value),
+  sleepAccount: (id) => call('workspace:sleep', id),
+  sleepAll: () => call('workspace:sleep-all'),
+  sleepBackground: () => call('workspace:sleep-background'),
+
+  refreshQuota: (id) => call('quota:refresh', id),
+  refreshAllQuotas: () => call('quota:refresh-all'),
+  relayBestQuota: (id) => call('quota:relay', id),
+
+  broadcastGroup: (payload) => call('group:broadcast', payload),
+  copyText: (text) => call('clipboard:write', text),
+
   testProxy: (proxy) => call('proxy:test', proxy),
   pickAvatar: () => call('dialog:avatar'),
   pickDirectory: (current) => call('dialog:directory', current),
@@ -60,5 +76,15 @@ contextBridge.exposeInMainWorld('musedeck', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('update:status', listener);
     return () => ipcRenderer.removeListener('update:status', listener);
+  },
+  onWorkspaceChanged: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('workspace:changed', listener);
+    return () => ipcRenderer.removeListener('workspace:changed', listener);
+  },
+  onGroupProgress: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('group:progress', listener);
+    return () => ipcRenderer.removeListener('group:progress', listener);
   },
 });

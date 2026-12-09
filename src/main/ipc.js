@@ -2,12 +2,13 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { dialog, shell, nativeImage } = require('electron');
+const { dialog, shell, nativeImage, clipboard } = require('electron');
 const { createAccount, updateAccount, deleteAccount, reorderAccounts, touchOpened, findAccount } = require('./lib/accounts');
 const { normalizeProxy, normalizeSettings, MAX_AVATAR_BYTES } = require('./lib/validation');
 const { testProxy } = require('./lib/proxy');
 const { exportBackup, importBackup } = require('./backup');
 const { isMuseUrl } = require('./windows');
+const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, appInfo } = require('./view');
 
 function timestamp() {
@@ -135,9 +136,10 @@ function registerIpc(ctx) {
   });
 
   handle('account:close-all', () => {
+    const count = windows.size;
     windows.closeAll();
     persist('account-closed-all');
-    return { count: windows.size };
+    return { count };
   });
 
   handle('account:open-all', async () => {
@@ -146,10 +148,10 @@ function registerIpc(ctx) {
     const errors = [];
     const max = ctx.state.settings.maxOpenWindows;
     for (const account of ctx.state.accounts) {
-      if (windows.has(account.id)) continue;
-      if (windows.size >= max) break;
+      if (windows.isLive(account.id)) continue;
+      if (windows.liveCount >= max) break;
       try {
-        await ctx.openAccountById(account.id);
+        await ctx.openAccountById(account.id, '', { activate: !windows.isEmbeddedMode() });
         opened += 1;
       } catch (err) {
         failed += 1;
@@ -159,9 +161,9 @@ function registerIpc(ctx) {
     return { opened, failed, errors, limit: max };
   });
 
-  handle('account:focus', (id) => {
+  handle('account:focus', async (id) => {
     requireAccount(id);
-    return { focused: windows.focus(id) };
+    return { focused: await windows.focus(id) };
   });
 
   handle('account:url', (id) => {
@@ -173,6 +175,91 @@ function registerIpc(ctx) {
     requireAccount(id);
     if (!isMuseUrl(url)) throw new Error('只能接力打开 muse.ai 页面');
     return ctx.openAccountById(id, url);
+  });
+
+  handle('workspace:state', () => windows.workspaceState());
+
+  handle('workspace:switch', async (id) => {
+    requireAccount(id);
+    const switched = await windows.showInWorkspace(id);
+    persist('workspace-switch');
+    return { switched, ...windows.workspaceState() };
+  });
+
+  handle('workspace:back', () => {
+    windows.hideWorkspace();
+    persist('workspace-back');
+    return windows.workspaceState();
+  });
+
+  handle('workspace:layout', (width) => {
+    windows.setLayout(width);
+    return windows.workspaceState();
+  });
+
+  handle('workspace:overlay', (value) => {
+    windows.setOverlay(value);
+    return { overlay: Boolean(value) };
+  });
+
+  handle('workspace:sleep', (id) => {
+    requireAccount(id);
+    const slept = windows.sleep(id);
+    persist('workspace-sleep');
+    return { slept };
+  });
+
+  handle('workspace:sleep-all', () => {
+    const count = windows.sleepAll({ includeActive: true });
+    persist('workspace-sleep-all');
+    return { count };
+  });
+
+  handle('workspace:sleep-background', () => {
+    const count = windows.sleepAll({ includeActive: false });
+    persist('workspace-sleep-background');
+    return { count };
+  });
+
+  handle('quota:refresh', async (id) => {
+    requireAccount(id);
+    if (!ctx.quota) throw new Error('额度模块尚未就绪');
+    return ctx.quota.refresh(id, { force: true });
+  });
+
+  handle('quota:refresh-all', async () => {
+    if (!ctx.quota) throw new Error('额度模块尚未就绪');
+    return ctx.quota.refreshAll();
+  });
+
+  handle('quota:relay', async (id) => {
+    const source = requireAccount(id);
+    const target = chooseBestAccount(ctx.state.accounts, id);
+    if (!target || isExhausted(target.quota)) throw new Error('没有其它账号可以接力');
+    const url = windows.getUrl(id);
+    await ctx.openAccountById(target.id, isMuseUrl(url) ? url : '');
+    return {
+      target: { id: target.id, name: target.name },
+      source: { id: source.id, name: source.name },
+      url: isMuseUrl(url) ? url : '',
+    };
+  });
+
+  handle('group:broadcast', async (payload) => {
+    if (!ctx.group) throw new Error('联合工作组尚未就绪');
+    const ids = payload && Array.isArray(payload.ids) ? payload.ids : [];
+    for (const id of ids) requireAccount(id);
+    return ctx.group.broadcast({
+      ids,
+      prompt: payload && payload.prompt,
+      timeoutMs: payload && payload.timeoutMs,
+    });
+  });
+
+  handle('clipboard:write', (text) => {
+    if (typeof text !== 'string' || !text.length) throw new Error('没有可复制的内容');
+    clipboard.writeText(text.slice(0, 200000));
+    return true;
   });
 
   handle('proxy:test', async (payload) => {

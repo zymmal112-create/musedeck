@@ -3,6 +3,7 @@
 const api = window.musedeck;
 const NS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#7c6cff', '#22d3ee', '#34d399', '#f59e0b', '#fb7185', '#a78bfa', '#60a5fa', '#f472b6'];
+const MAX_GROUP_MEMBERS = 8;
 
 const state = {
   data: null,
@@ -19,6 +20,11 @@ const state = {
   statusTimer: null,
   update: null,
   updateDismissed: '',
+  workspace: null,
+  quotaBusy: {},
+  groupBusy: false,
+  groupResults: null,
+  groupProgress: {},
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -39,6 +45,8 @@ const els = {
   countAll: $('#count-all'),
   countOpen: $('#count-open'),
   countClosed: $('#count-closed'),
+  countSleep: $('#count-sleep'),
+  chipSleep: $('#chip-sleep'),
   countProxy: $('#count-proxy'),
   limitHint: $('#limit-hint'),
   statusText: $('#status-text'),
@@ -49,6 +57,29 @@ const els = {
   openAll: $('#btn-open-all'),
   closeAll: $('#btn-close-all'),
   add: $('#btn-add'),
+  refreshQuota: $('#btn-refresh-quota'),
+
+  workspaceSide: $('#workspace-side'),
+  wsBack: $('#ws-back'),
+  wsCurrent: $('#ws-current'),
+  wsCount: $('#ws-count'),
+  wsList: $('#ws-list'),
+  wsRefreshQuota: $('#ws-refresh-quota'),
+  wsRelay: $('#ws-relay'),
+  wsGroup: $('#ws-group'),
+  wsSleep: $('#ws-sleep'),
+  wsSettings: $('#ws-settings'),
+  wsVersion: $('#ws-version'),
+
+  groupModal: $('#group-modal'),
+  groupMembers: $('#group-members'),
+  groupPrompt: $('#group-prompt'),
+  groupTimeout: $('#group-timeout'),
+  groupRun: $('#btn-group-run'),
+  groupStatus: $('#group-status'),
+  groupResults: $('#group-results'),
+  groupFoot: $('#group-foot'),
+  groupCopy: $('#btn-group-copy'),
 
   updateBanner: $('#update-banner'),
   updateBannerTitle: $('#update-banner-title'),
@@ -95,10 +126,14 @@ const els = {
   themeModes: $('#theme-modes'),
   sTray: $('#s-tray'),
   sStartup: $('#s-startup'),
+  sSingle: $('#s-single'),
+  sAutoRelay: $('#s-autorelay'),
+  sSleep: $('#s-sleep'),
   sMax: $('#s-max'),
   sDownload: $('#s-download'),
   pickDownload: $('#btn-pick-download'),
   clearDownload: $('#btn-clear-download'),
+  sleepBackgroundBtn: $('#btn-sleep-background'),
   exportBtn: $('#btn-export'),
   importBtn: $('#btn-import'),
   openData: $('#btn-open-data'),
@@ -144,24 +179,29 @@ async function init() {
   });
 
   try {
-    const [data, info, update] = await Promise.all([
+    const [data, info, update, workspace] = await Promise.all([
       api.getState(),
       api.getAppInfo(),
       api.getUpdateStatus().catch(() => null),
+      api.workspaceState().catch(() => null),
     ]);
     state.data = data;
     state.info = info;
     state.update = update;
+    state.workspace = workspace;
     state.savedSettingsTheme = data.settings.theme;
     state.themeSetting = data.settings.theme;
     applyTheme(data.settings.theme);
     applyInfo();
     render();
     renderUpdate();
+    applyWorkspaceState();
+    observeSidebar();
     api.onStateChanged((payload) => {
       state.data = payload;
       state.savedSettingsTheme = payload.settings.theme;
       render();
+      renderWorkspace();
     });
     api.onNotice((notice) => {
       if (notice && notice.message) toast(notice.kind || 'info', notice.message);
@@ -170,6 +210,12 @@ async function init() {
       state.update = status;
       renderUpdate();
     });
+    api.onWorkspaceChanged((payload) => {
+      state.workspace = payload;
+      applyWorkspaceState();
+      syncWorkspaceOverlay();
+    });
+    api.onGroupProgress((payload) => handleGroupProgress(payload));
   } catch (err) {
     toast('error', `加载失败：${err.message}`);
   } finally {
@@ -181,6 +227,7 @@ function applyInfo() {
   if (!state.info) return;
   const version = `v${state.info.version}`;
   els.sideVersion.textContent = version;
+  els.wsVersion.textContent = version;
   els.statusVersion.textContent = `MuseDeck ${version}`;
   els.sideDataLabel.textContent = shortPath(state.info.dataDir);
   els.sideDataLabel.title = state.info.dataDir;
@@ -306,7 +353,9 @@ function render() {
   const accounts = state.data.accounts;
   const runtime = state.data.runtime || {};
   const settings = state.data.settings;
-  const running = Object.keys(runtime).length;
+  const runtimeEntries = Object.values(runtime);
+  const sleeping = runtimeEntries.filter((entry) => entry.state === 'sleeping').length;
+  const running = runtimeEntries.length - sleeping;
   const proxied = accounts.filter((account) => ['http', 'https', 'socks5'].includes(account.proxy.mode)).length;
 
   els.navCount.textContent = accounts.length;
@@ -315,9 +364,11 @@ function render() {
   els.statProxy.textContent = proxied;
   els.countAll.textContent = accounts.length;
   els.countOpen.textContent = running;
-  els.countClosed.textContent = Math.max(0, accounts.length - running);
+  els.countClosed.textContent = Math.max(0, accounts.length - runtimeEntries.length);
+  els.countSleep.textContent = sleeping;
+  els.chipSleep.hidden = sleeping === 0;
   els.countProxy.textContent = proxied;
-  els.limitHint.textContent = `运行 ${running} / 上限 ${settings.maxOpenWindows}`;
+  els.limitHint.textContent = `运行 ${running}${sleeping ? ` · 休眠 ${sleeping}` : ''} / 上限 ${settings.maxOpenWindows}`;
 
   $$('.chip', els.filters).forEach((chip) => {
     chip.classList.toggle('active', chip.dataset.filter === state.filter);
@@ -338,17 +389,22 @@ function render() {
     els.emptyBtn.hidden = true;
   }
 
-  els.openAll.disabled = !accounts.some((account) => !runtime[account.id]);
-  els.closeAll.disabled = running === 0;
+  els.openAll.disabled = !accounts.some((account) => !runtime[account.id] || runtime[account.id].state === 'sleeping');
+  els.closeAll.disabled = runtimeEntries.length === 0;
+  els.refreshQuota.disabled = !accounts.some((account) => runtime[account.id] && runtime[account.id].state !== 'sleeping');
+  renderWorkspace();
 }
 
 function filteredAccounts() {
   const accounts = state.data.accounts;
   const query = state.search.trim().toLowerCase();
   return accounts.filter((account) => {
-    const isOpen = Boolean(state.data.runtime[account.id]);
+    const runtime = state.data.runtime[account.id];
+    const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
+    const isSleeping = Boolean(runtime) && runtime.state === 'sleeping';
     if (state.filter === 'open' && !isOpen) return false;
-    if (state.filter === 'closed' && isOpen) return false;
+    if (state.filter === 'closed' && runtime) return false;
+    if (state.filter === 'sleep' && !isSleeping) return false;
     if (state.filter === 'proxy' && !['http', 'https', 'socks5'].includes(account.proxy.mode)) return false;
     if (!query) return true;
     const haystack = `${account.name} ${account.note} ${account.tags.join(' ')}`.toLowerCase();
@@ -358,12 +414,16 @@ function filteredAccounts() {
 
 function accountCard(account, index) {
   const runtime = state.data.runtime[account.id];
-  const isOpen = Boolean(runtime);
+  const isSleeping = Boolean(runtime) && runtime.state === 'sleeping';
+  const isOpen = Boolean(runtime) && !isSleeping;
   const card = el('article', {
-    class: `card${isOpen ? ' is-open' : ''}`,
+    class: `card${isOpen ? ' is-open' : ''}${isSleeping ? ' is-sleeping' : ''}`,
     'data-id': account.id,
     style: `--i:${index}`,
   });
+
+  const statusText = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
+  const statusClass = isSleeping ? 'status sleep' : `status${isOpen ? ' open' : ''}`;
 
   const top = el('div', { class: 'card-top' },
     buildAvatar(account),
@@ -371,7 +431,7 @@ function accountCard(account, index) {
       el('h3', {}, account.name),
       el('p', { class: account.note ? '' : 'empty-note' }, account.note || '未填写备注'),
     ),
-    el('span', { class: `status${isOpen ? ' open' : ''}` }, el('i'), isOpen ? '运行中' : '未打开'),
+    el('span', { class: statusClass }, el('i'), statusText),
   );
 
   const tags = el('div', { class: 'tags' });
@@ -387,11 +447,12 @@ function accountCard(account, index) {
     el('div', { class: 'meta-row' },
       icon('clock'), el('span', {}, `上次打开：${timeAgo(account.lastOpenedAt)}`),
     ),
+    quotaMetaRow(account.quota),
   );
 
   const actions = el('div', { class: 'card-actions' });
   const openBtn = el('button', { type: 'button', class: `btn small ${isOpen ? 'ghost' : 'primary'} open-btn` },
-    icon(isOpen ? 'focus' : 'play'), isOpen ? '聚焦' : '打开',
+    icon(isOpen ? 'focus' : isSleeping ? 'moon' : 'play'), isOpen ? '聚焦' : isSleeping ? '唤醒' : '打开',
   );
   openBtn.addEventListener('click', async (event) => {
     event.stopPropagation();
@@ -404,7 +465,15 @@ function accountCard(account, index) {
       event.stopPropagation();
       await openRelay(account);
     }));
-    actions.append(iconButton('x', '关闭这个账号窗口', async (event) => {
+  }
+  if (isOpen) {
+    actions.append(iconButton('refresh', '刷新额度', async (event) => {
+      event.stopPropagation();
+      await refreshQuota(account, event.currentTarget);
+    }));
+  }
+  if (isOpen || isSleeping) {
+    actions.append(iconButton('x', isSleeping ? '关闭这个休眠账号' : '关闭这个账号窗口', async (event) => {
       event.stopPropagation();
       try {
         await api.closeAccount(account.id);
@@ -508,6 +577,395 @@ function timeAgo(iso) {
   if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
   if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`;
   return new Date(timestamp).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+}
+
+/* ---------------- quota ---------------- */
+
+function quotaIsExhausted(quota) {
+  if (!quota) return false;
+  if (quota.status === 'unlimited') return false;
+  if (quota.status === 'exhausted') return true;
+  if (/exhaust|out.?of.?credit|用完|耗尽|不足/i.test(`${quota.status} ${quota.label}`)) return true;
+  return typeof quota.percent === 'number' && quota.percent >= 100;
+}
+
+function quotaIsUnlimited(quota) {
+  if (!quota) return false;
+  return quota.status === 'unlimited' || /unlimited|不限|无限/i.test(`${quota.status} ${quota.label}`);
+}
+
+function quotaInfo(quota) {
+  if (!quota) return null;
+  if (quotaIsUnlimited(quota)) return { text: '额度不限', tone: 'good', percent: null };
+  if (quotaIsExhausted(quota)) return { text: '额度用尽', tone: 'bad', percent: 100 };
+  if (typeof quota.percent === 'number') {
+    const tone = quota.percent >= 85 ? 'bad' : quota.percent >= 60 ? 'warn' : 'good';
+    return { text: `已用 ${formatPercent(quota.percent)}%`, tone, percent: quota.percent };
+  }
+  if (quota.label) return { text: quota.label.slice(0, 28), tone: 'neutral', percent: null };
+  if (quota.status) return { text: quota.status.slice(0, 24), tone: 'neutral', percent: null };
+  return null;
+}
+
+function formatPercent(value) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function quotaMetaRow(quota) {
+  const info = quotaInfo(quota);
+  if (!info) return null;
+  const row = el('div', { class: `meta-row quota-row ${info.tone}` },
+    icon('spark'),
+    el('span', { class: 'quota-text' }, info.text),
+  );
+  if (typeof info.percent === 'number') {
+    row.append(el('span', { class: 'quota-bar' }, el('i', { style: `width:${Math.max(2, Math.min(100, info.percent))}%` })));
+  }
+  const details = [quota.plan, quota.label, quota.checkedAt ? `更新于 ${timeAgo(quota.checkedAt)}` : ''].filter(Boolean);
+  if (details.length) row.title = details.join(' · ');
+  return row;
+}
+
+async function refreshQuota(account, button) {
+  if (state.quotaBusy[account.id]) return;
+  state.quotaBusy[account.id] = true;
+  if (button) button.classList.add('spinning');
+  try {
+    const quota = await api.refreshQuota(account.id);
+    const info = quotaInfo(quota);
+    toast('success', info ? `「${account.name}」${info.text}` : `已刷新 ${account.name} 的额度`);
+  } catch (err) {
+    toast('error', `「${account.name}」${err.message}`);
+  } finally {
+    delete state.quotaBusy[account.id];
+    if (button) button.classList.remove('spinning');
+  }
+}
+
+async function refreshAllQuotas() {
+  const live = state.data.accounts.filter((account) => {
+    const runtime = state.data.runtime[account.id];
+    return runtime && runtime.state !== 'sleeping';
+  });
+  if (!live.length) {
+    toast('info', '先打开至少一个账号再刷新额度');
+    return;
+  }
+  els.refreshQuota.disabled = true;
+  els.wsRefreshQuota.disabled = true;
+  try {
+    const results = await api.refreshAllQuotas();
+    const ok = results.filter((item) => item.ok).length;
+    const failed = results.filter((item) => !item.ok);
+    if (ok) toast('success', `已刷新 ${ok} 个账号的额度`);
+    if (failed.length) {
+      const names = failed.map((item) => {
+        const account = state.data.accounts.find((entry) => entry.id === item.id);
+        return account ? account.name : item.id.slice(0, 6);
+      });
+      toast('info', `${failed.length} 个账号未识别到额度：${names.slice(0, 3).join('、')}${names.length > 3 ? ' 等' : ''}`);
+    }
+  } catch (err) {
+    toast('error', err.message);
+  } finally {
+    els.refreshQuota.disabled = false;
+    els.wsRefreshQuota.disabled = false;
+  }
+}
+
+async function relayBest(account) {
+  try {
+    const result = await api.relayBestQuota(account.id);
+    toast('success', `已从「${result.source.name}」接力到「${result.target.name}」`);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+/* ---------------- workspace ---------------- */
+
+let sidebarObserver = null;
+
+function observeSidebar() {
+  if (sidebarObserver) return;
+  const sidebar = $('.sidebar');
+  if (!sidebar) return;
+  const send = () => {
+    const width = Math.round(sidebar.getBoundingClientRect().width);
+    if (width > 0) api.setWorkspaceLayout(width).catch(() => {});
+  };
+  sidebarObserver = new ResizeObserver(send);
+  sidebarObserver.observe(sidebar);
+  send();
+}
+
+function applyWorkspaceState() {
+  const active = Boolean(state.workspace && state.workspace.activeId);
+  document.body.classList.toggle('workspace', active);
+  els.workspaceSide.hidden = !active;
+  renderWorkspace();
+}
+
+function workspaceAccount(account) {
+  const runtime = state.data.runtime[account.id];
+  if (!runtime) return { text: '未打开', cls: '' };
+  if (runtime.state === 'sleeping') return { text: '休眠中', cls: 'sleep' };
+  return { text: '运行中', cls: 'live' };
+}
+
+function renderWorkspace() {
+  if (!state.data) return;
+  const activeId = state.workspace && state.workspace.activeId;
+  document.body.classList.toggle('workspace', Boolean(activeId));
+  els.workspaceSide.hidden = !activeId;
+  if (!activeId) return;
+
+  const active = state.data.accounts.find((account) => account.id === activeId);
+  if (!active) return;
+  const activeStatus = workspaceAccount(active);
+  const activeQuota = quotaInfo(active.quota);
+  els.wsCurrent.replaceChildren(
+    buildAvatar(active),
+    el('div', { class: 'ws-current-copy' },
+      el('strong', {}, active.name),
+      el('span', { class: `ws-state ${activeStatus.cls}` }, el('i'), activeStatus.text),
+      activeQuota ? el('span', { class: `ws-current-quota ${activeQuota.tone}` }, activeQuota.text) : null,
+    ),
+  );
+  els.wsCount.textContent = String(state.data.accounts.length);
+
+  const rows = state.data.accounts.map((account) => {
+    const status = workspaceAccount(account);
+    const info = quotaInfo(account.quota);
+    const row = el('div', {
+      class: `ws-row${account.id === activeId ? ' active' : ''}${status.cls === 'sleep' ? ' sleeping' : ''}`,
+      role: 'button',
+      tabindex: '0',
+      title: account.name,
+    },
+      buildAvatar(account),
+      el('div', { class: 'ws-row-copy' },
+        el('strong', {}, account.name),
+        el('span', { class: `ws-row-status ${status.cls}` }, el('i'), status.text),
+      ),
+      info ? el('em', { class: `ws-quota ${info.tone}` }, info.percent !== null && info.percent !== undefined ? `剩 ${formatPercent(Math.max(0, 100 - Math.min(100, info.percent)))}%` : info.text) : null,
+    );
+    if (account.id === activeId || status.cls === 'live' || status.cls === 'sleep') {
+      const close = el('button', { type: 'button', class: 'ws-row-close', title: '关闭这个账号', 'aria-label': '关闭这个账号' }, icon('x'));
+      close.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        try {
+          await api.closeAccount(account.id);
+        } catch (err) {
+          toast('error', err.message);
+        }
+      });
+      row.append(close);
+    }
+    const activate = async () => {
+      if (account.id === activeId && status.cls === 'live') return;
+      await openAccount(account);
+    };
+    row.addEventListener('click', activate);
+    row.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activate();
+      }
+    });
+    return row;
+  });
+  els.wsList.replaceChildren(...rows);
+  const activeRow = els.wsList.querySelector('.ws-row.active');
+  if (activeRow) activeRow.scrollIntoView({ block: 'nearest' });
+}
+
+async function backToDashboard() {
+  try {
+    state.workspace = await api.backToDashboard();
+    applyWorkspaceState();
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function sleepCurrent() {
+  const id = state.workspace && state.workspace.activeId;
+  if (!id) return;
+  try {
+    const result = await api.sleepAccount(id);
+    if (result.slept) {
+      setStatus('当前账号已休眠，登录状态已保留');
+      toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
+    }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+/* ---------------- group ---------------- */
+
+function openGroupModal() {
+  if (!state.data.accounts.length) {
+    toast('info', '先添加账号才能使用联合工作组');
+    return;
+  }
+  renderGroupMembers();
+  showModal(els.groupModal);
+}
+
+function renderGroupMembers() {
+  const running = state.data.accounts.filter((account) => {
+    const runtime = state.data.runtime[account.id];
+    return runtime && runtime.state !== 'sleeping';
+  });
+  if (!state.groupSelected) {
+    const seeds = (running.length ? running : state.data.accounts).slice(0, Math.min(4, MAX_GROUP_MEMBERS));
+    state.groupSelected = new Set(seeds.map((account) => account.id));
+  }
+  const selected = new Set([...state.groupSelected].filter((id) => state.data.accounts.some((account) => account.id === id)));
+  state.groupSelected = selected;
+  els.groupMembers.replaceChildren(...state.data.accounts.map((account) => {
+    const status = workspaceAccount(account);
+    const checkbox = el('input', { type: 'checkbox', value: account.id });
+    checkbox.checked = selected.has(account.id);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) {
+        if (selected.size >= MAX_GROUP_MEMBERS) {
+          checkbox.checked = false;
+          toast('info', `最多同时选择 ${MAX_GROUP_MEMBERS} 个账号`);
+          return;
+        }
+        selected.add(account.id);
+      } else {
+        selected.delete(account.id);
+      }
+    });
+    return el('label', { class: 'group-member' },
+      checkbox,
+      buildAvatar(account),
+      el('span', { class: 'group-member-copy' },
+        el('strong', {}, account.name),
+        el('small', { class: status.cls }, status.text),
+      ),
+    );
+  }));
+}
+
+function setGroupBusy(busy) {
+  state.groupBusy = busy;
+  els.groupRun.disabled = busy;
+  els.groupPrompt.disabled = busy;
+  els.groupTimeout.disabled = busy;
+  els.groupRun.innerHTML = '';
+  els.groupRun.append(icon(busy ? 'clock' : 'forward'), busy ? '广播中…' : '广播提问');
+}
+
+async function runGroupBroadcast() {
+  if (state.groupBusy) return;
+  const ids = [...(state.groupSelected || [])];
+  const prompt = els.groupPrompt.value.trim();
+  if (!ids.length) {
+    toast('error', '请至少选择一个账号');
+    return;
+  }
+  if (!prompt) {
+    toast('error', '请输入要广播的问题');
+    els.groupPrompt.focus();
+    return;
+  }
+  state.groupProgress = {};
+  state.groupResults = null;
+  els.groupResults.replaceChildren();
+  els.groupCopy.disabled = true;
+  els.groupFoot.textContent = '正在准备…';
+  setGroupBusy(true);
+  try {
+    const result = await api.broadcastGroup({
+      ids,
+      prompt,
+      timeoutMs: Number(els.groupTimeout.value) || 120000,
+    });
+    state.groupResults = result;
+    renderGroupResults();
+    const ok = result.results.filter((item) => item.ok).length;
+    toast(ok ? `收到 ${ok} 个账号的回答` : '所有账号都没有返回回答', ok ? 'success' : 'error');
+  } catch (err) {
+    toast('error', err.message);
+    els.groupFoot.textContent = '广播失败';
+  } finally {
+    setGroupBusy(false);
+  }
+}
+
+function handleGroupProgress(payload) {
+  if (!payload) return;
+  state.groupProgress[payload.id || 'global'] = payload;
+  const members = Object.values(state.groupProgress).filter((item) => item.id);
+  if (payload.phase === 'start') {
+    els.groupStatus.textContent = `准备发送到 ${payload.total} 个账号…`;
+  } else if (payload.phase === 'opening') {
+    els.groupStatus.textContent = `正在打开「${payload.name}」…`;
+  } else if (payload.phase === 'sending') {
+    els.groupStatus.textContent = '正在写入问题并发送…';
+  } else if (payload.phase === 'streaming') {
+    els.groupStatus.textContent = `「${payload.name}」正在回复（${payload.chars || 0} 字）…`;
+  } else if (payload.phase === 'done') {
+    els.groupStatus.textContent = `「${payload.name}」已回复`;
+  } else if (payload.phase === 'error') {
+    els.groupStatus.textContent = `「${payload.name}」${payload.error || '失败'}`;
+  } else if (payload.phase === 'finished') {
+    els.groupStatus.textContent = '整理结果…';
+  }
+  const done = members.filter((item) => item.phase === 'done' || item.phase === 'error').length;
+  if (members.length) {
+    els.groupFoot.textContent = `进度 ${done}/${members.length}`;
+  }
+}
+
+function renderGroupResults() {
+  const result = state.groupResults;
+  if (!result) return;
+  const cards = result.results.map((item) => {
+    const account = state.data.accounts.find((entry) => entry.id === item.id);
+    const card = el('div', { class: `group-result ${item.ok ? 'ok' : 'fail'}` },
+      el('div', { class: 'group-result-head' },
+        account ? buildAvatar(account) : null,
+        el('strong', {}, item.name),
+        el('span', { class: 'group-result-tag' }, item.ok ? (item.estimated ? '已回复（估算）' : '已回复') : '失败'),
+        item.ok ? null : el('span', { class: 'group-result-error' }, item.error || ''),
+      ),
+    );
+    if (item.ok && item.text) {
+      card.append(el('div', { class: 'group-result-text' }, item.text));
+      const copy = el('button', { type: 'button', class: 'btn small text' }, '复制这段回答');
+      copy.addEventListener('click', () => api.copyText(item.text).then(() => toast('success', '已复制')).catch((err) => toast('error', err.message)));
+      card.append(el('div', { class: 'group-result-actions' }, copy));
+    }
+    return card;
+  });
+  if (!cards.length) cards.push(el('p', { class: 'hint' }, '没有收到任何回答。'));
+  els.groupResults.replaceChildren(...cards);
+  const ok = result.results.filter((item) => item.ok);
+  els.groupCopy.disabled = ok.length === 0;
+  els.groupFoot.textContent = `收到 ${ok.length} / ${result.results.length} 个回答`;
+}
+
+async function copyGroupResults() {
+  if (!state.groupResults) return;
+  const parts = [`问题：${state.groupResults.prompt}`, ''];
+  for (const item of state.groupResults.results) {
+    if (!item.ok || !item.text) continue;
+    parts.push(`【${item.name}】`, item.text, '');
+  }
+  const text = parts.join('\n').trim();
+  if (!text) return;
+  try {
+    await api.copyText(text);
+    toast('success', '已复制全部回答');
+  } catch (err) {
+    toast('error', err.message);
+  }
 }
 
 /* ---------------- actions ---------------- */
@@ -808,6 +1266,9 @@ function openSettings() {
   const settings = state.data.settings;
   els.sTray.checked = settings.closeToTray;
   els.sStartup.checked = settings.startWithWindows;
+  els.sSingle.checked = settings.singleWindow;
+  els.sAutoRelay.checked = settings.autoRelayQuota;
+  els.sSleep.value = String(settings.sleepAfterMinutes);
   els.sMax.value = String(settings.maxOpenWindows);
   els.sDownload.value = settings.downloadDir || '';
   setThemeButtons(settings.theme);
@@ -832,6 +1293,9 @@ async function saveSettings(event) {
       theme,
       closeToTray: els.sTray.checked,
       startWithWindows: els.sStartup.checked,
+      singleWindow: els.sSingle.checked,
+      autoRelayQuota: els.sAutoRelay.checked,
+      sleepAfterMinutes: Math.min(240, Math.max(0, Number(els.sSleep.value) || 0)),
       maxOpenWindows: Math.min(16, Math.max(1, max)),
       downloadDir: els.sDownload.value.trim(),
     });
@@ -950,6 +1414,7 @@ const modalKeys = {
   settings: () => els.settingsModal,
   password: () => els.passwordModal,
   relay: () => els.relayModal,
+  group: () => els.groupModal,
   confirm: () => els.confirmModal,
 };
 
@@ -957,6 +1422,13 @@ function showModal(layer) {
   layer.hidden = false;
   if (!state.modalStack.includes(layer)) state.modalStack.push(layer);
   requestAnimationFrame(() => layer.classList.add('open'));
+  syncWorkspaceOverlay();
+}
+
+function syncWorkspaceOverlay() {
+  if (!state.workspace) return;
+  const overlay = Boolean(state.workspace.activeId) && state.modalStack.length > 0;
+  api.setWorkspaceOverlay(overlay).catch(() => {});
 }
 
 function closeModal(layer, { keepTheme = false } = {}) {
@@ -976,6 +1448,7 @@ function closeModal(layer, { keepTheme = false } = {}) {
   setTimeout(() => {
     if (!layer.classList.contains('open')) layer.hidden = true;
   }, 190);
+  setTimeout(syncWorkspaceOverlay, 200);
 }
 
 /* ---------------- events ---------------- */
@@ -984,6 +1457,28 @@ function bindEvents() {
   els.add.addEventListener('click', () => openAccountModal());
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
+  $('#nav-group').addEventListener('click', openGroupModal);
+  els.refreshQuota.addEventListener('click', refreshAllQuotas);
+
+  els.wsBack.addEventListener('click', backToDashboard);
+  els.wsRefreshQuota.addEventListener('click', refreshAllQuotas);
+  els.wsRelay.addEventListener('click', () => {
+    const id = state.workspace && state.workspace.activeId;
+    const account = id && state.data.accounts.find((entry) => entry.id === id);
+    if (account) relayBest(account);
+  });
+  els.wsGroup.addEventListener('click', openGroupModal);
+  els.wsSleep.addEventListener('click', sleepCurrent);
+  els.wsSettings.addEventListener('click', openSettings);
+
+  els.groupRun.addEventListener('click', runGroupBroadcast);
+  els.groupCopy.addEventListener('click', copyGroupResults);
+  els.groupPrompt.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      runGroupBroadcast();
+    }
+  });
   els.search.addEventListener('input', () => {
     state.search = els.search.value;
     render();
@@ -996,7 +1491,10 @@ function bindEvents() {
   });
 
   els.openAll.addEventListener('click', async () => {
-    const closed = state.data.accounts.filter((account) => !state.data.runtime[account.id]);
+    const closed = state.data.accounts.filter((account) => {
+      const runtime = state.data.runtime[account.id];
+      return !runtime || runtime.state === 'sleeping';
+    });
     if (!closed.length) {
       toast('info', '所有账号都已经打开');
       return;
@@ -1089,6 +1587,16 @@ function bindEvents() {
   els.clearDownload.addEventListener('click', () => {
     els.sDownload.value = '';
   });
+  els.sleepBackgroundBtn.addEventListener('click', async () => {
+    try {
+      const result = await api.sleepBackground();
+      toast(result.count ? 'success' : 'info', result.count
+        ? `已回收 ${result.count} 个后台账号的内存`
+        : '没有可回收的后台账号');
+    } catch (err) {
+      toast('error', err.message);
+    }
+  });
   els.exportBtn.addEventListener('click', () => {
     if (!state.data.accounts.length) {
       toast('info', '还没有账号可以导出');
@@ -1141,11 +1649,37 @@ function bindEvents() {
         else closeModal(top);
         return;
       }
+      if (state.workspace && state.workspace.activeId) {
+        event.preventDefault();
+        backToDashboard();
+        return;
+      }
       if (document.activeElement === els.search) {
         els.search.value = '';
         state.search = '';
         render();
       }
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Tab' && state.workspace && state.workspace.activeId) {
+      event.preventDefault();
+      const order = state.data.accounts.filter((account) => {
+        const runtime = state.data.runtime[account.id];
+        return runtime && runtime.state !== 'sleeping';
+      });
+      if (order.length > 1) {
+        const current = order.findIndex((account) => account.id === state.workspace.activeId);
+        const next = order[(current + (event.shiftKey ? -1 : 1) + order.length) % order.length];
+        if (next) openAccount(next);
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && /^[1-9]$/.test(event.key) && state.workspace && state.workspace.activeId) {
+      const account = state.data.accounts[Number(event.key) - 1];
+      if (account) {
+        event.preventDefault();
+        openAccount(account);
+      }
+      return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
       event.preventDefault();

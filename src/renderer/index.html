@@ -33,6 +33,10 @@
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m5.6 5.6 2.8 2.8"/><path d="m15.6 15.6 2.8 2.8"/><path d="m18.4 5.6-2.8 2.8"/><path d="m8.4 15.6-2.8 2.8"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.6c2.6.2 4.5 2.2 4.5 5.4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 6.4"/><path d="M20 4v7h-7"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="m4 12 16-7-7 16-2-7z"/></symbol>
   </svg>
 
   <div class="app">
@@ -48,11 +52,51 @@
           <span>账号工作台</span>
           <em id="nav-count">0</em>
         </button>
+        <button type="button" class="nav-item" id="nav-group">
+          <svg class="icon"><use href="#i-users"/></svg>
+          <span>联合工作组</span>
+          <em class="nav-badge">实验</em>
+        </button>
         <button type="button" class="nav-item" id="nav-settings">
           <svg class="icon"><use href="#i-settings"/></svg>
           <span>设置与备份</span>
         </button>
       </nav>
+
+      <div class="workspace-side" id="workspace-side" hidden>
+        <button type="button" class="ws-back" id="ws-back">
+          <svg class="icon"><use href="#i-back"/></svg>
+          <span>返回工作台</span>
+          <kbd>Esc</kbd>
+        </button>
+        <div class="ws-current" id="ws-current"></div>
+        <div class="ws-list-head">
+          <span>账号</span>
+          <em id="ws-count">0</em>
+        </div>
+        <div class="ws-list" id="ws-list"></div>
+        <div class="ws-actions">
+          <button type="button" class="ws-action" id="ws-refresh-quota">
+            <svg class="icon"><use href="#i-refresh"/></svg><span>刷新额度</span>
+          </button>
+          <button type="button" class="ws-action" id="ws-relay">
+            <svg class="icon"><use href="#i-forward"/></svg><span>择优接力</span>
+          </button>
+          <button type="button" class="ws-action" id="ws-group">
+            <svg class="icon"><use href="#i-users"/></svg><span>联合工作组</span>
+          </button>
+          <button type="button" class="ws-action" id="ws-sleep">
+            <svg class="icon"><use href="#i-moon"/></svg><span>休眠当前</span>
+          </button>
+          <button type="button" class="ws-action" id="ws-settings">
+            <svg class="icon"><use href="#i-settings"/></svg><span>设置与备份</span>
+          </button>
+        </div>
+        <div class="ws-foot">
+          <span>Ctrl+Tab 切换</span>
+          <span id="ws-version">v1.2.0</span>
+        </div>
+      </div>
 
       <div class="side-stats">
         <div class="stat">
@@ -79,7 +123,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.1.0</span>
+        <span class="version" id="side-version">v1.2.0</span>
       </div>
     </aside>
 
@@ -123,10 +167,14 @@
           <button type="button" class="chip active" data-filter="all">全部 <em id="count-all">0</em></button>
           <button type="button" class="chip" data-filter="open">运行中 <em id="count-open">0</em></button>
           <button type="button" class="chip" data-filter="closed">未打开 <em id="count-closed">0</em></button>
+          <button type="button" class="chip" data-filter="sleep" id="chip-sleep" hidden>休眠 <em id="count-sleep">0</em></button>
           <button type="button" class="chip" data-filter="proxy">独立代理 <em id="count-proxy">0</em></button>
         </div>
         <div class="toolbar-right">
           <span class="limit-hint" id="limit-hint"></span>
+          <button type="button" class="btn ghost subtle" id="btn-refresh-quota">
+            <svg class="icon"><use href="#i-refresh"/></svg>刷新额度
+          </button>
           <button type="button" class="btn ghost subtle" id="btn-close-all">
             <svg class="icon"><use href="#i-x"/></svg>全部关闭
           </button>
@@ -157,7 +205,7 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.1.0</span>
+          <span id="status-version">MuseDeck v1.2.0</span>
         </div>
       </footer>
     </main>
@@ -306,12 +354,30 @@
             <div><strong>开机自动启动</strong><span>随系统启动并静默进入托盘（仅安装版生效）</span></div>
             <label class="switch"><input type="checkbox" id="s-startup"><i></i></label>
           </div>
+          <div class="switch-row">
+            <div><strong>单窗口模式</strong><span>账号页面在同一个窗口里用左侧栏切换，切换更快也更省内存</span></div>
+            <label class="switch"><input type="checkbox" id="s-single"><i></i></label>
+          </div>
+          <div class="switch-row">
+            <div><strong>额度用尽自动接力</strong><span>当前账号额度耗尽时，自动切换到最后识别到剩余额度最多的账号（实验性）</span></div>
+            <label class="switch"><input type="checkbox" id="s-autorelay"><i></i></label>
+          </div>
 
           <div class="grid-2 tight">
             <div class="field">
               <label for="s-max">同时打开的账号上限</label>
               <input id="s-max" type="number" min="1" max="16" step="1">
             </div>
+            <div class="field">
+              <label for="s-sleep">后台闲置休眠（分钟）</label>
+              <input id="s-sleep" type="number" min="0" max="240" step="1">
+              <span class="hint">0 = 不休眠；休眠会释放内存但保留登录状态</span>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn small text" id="btn-sleep-background">立即回收后台内存</button>
+          </div>
+          <div class="grid-2 tight">
             <div class="field">
               <label>下载目录</label>
               <div class="input-action">
@@ -368,7 +434,7 @@
             <div class="update-panel-head">
               <div>
                 <strong>应用更新</strong>
-                <span id="update-sub">当前版本 v1.1.0</span>
+                <span id="update-sub">当前版本 v1.2.0</span>
               </div>
               <span class="update-chip" id="update-chip" hidden>有新版本</span>
             </div>
@@ -390,6 +456,58 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 联合工作组 -->
+  <div class="modal-layer" id="group-modal" hidden>
+    <div class="modal-backdrop" data-close="group"></div>
+    <div class="modal wide group-modal" role="dialog" aria-modal="true" aria-labelledby="group-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="group-title">联合工作组</h2>
+          <p>把同一个问题同时发到多个账号，收集各自回答（实验性）</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="group" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="group-note">
+          <svg class="icon"><use href="#i-alert"/></svg>
+          <span>依赖 muse.ai 页面结构，改版或未登录时可能失效。广播会真实发送消息并消耗额度。</span>
+        </div>
+        <div class="field">
+          <label>参与账号 <i>*</i></label>
+          <div class="group-members" id="group-members"></div>
+        </div>
+        <div class="field">
+          <label for="group-prompt">要广播的问题 <i>*</i></label>
+          <textarea id="group-prompt" rows="4" maxlength="4000" placeholder="例如：请用三点总结这个选题的受众痛点，并给出三个标题。"></textarea>
+        </div>
+        <div class="group-controls">
+          <label class="group-timeout">等待回复
+            <select id="group-timeout">
+              <option value="60000">60 秒</option>
+              <option value="120000" selected>120 秒</option>
+              <option value="180000">180 秒</option>
+              <option value="300000">300 秒</option>
+            </select>
+          </label>
+          <span class="group-status" id="group-status"></span>
+          <button type="button" class="btn primary" id="btn-group-run">
+            <svg class="icon"><use href="#i-forward"/></svg>广播提问
+          </button>
+        </div>
+        <div class="group-results" id="group-results"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-hint" id="group-foot">结果只保存在当前窗口，不会上传</span>
+        <div class="foot-actions">
+          <button type="button" class="btn ghost" id="btn-group-copy" disabled>复制全部回答</button>
+          <button type="button" class="btn ghost" data-close="group">关闭</button>
+        </div>
+      </div>
     </div>
   </div>
 

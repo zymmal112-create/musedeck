@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, session, shell, WebContentsView } = require('electron');
 const { buildProxyConfig } = require('./lib/proxy');
 
 const AUTH_HOSTS = [
@@ -29,6 +29,11 @@ const AUTH_HOSTS = [
   'accountscenter.instagram.com',
   'threads.net',
 ];
+
+const DEFAULT_SIDEBAR_WIDTH = 238;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 460;
+const SLEEP_SWEEP_MS = 60 * 1000;
 
 function partitionFor(id) {
   return `persist:muse-acct-${id}`;
@@ -65,54 +70,140 @@ function permissionAllowed(permission) {
 }
 
 class AccountWindows {
-  constructor({ getAccount, getSettings, onStatus, logger, iconPath }) {
+  constructor({ getAccount, getAccounts, getSettings, onStatus, onWorkspace, logger, iconPath }) {
     this.getAccount = getAccount;
+    this.getAccounts = getAccounts || (() => []);
     this.getSettings = getSettings;
     this.onStatus = onStatus;
+    this.onWorkspace = onWorkspace;
     this.logger = logger;
     this.iconPath = iconPath;
-    this.windows = new Map();
-    this.sessionToAccount = new Map();
     this.userAgent = buildUserAgent();
+
+    this.entries = new Map();
+    this.sleeping = new Map();
+    this.sessionToAccount = new Map();
+    this.contentsHook = null;
+
+    this.host = null;
+    this.layout = { sidebarWidth: DEFAULT_SIDEBAR_WIDTH };
+    this.activeId = null;
+    this.overlay = false;
+
+    this.sweeper = setInterval(() => this.sweep(), SLEEP_SWEEP_MS);
+    this.sweeper.unref?.();
   }
 
+  /* ---------------- lifecycle ---------------- */
+
   get size() {
-    return this.windows.size;
+    return this.entries.size + this.sleeping.size;
+  }
+
+  get liveCount() {
+    return this.entries.size;
+  }
+
+  get sleepingCount() {
+    return this.sleeping.size;
   }
 
   has(id) {
-    return this.windows.has(id);
+    return this.entries.has(id) || this.sleeping.has(id);
+  }
+
+  isLive(id) {
+    return this.entries.has(id);
+  }
+
+  isSleeping(id) {
+    return this.sleeping.has(id);
   }
 
   get(id) {
-    const entry = this.windows.get(id);
-    return entry && entry.win && !entry.win.isDestroyed() ? entry.win : null;
+    const entry = this.entries.get(id);
+    return entry && entry.kind === 'window' && entry.win && !entry.win.isDestroyed() ? entry.win : null;
   }
 
-  listOpen() {
-    const out = {};
-    for (const [id, entry] of this.windows) {
-      if (!entry.win || entry.win.isDestroyed()) continue;
-      out[id] = {
-        title: entry.win.getTitle(),
-        url: entry.win.webContents.getURL(),
-        focused: entry.win.isFocused(),
-      };
-    }
-    return out;
+  getActiveId() {
+    return this.activeId;
   }
 
-  getUrl(id) {
-    const win = this.get(id);
-    return win ? win.webContents.getURL() : '';
-  }
-
-  findBySession(target) {
-    for (const entry of this.windows.values()) {
-      if (entry.session === target) return entry.id;
-    }
+  getWebContents(id) {
+    const entry = this.entries.get(id);
+    if (!entry) return null;
+    if (entry.kind === 'view') return entry.view.webContents;
+    if (entry.win && !entry.win.isDestroyed()) return entry.win.webContents;
     return null;
   }
+
+  setHost(win) {
+    if (this.host === win) return;
+    this.host = win && !win.isDestroyed() ? win : null;
+    if (!this.host) {
+      this.activeId = null;
+      return;
+    }
+    const sync = () => this.syncBounds();
+    this.host.on('resize', sync);
+    this.host.on('maximize', sync);
+    this.host.on('unmaximize', sync);
+    this.host.on('enter-full-screen', sync);
+    this.host.on('leave-full-screen', sync);
+    this.host.on('restore', sync);
+    this.host.on('closed', () => {
+      this.host = null;
+      this.activeId = null;
+      this.destroyViews();
+    });
+    this.syncBounds();
+  }
+
+  setLayout(width) {
+    const value = Number(width);
+    if (!Number.isFinite(value)) return;
+    this.layout.sidebarWidth = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(value)));
+    this.syncBounds();
+  }
+
+  setOnContents(fn) {
+    this.contentsHook = typeof fn === 'function' ? fn : null;
+    if (!this.contentsHook) return;
+    for (const entry of this.entries.values()) {
+      const account = this.getAccount(entry.id);
+      const wc = this.getWebContents(entry.id);
+      if (account && wc) {
+        try {
+          this.contentsHook(account, wc);
+        } catch (err) {
+          this.logger.warn('内容钩子初始化失败', { id: entry.id, error: err.message });
+        }
+      }
+    }
+  }
+
+  syncBounds() {
+    if (!this.host || this.host.isDestroyed()) return;
+    let width = 0;
+    let height = 0;
+    try {
+      [width, height] = this.host.getContentSize();
+    } catch {
+      return;
+    }
+    const x = Math.max(0, Math.min(this.layout.sidebarWidth, Math.max(0, width - 240)));
+    const bounds = { x, y: 0, width: Math.max(0, width - x), height: Math.max(0, height) };
+    for (const entry of this.entries.values()) {
+      if (entry.kind !== 'view') continue;
+      try {
+        entry.view.setBounds(bounds);
+      } catch {
+        // view is closing
+      }
+    }
+  }
+
+  /* ---------------- sessions ---------------- */
 
   async #prepareSession(account) {
     const partition = partitionFor(account.id);
@@ -140,17 +231,122 @@ class AccountWindows {
     return { partition, ses };
   }
 
-  async open(account, url) {
+  /* ---------------- open / focus ---------------- */
+
+  async open(account, url, { activate = true } = {}) {
+    const sleeping = this.sleeping.get(account.id);
+    const targetUrl = (url && isMuseUrl(url) ? url : sleeping && sleeping.url) || 'https://muse.ai/';
+    const existingEntry = this.entries.get(account.id);
+    const maxLive = Number(this.getSettings().maxOpenWindows) || 8;
+    if (!existingEntry && this.entries.size >= maxLive) {
+      throw new Error(`最多同时打开 ${maxLive} 个账号，请先关闭一个或在设置里调高上限`);
+    }
+
+    if (this.#shouldEmbed()) {
+      if (existingEntry && existingEntry.kind === 'window') {
+        if (url && isMuseUrl(url)) {
+          existingEntry.win.loadURL(url).catch((err) => this.logger.warn('接力打开页面失败', { id: account.id, error: err.message }));
+        }
+        if (activate) {
+          existingEntry.win.show();
+          existingEntry.win.focus();
+        }
+        return { reused: true, mode: 'window' };
+      }
+      if (existingEntry && existingEntry.kind === 'view') {
+        if (url && isMuseUrl(url)) {
+          existingEntry.view.webContents.loadURL(url).catch((err) => this.logger.warn('接力打开页面失败', { id: account.id, error: err.message }));
+        }
+        if (activate) {
+          this.#showOnly(account.id);
+          this.host.show();
+          this.host.focus();
+        }
+        return { reused: true, mode: 'embedded' };
+      }
+      if (sleeping) this.sleeping.delete(account.id);
+      await this.#createView(account, targetUrl);
+      if (activate) {
+        this.#showOnly(account.id);
+        this.host.show();
+        this.host.focus();
+      }
+      return { reused: false, mode: 'embedded' };
+    }
+
+    if (existingEntry && existingEntry.kind === 'view') {
+      if (activate) {
+        this.#showOnly(account.id);
+        this.host.show();
+        this.host.focus();
+      }
+      return { reused: true, mode: 'embedded' };
+    }
+
     const existing = this.get(account.id);
     if (existing) {
       if (url && isMuseUrl(url)) {
         existing.loadURL(url).catch((err) => this.logger.warn('接力打开页面失败', { id: account.id, error: err.message }));
       }
-      existing.show();
-      existing.focus();
-      return { reused: true };
+      if (activate) {
+        existing.show();
+        existing.focus();
+      }
+      return { reused: true, mode: 'window' };
+    }
+    if (sleeping) this.sleeping.delete(account.id);
+    await this.#createWindow(account, targetUrl, { activate });
+    return { reused: false, mode: 'window' };
+  }
+
+  #shouldEmbed() {
+    return Boolean(this.getSettings().singleWindow && this.host && !this.host.isDestroyed());
+  }
+
+  isEmbeddedMode() {
+    return this.#shouldEmbed();
+  }
+
+  async #createView(account, target) {
+    const { partition, ses } = await this.#prepareSession(account);
+    const view = new WebContentsView({
+      webPreferences: {
+        partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: true,
+        webviewTag: false,
+      },
+    });
+    try {
+      view.setBackgroundColor('#0b0e15');
+    } catch {
+      // optional on some builds
     }
 
+    const entry = {
+      id: account.id,
+      kind: 'view',
+      view,
+      session: ses,
+      partition,
+      accountName: account.name,
+      lastUsed: Date.now(),
+    };
+    this.entries.set(account.id, entry);
+    view.setVisible(false);
+    this.host.contentView.addChildView(view);
+    this.syncBounds();
+
+    this.#wireContents(account, view.webContents, this.host, entry);
+    view.webContents.loadURL(target).catch((err) => {
+      this.logger.warn('账号页面加载异常', { id: account.id, error: err.message });
+    });
+    this.onStatus({ type: 'opened', id: account.id, mode: 'embedded' });
+  }
+
+  async #createWindow(account, target, { activate = true } = {}) {
     const { partition, ses } = await this.#prepareSession(account);
     const win = new BrowserWindow({
       width: 1280,
@@ -173,14 +369,46 @@ class AccountWindows {
     });
     win.setMenuBarVisibility(false);
 
-    const entry = { id: account.id, win, session: ses };
-    this.windows.set(account.id, entry);
-
-    const notify = (type, extra = {}) => {
-      this.onStatus({ type, id: account.id, ...extra });
+    const entry = {
+      id: account.id,
+      kind: 'window',
+      win,
+      session: ses,
+      partition,
+      accountName: account.name,
+      lastUsed: Date.now(),
     };
+    this.entries.set(account.id, entry);
 
-    win.webContents.setWindowOpenHandler(({ url: target }) => {
+    this.#wireContents(account, win.webContents, win, entry);
+    win.once('ready-to-show', () => {
+      if (!win || win.isDestroyed()) return;
+      if (activate) win.show();
+    });
+    win.on('focus', () => {
+      entry.lastUsed = Date.now();
+      this.onStatus({ type: 'focus', id: account.id });
+    });
+    win.on('closed', () => {
+      if (entry.sleeping) return;
+      this.entries.delete(account.id);
+      this.sessionToAccount.delete(partition);
+      this.onStatus({ type: 'closed', id: account.id, mode: 'window' });
+      if (this.activeId === account.id) this.activeId = null;
+      this.#notifyWorkspace();
+    });
+
+    win.loadURL(target).catch((err) => {
+      this.logger.warn('账号窗口加载异常', { id: account.id, error: err.message });
+    });
+    this.onStatus({ type: 'opened', id: account.id, mode: 'window' });
+  }
+
+  #wireContents(account, wc, popupParent, entry) {
+    const partition = entry.partition;
+    const notify = (type, extra = {}) => this.onStatus({ type, id: account.id, ...extra });
+
+    wc.setWindowOpenHandler(({ url: target }) => {
       const safeExternal = target && /^(https?:|mailto:|tel:)/i.test(target);
       if (!target || !/^https?:/i.test(target)) {
         if (safeExternal) shell.openExternal(target).catch(() => {});
@@ -192,8 +420,9 @@ class AccountWindows {
           overrideBrowserWindowOptions: {
             width: 540,
             height: 720,
-            parent: win,
+            parent: popupParent && !popupParent.isDestroyed?.() ? popupParent : undefined,
             autoHideMenuBar: true,
+            title: `${account.name} — 登录`,
             backgroundColor: '#0b0e15',
             webPreferences: {
               partition,
@@ -208,7 +437,7 @@ class AccountWindows {
       return { action: 'deny' };
     });
 
-    win.webContents.on('did-create-window', (child) => {
+    wc.on('did-create-window', (child) => {
       child.setMenuBarVisibility(false);
       child.webContents.setWindowOpenHandler(({ url: target }) => {
         if (target && /^https?:/i.test(target)) shell.openExternal(target).catch(() => {});
@@ -219,25 +448,34 @@ class AccountWindows {
       });
     });
 
-    win.webContents.on('will-navigate', (event, target) => {
+    wc.on('will-navigate', (event, target) => {
       if (!/^https?:/i.test(target)) event.preventDefault();
     });
-    win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+    wc.on('will-attach-webview', (event) => event.preventDefault());
 
-    win.webContents.on('page-title-updated', (event, title) => {
-      // Keep the account name in the window title so multiple account windows
-      // remain distinguishable in the taskbar.
-      event.preventDefault();
-      notify('title', { title });
+    wc.on('page-title-updated', (event, title) => {
+      if (entry.kind === 'window') {
+        // Keep the account name in the window title so multiple account windows
+        // remain distinguishable in the taskbar.
+        event.preventDefault();
+        notify('title', { title });
+      } else {
+        entry.pageTitle = title;
+      }
     });
 
-    win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    wc.on('did-finish-load', () => {
+      entry.lastUrl = wc.getURL();
+      notify('loaded', { url: entry.lastUrl });
+    });
+
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return;
       this.logger.warn('页面加载失败', { id: account.id, errorCode, errorDescription, validatedURL });
       notify('error', { errorCode, errorDescription });
     });
 
-    win.webContents.on('context-menu', (_event, params) => {
+    wc.on('context-menu', (_event, params) => {
       const items = [];
       if (params.linkURL && /^https?:\/\//i.test(params.linkURL)) {
         items.push({
@@ -251,57 +489,413 @@ class AccountWindows {
         items.push({ role: 'copy', label: '复制' });
       }
       if (items.length) items.push({ type: 'separator' });
-      items.push({ label: '刷新', click: () => win.reload() });
-      Menu.buildFromTemplate(items).popup({ window: win });
+      items.push({ label: '刷新', click: () => wc.reload() });
+      const menuWindow = popupParent && !popupParent.isDestroyed?.() ? popupParent : null;
+      Menu.buildFromTemplate(items).popup({ window: menuWindow || undefined });
     });
 
-    win.once('ready-to-show', () => {
-      win.show();
-      notify('opened');
+    wc.on('focus', () => {
+      entry.lastUsed = Date.now();
+      if (entry.kind === 'view' && this.activeId === entry.id) {
+        this.#notifyWorkspace();
+      }
     });
 
-    win.on('focus', () => notify('focus'));
-    win.on('closed', () => {
-      this.windows.delete(account.id);
-      this.sessionToAccount.delete(partition);
-      notify('closed');
+    wc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const ctrl = input.control || input.meta;
+      if (!ctrl) return;
+      if (input.key === 'Tab') {
+        event.preventDefault();
+        this.cycle(input.shift ? -1 : 1);
+        return;
+      }
+      if (/^[1-9]$/.test(input.key)) {
+        const index = Number(input.key) - 1;
+        const accounts = this.getAccounts();
+        const target = accounts[index];
+        if (target) {
+          event.preventDefault();
+          this.open(target).catch((err) => this.logger.warn('快捷切换账号失败', { error: err.message }));
+        }
+        return;
+      }
+      if (input.key.toLowerCase() === 'w') {
+        event.preventDefault();
+        this.close(entry.id);
+      }
     });
 
-    const target = url && isMuseUrl(url) ? url : 'https://muse.ai/';
-    win.loadURL(target).catch((err) => {
-      this.logger.warn('账号窗口加载异常', { id: account.id, error: err.message });
-    });
-    return { reused: false };
+    if (this.contentsHook) {
+      try {
+        this.contentsHook(account, wc);
+      } catch (err) {
+        this.logger.warn('内容钩子初始化失败', { id: account.id, error: err.message });
+      }
+    }
   }
 
-  focus(id) {
-    const win = this.get(id);
-    if (!win) return false;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+  /* ---------------- workspace switching ---------------- */
+
+  async showInWorkspace(id) {
+    if (!this.host || this.host.isDestroyed()) return false;
+    const account = this.getAccount(id);
+    if (!account) return false;
+    if (this.sleeping.has(id)) {
+      await this.open(account);
+      return true;
+    }
+    const entry = this.entries.get(id);
+    if (!entry) {
+      await this.open(account);
+      return true;
+    }
+    if (entry.kind !== 'view') {
+      // A standalone window from an earlier mode: focus it instead of embedding.
+      this.focus(id).catch(() => {});
+      return false;
+    }
+    this.#showOnly(id);
+    this.host.show();
+    this.host.focus();
+    return true;
+  }
+
+  hideWorkspace() {
+    if (!this.activeId && !this.#hasVisibleViews()) return false;
+    this.activeId = null;
+    for (const entry of this.entries.values()) {
+      if (entry.kind === 'view') {
+        try {
+          entry.view.setVisible(false);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.#updateHostTitle();
+    this.#notifyWorkspace();
+    return true;
+  }
+
+  setOverlay(value) {
+    this.overlay = Boolean(value);
+    this.#applyVisibility();
+  }
+
+  workspaceState() {
+    return {
+      activeId: this.activeId,
+      openIds: Array.from(this.entries.keys()),
+      sleepingIds: Array.from(this.sleeping.keys()),
+      sidebarWidth: this.layout.sidebarWidth,
+    };
+  }
+
+  #hasVisibleViews() {
+    for (const entry of this.entries.values()) {
+      if (entry.kind === 'view') return true;
+    }
+    return false;
+  }
+
+  #showOnly(id) {
+    const entry = this.entries.get(id);
+    if (!entry || entry.kind !== 'view') return;
+    this.activeId = id;
+    entry.lastUsed = Date.now();
+    this.#applyVisibility();
+    this.#updateHostTitle();
+    this.#notifyWorkspace();
+  }
+
+  #applyVisibility() {
+    for (const entry of this.entries.values()) {
+      if (entry.kind !== 'view') continue;
+      const visible = entry.id === this.activeId && !this.overlay;
+      try {
+        entry.view.setVisible(visible);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  #updateHostTitle() {
+    if (!this.host || this.host.isDestroyed()) return;
+    if (this.activeId) {
+      const account = this.getAccount(this.activeId);
+      this.host.setTitle(account ? `${account.name} — MuseDeck` : 'MuseDeck');
+    } else {
+      this.host.setTitle('MuseDeck');
+    }
+  }
+
+  #notifyWorkspace() {
+    if (!this.onWorkspace) return;
+    try {
+      this.onWorkspace(this.workspaceState());
+    } catch (err) {
+      this.logger.warn('广播工作区状态失败', { error: err.message });
+    }
+  }
+
+  cycle(direction = 1) {
+    const accounts = this.getAccounts();
+    const order = accounts.filter((account) => this.entries.has(account.id) || this.sleeping.has(account.id));
+    if (!order.length) return false;
+    const current = order.findIndex((account) => account.id === this.activeId);
+    const nextIndex = current < 0 ? 0 : (current + direction + order.length) % order.length;
+    const next = order[nextIndex];
+    if (!next) return false;
+    this.open(next).catch((err) => this.logger.warn('切换账号失败', { error: err.message }));
+    return true;
+  }
+
+  /* ---------------- listing ---------------- */
+
+  listOpen() {
+    const out = {};
+    for (const [id, entry] of this.entries) {
+      const account = this.getAccount(id);
+      const name = account ? account.name : id;
+      if (entry.kind === 'view') {
+        out[id] = {
+          title: name,
+          url: entry.view.webContents.getURL(),
+          focused: id === this.activeId,
+          state: 'running',
+          mode: 'embedded',
+        };
+      } else if (entry.win && !entry.win.isDestroyed()) {
+        out[id] = {
+          title: entry.win.getTitle() || name,
+          url: entry.win.webContents.getURL(),
+          focused: entry.win.isFocused(),
+          state: 'running',
+          mode: 'window',
+        };
+      }
+    }
+    for (const [id, entry] of this.sleeping) {
+      const account = this.getAccount(id);
+      out[id] = {
+        title: account ? account.name : id,
+        url: entry.url || '',
+        focused: false,
+        state: 'sleeping',
+        mode: entry.mode || 'window',
+      };
+    }
+    return out;
+  }
+
+  getUrl(id) {
+    const entry = this.entries.get(id);
+    if (entry) {
+      return entry.kind === 'view' ? entry.view.webContents.getURL() : entry.win.webContents.getURL();
+    }
+    const sleeping = this.sleeping.get(id);
+    return sleeping ? sleeping.url || '' : '';
+  }
+
+  findBySession(target) {
+    for (const entry of this.entries.values()) {
+      if (entry.session === target) return entry.id;
+    }
+    for (const [partition, id] of this.sessionToAccount) {
+      if (session.fromPartition(partition) === target) return id;
+    }
+    return null;
+  }
+
+  /* ---------------- focus / close / sleep ---------------- */
+
+  async focus(id) {
+    if (this.sleeping.has(id)) {
+      const account = this.getAccount(id);
+      if (!account) return false;
+      await this.open(account);
+      return true;
+    }
+    const entry = this.entries.get(id);
+    if (!entry) return false;
+    if (entry.kind === 'view') {
+      return this.showInWorkspace(id);
+    }
+    if (entry.win.isMinimized()) entry.win.restore();
+    entry.win.show();
+    entry.win.focus();
+    entry.lastUsed = Date.now();
     return true;
   }
 
   close(id) {
-    const win = this.get(id);
-    if (!win) return false;
-    win.close();
+    const sleeping = this.sleeping.get(id);
+    if (sleeping) {
+      this.sleeping.delete(id);
+      this.onStatus({ type: 'closed', id, mode: sleeping.mode || 'sleep' });
+      this.#notifyWorkspace();
+      return true;
+    }
+
+    const entry = this.entries.get(id);
+    if (!entry) return false;
+
+    if (entry.kind === 'view') {
+      this.#destroyView(entry);
+      this.entries.delete(id);
+      if (this.activeId === id) this.activeId = null;
+      const next = this.#nextOpenViewId();
+      if (next) {
+        this.activeId = next;
+      }
+      this.#applyVisibility();
+      this.#updateHostTitle();
+      this.onStatus({ type: 'closed', id, mode: 'embedded' });
+      this.#notifyWorkspace();
+      return true;
+    }
+
+    entry.win.close();
     return true;
   }
 
   closeAll() {
-    for (const entry of this.windows.values()) {
-      if (entry.win && !entry.win.isDestroyed()) entry.win.close();
+    const ids = new Set([...this.entries.keys(), ...this.sleeping.keys()]);
+    for (const id of ids) this.close(id);
+    this.activeId = null;
+    this.#notifyWorkspace();
+  }
+
+  sleep(id, { silent = false } = {}) {
+    const entry = this.entries.get(id);
+    const sleeping = this.sleeping.get(id);
+    if (sleeping) return false;
+    if (!entry) return false;
+
+    const wc = this.getWebContents(id);
+    if (!wc || wc.isDestroyed()) return false;
+    const url = wc.getURL();
+
+    if (entry.kind === 'view') {
+      this.#destroyView(entry);
+    } else {
+      entry.sleeping = true;
+      try {
+        entry.win.destroy();
+      } catch {
+        // ignore
+      }
+    }
+
+    this.entries.delete(id);
+    this.sleeping.set(id, { url, since: Date.now(), mode: entry.kind === 'view' ? 'embedded' : 'window' });
+    if (this.activeId === id) {
+      this.activeId = this.#nextOpenViewId();
+      this.#applyVisibility();
+    }
+    this.#updateHostTitle();
+    if (!silent) {
+      this.onStatus({ type: 'sleeping', id });
+      this.#notifyWorkspace();
+    }
+    return true;
+  }
+
+  sleepAll({ includeActive = false } = {}) {
+    let count = 0;
+    for (const [id, entry] of Array.from(this.entries.entries())) {
+      if (!includeActive && id === this.activeId) continue;
+      if (entry.kind === 'window' && entry.win.isFocused()) continue;
+      const wc = this.getWebContents(id);
+      if (wc && !wc.isDestroyed() && wc.isCurrentlyAudible()) continue;
+      if (this.sleep(id, { silent: true })) count += 1;
+    }
+    if (count) {
+      if (!this.activeId) {
+        this.#applyVisibility();
+        this.#updateHostTitle();
+      }
+      this.onStatus({ type: 'sleeping', id: null, count });
+      this.#notifyWorkspace();
+    }
+    return count;
+  }
+
+  sweep() {
+    const minutes = Number(this.getSettings().sleepAfterMinutes);
+    if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+    const ttl = Math.max(60 * 1000, minutes * 60 * 1000);
+    const now = Date.now();
+    let count = 0;
+    for (const [id, entry] of Array.from(this.entries.entries())) {
+      if (id === this.activeId && entry.kind === 'view') continue;
+      if (entry.kind === 'window' && entry.win.isFocused()) continue;
+      if (entry.kind === 'view' && !this.activeId) {
+        // Hidden dashboard views still count as background work.
+      }
+      const wc = this.getWebContents(id);
+      if (!wc || wc.isDestroyed()) continue;
+      if (wc.isCurrentlyAudible()) continue;
+      if (now - entry.lastUsed < ttl) continue;
+      if (this.sleep(id, { silent: true })) count += 1;
+    }
+    if (count) {
+      if (!this.activeId) {
+        this.#applyVisibility();
+        this.#updateHostTitle();
+      }
+      this.onStatus({ type: 'sleeping', id: null, count });
+      this.#notifyWorkspace();
+    }
+    return count;
+  }
+
+  #nextOpenViewId() {
+    for (const [id, entry] of this.entries) {
+      if (entry.kind === 'view') return id;
+    }
+    return null;
+  }
+
+  #destroyView(entry) {
+    try {
+      if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(entry.view);
+    } catch {
+      // already detached
+    }
+    try {
+      entry.view.webContents.close();
+    } catch {
+      // already destroyed
     }
   }
 
-  destroyAll() {
-    for (const entry of this.windows.values()) {
-      if (entry.win && !entry.win.isDestroyed()) entry.win.destroy();
+  destroyViews() {
+    for (const entry of Array.from(this.entries.values())) {
+      if (entry.kind !== 'view') continue;
+      this.#destroyView(entry);
+      this.entries.delete(entry.id);
     }
-    this.windows.clear();
+    this.activeId = null;
   }
+
+  destroyAll() {
+    for (const entry of Array.from(this.entries.values())) {
+      if (entry.kind === 'view') {
+        this.#destroyView(entry);
+      } else if (entry.win && !entry.win.isDestroyed()) {
+        entry.win.destroy();
+      }
+    }
+    this.entries.clear();
+    this.sleeping.clear();
+    this.activeId = null;
+    this.#notifyWorkspace();
+  }
+
+  /* ---------------- proxy / data ---------------- */
 
   async applyProxy(id, proxy) {
     const ses = session.fromPartition(partitionFor(id));
@@ -314,11 +908,17 @@ class AccountWindows {
   }
 
   updateTitle(id, name) {
-    const win = this.get(id);
-    if (win) win.setTitle(`${name} — MuseDeck`);
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    entry.accountName = name;
+    if (entry.kind === 'window' && entry.win && !entry.win.isDestroyed()) {
+      entry.win.setTitle(`${name} — MuseDeck`);
+    }
+    if (this.activeId === id) this.#updateHostTitle();
   }
 
   async clearAccountData(id) {
+    this.sleeping.delete(id);
     const partition = partitionFor(id);
     const ses = session.fromPartition(partition);
     this.sessionToAccount.delete(partition);
@@ -356,4 +956,5 @@ module.exports = {
   isMuseUrl,
   isAuthUrl,
   buildUserAgent,
+  DEFAULT_SIDEBAR_WIDTH,
 };

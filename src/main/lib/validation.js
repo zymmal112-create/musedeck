@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { normalizeQuota } = require('./quota');
 
 const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -15,6 +16,9 @@ const DEFAULT_SETTINGS = {
   downloadDir: '',
   maxOpenWindows: 8,
   confirmCloseAll: true,
+  singleWindow: true,
+  sleepAfterMinutes: 20,
+  autoRelayQuota: false,
 };
 
 const DEFAULT_PROXY = {
@@ -93,6 +97,7 @@ function normalizeAccount(input, { now = new Date().toISOString(), fallbackName 
     tags: normalizeTags(raw.tags),
     avatar: normalizeAvatar(raw.avatar),
     proxy: normalizeProxy(raw.proxy),
+    quota: normalizeQuota(raw.quota),
     createdAt: raw.createdAt || now,
     updatedAt: now,
     lastOpenedAt: raw.lastOpenedAt || '',
@@ -109,6 +114,10 @@ function normalizeSettings(input) {
   if (typeof raw.downloadDir === 'string') settings.downloadDir = text(raw.downloadDir, 500);
   const max = Number.parseInt(raw.maxOpenWindows, 10);
   if (Number.isInteger(max)) settings.maxOpenWindows = Math.min(16, Math.max(1, max));
+  if (typeof raw.singleWindow === 'boolean') settings.singleWindow = raw.singleWindow;
+  if (typeof raw.autoRelayQuota === 'boolean') settings.autoRelayQuota = raw.autoRelayQuota;
+  const sleep = Number.parseInt(raw.sleepAfterMinutes, 10);
+  if (Number.isInteger(sleep)) settings.sleepAfterMinutes = Math.min(240, Math.max(0, sleep));
   return settings;
 }
 
