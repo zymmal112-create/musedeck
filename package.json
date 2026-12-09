@@ -1,6 +1,6 @@
 {
   "name": "musedeck",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "MuseDeck — Windows 多账号工作台 for muse.ai：隔离会话、独立代理、加密备份、托盘常驻",
   "main": "src/main/index.js",
   "author": "MuseDeck",
@@ -11,7 +11,7 @@
     "test": "node --test",
     "smoke": "electron . --smoke-test",
     "icon": "electron scripts/gen-icon.js",
-    "dist": "electron-builder --win nsis portable",
+    "dist": "electron-builder --win nsis portable --publish never",
     "pack": "electron-builder --win dir"
   },
   "devDependencies": {
@@ -64,6 +64,14 @@
       "artifactName": "MuseDeck-${version}-portable.exe"
     },
     "artifactName": "MuseDeck-${version}-${arch}.${ext}",
-    "publish": null
+    "publish": {
+      "provider": "github",
+      "owner": "zymmal112-create",
+      "repo": "musedeck",
+      "releaseType": "release"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

@@ -54,6 +54,26 @@ function registerIpc(ctx) {
 
   handle('app:info', () => appInfo({ app, paths: ctx.paths, version: app.getVersion() }));
 
+  handle('update:status', () => (ctx.updater ? ctx.updater.snapshot() : null));
+
+  handle('update:check', async () => {
+    if (!ctx.updater) throw new Error('更新模块尚未就绪');
+    return ctx.updater.check({ manual: true });
+  });
+
+  handle('update:download', async () => {
+    if (!ctx.updater) throw new Error('更新模块尚未就绪');
+    return ctx.updater.download();
+  });
+
+  handle('update:install', () => {
+    if (!ctx.updater) throw new Error('更新模块尚未就绪');
+    setTimeout(() => {
+      if (ctx.updater) ctx.updater.install();
+    }, 80);
+    return { started: true };
+  });
+
   handle('account:create', (payload) => {
     const account = createAccount(ctx.state, payload || {});
     persist('account-created');

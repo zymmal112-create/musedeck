@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld('musedeck', {
   platform: process.platform,
   getState: () => call('state:get'),
   getAppInfo: () => call('app:info'),
+  getUpdateStatus: () => call('update:status'),
+  checkForUpdates: () => call('update:check'),
+  downloadUpdate: () => call('update:download'),
+  installUpdate: () => call('update:install'),
 
   createAccount: (payload) => call('account:create', payload),
   updateAccount: (id, patch) => call('account:update', id, patch),
@@ -51,5 +55,10 @@ contextBridge.exposeInMainWorld('musedeck', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('app:notice', listener);
     return () => ipcRenderer.removeListener('app:notice', listener);
+  },
+  onUpdateStatus: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update:status', listener);
+    return () => ipcRenderer.removeListener('update:status', listener);
   },
 });

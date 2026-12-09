@@ -79,7 +79,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.0.0</span>
+        <span class="version" id="side-version">v1.1.0</span>
       </div>
     </aside>
 
@@ -103,6 +103,20 @@
           </button>
         </div>
       </header>
+
+      <div class="update-banner" id="update-banner" hidden>
+        <svg class="icon"><use href="#i-spark"/></svg>
+        <div class="update-banner-copy">
+          <strong id="update-banner-title">发现新版本</strong>
+          <span id="update-banner-desc">下载后重启即可完成安装。</span>
+        </div>
+        <div class="update-banner-actions">
+          <button type="button" class="btn small primary" id="btn-banner-action">下载更新</button>
+          <button type="button" class="icon-btn" id="btn-banner-close" aria-label="稍后提醒">
+            <svg class="icon"><use href="#i-x"/></svg>
+          </button>
+        </div>
+      </div>
 
       <section class="toolbar">
         <div class="chips" id="filters">
@@ -143,7 +157,7 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.0.0</span>
+          <span id="status-version">MuseDeck v1.1.0</span>
         </div>
       </footer>
     </main>
@@ -349,12 +363,23 @@
               <em>排障时使用</em>
               <svg class="icon chevron"><use href="#i-chevron"/></svg>
             </button>
-            <button type="button" class="link-row" id="btn-releases">
-              <svg class="icon"><use href="#i-external"/></svg>
-              <span>检查新版本</span>
-              <em id="release-text">GitHub Releases</em>
-              <svg class="icon chevron"><use href="#i-chevron"/></svg>
-            </button>
+          </div>
+          <div class="update-panel" id="update-panel">
+            <div class="update-panel-head">
+              <div>
+                <strong>应用更新</strong>
+                <span id="update-sub">当前版本 v1.1.0</span>
+              </div>
+              <span class="update-chip" id="update-chip" hidden>有新版本</span>
+            </div>
+            <p class="update-status" id="update-status">尚未检查更新</p>
+            <div class="update-progress" id="update-progress" hidden><i id="update-progress-bar"></i></div>
+            <div class="update-actions">
+              <button type="button" class="btn small ghost" id="btn-check-update">检查更新</button>
+              <button type="button" class="btn small primary" id="btn-download-update" hidden>下载更新</button>
+              <button type="button" class="btn small primary" id="btn-install-update" hidden>重启并安装</button>
+              <button type="button" class="btn small text" id="btn-releases">打开发布页</button>
+            </div>
           </div>
         </div>
         <div class="modal-foot">

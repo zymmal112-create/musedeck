@@ -35,6 +35,7 @@ function appInfo({ app, paths, version }) {
     dataDir: paths.dataDir,
     stateFile: paths.stateFile,
     logFile: `${paths.logDir}\\app.log`,
+    portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
     releasesUrl: GITHUB_REPO ? `https://github.com/${GITHUB_REPO}/releases/latest` : '',
   };
 }

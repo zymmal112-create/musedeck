@@ -12,9 +12,11 @@ const { findAccount, createAccount, touchOpened } = require('./lib/accounts');
 const { AccountWindows, buildUserAgent, isMuseUrl } = require('./windows');
 const { registerIpc } = require('./ipc');
 const { publicState } = require('./view');
+const { createUpdater } = require('./updater');
 
 const isSmoke = process.argv.includes('--smoke-test');
 const startHidden = process.argv.includes('--hidden');
+const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
 
 app.setName('MuseDeck');
 app.setAppUserModelId('com.musedeck.app');
@@ -43,6 +45,7 @@ let paths = null;
 let windows = null;
 let dashboard = null;
 let tray = null;
+let updater = null;
 let quitting = false;
 let startupNotice = '';
 let trayHintShown = false;
@@ -117,6 +120,19 @@ async function start() {
     iconPath: iconPath(),
   });
 
+  updater = createUpdater({
+    app,
+    logger,
+    isPortable,
+    isSmoke,
+    onStatus: broadcastUpdate,
+    onNotice: showNotice,
+    beforeInstall: () => {
+      quitting = true;
+      if (windows) windows.destroyAll();
+    },
+  });
+
   registerIpc({
     app,
     ipcMain: require('electron').ipcMain,
@@ -124,6 +140,7 @@ async function start() {
     persist,
     broadcast,
     windows,
+    updater,
     logger,
     paths,
     dashboard: () => dashboard,
@@ -134,6 +151,7 @@ async function start() {
   app.on('login', handleProxyLogin);
   app.on('before-quit', () => {
     quitting = true;
+    if (updater) updater.stop();
     if (windows) windows.destroyAll();
   });
   app.on('window-all-closed', () => {
@@ -143,6 +161,7 @@ async function start() {
 
   applySettings();
   createDashboard();
+  updater.start();
 
   if (!isSmoke) {
     createTray();
@@ -212,6 +231,15 @@ function broadcast(reason) {
   if (!dashboard || dashboard.isDestroyed()) return;
   try {
     dashboard.webContents.send('state:changed', { ...publicState(state, windows ? windows.listOpen() : {}), reason });
+  } catch {
+    // dashboard may be reloading
+  }
+}
+
+function broadcastUpdate(status) {
+  if (!dashboard || dashboard.isDestroyed()) return;
+  try {
+    dashboard.webContents.send('update:status', status);
   } catch {
     // dashboard may be reloading
   }
@@ -546,6 +574,32 @@ async function runSmoke() {
     await delay(240);
   } catch (err) {
     result.consoleErrors.push(`modal check failed: ${err.message}`);
+  }
+
+  try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-settings').click()`, true);
+    await delay(380);
+    result.settingsOpen = await win.webContents.executeJavaScript(
+      `!document.getElementById('settings-modal').hidden`,
+      true,
+    );
+    result.updatePanel = await win.webContents.executeJavaScript(`(() => {
+      const panel = document.getElementById('update-panel');
+      const status = document.getElementById('update-status');
+      return {
+        visible: Boolean(panel && panel.offsetParent),
+        status: status ? status.textContent : '',
+        checkVisible: Boolean(document.getElementById('btn-check-update') && document.getElementById('btn-check-update').offsetParent),
+      };
+    })()`, true);
+    const settingsImage = await win.webContents.capturePage();
+    const settingsFile = path.join(outDir, 'smoke-settings.png');
+    fs.writeFileSync(settingsFile, settingsImage.toPNG());
+    result.settingsScreenshot = settingsFile;
+    await win.webContents.executeJavaScript(`document.querySelector('#settings-modal [data-close="settings"]').click()`, true);
+    await delay(240);
+  } catch (err) {
+    result.consoleErrors.push(`settings check failed: ${err.message}`);
   }
 
   try {

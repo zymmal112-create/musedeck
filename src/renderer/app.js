@@ -17,6 +17,8 @@ const state = {
   themeSetting: 'dark',
   savedSettingsTheme: 'dark',
   statusTimer: null,
+  update: null,
+  updateDismissed: '',
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -47,6 +49,20 @@ const els = {
   openAll: $('#btn-open-all'),
   closeAll: $('#btn-close-all'),
   add: $('#btn-add'),
+
+  updateBanner: $('#update-banner'),
+  updateBannerTitle: $('#update-banner-title'),
+  updateBannerDesc: $('#update-banner-desc'),
+  bannerAction: $('#btn-banner-action'),
+  bannerClose: $('#btn-banner-close'),
+  updateSub: $('#update-sub'),
+  updateChip: $('#update-chip'),
+  updateStatus: $('#update-status'),
+  updateProgress: $('#update-progress'),
+  updateProgressBar: $('#update-progress-bar'),
+  checkUpdate: $('#btn-check-update'),
+  downloadUpdate: $('#btn-download-update'),
+  installUpdate: $('#btn-install-update'),
 
   accountModal: $('#account-modal'),
   accountForm: $('#account-form'),
@@ -88,7 +104,6 @@ const els = {
   openData: $('#btn-open-data'),
   openLogs: $('#btn-open-logs'),
   releasesBtn: $('#btn-releases'),
-  releaseText: $('#release-text'),
   dataDirText: $('#data-dir-text'),
   aboutLine: $('#about-line'),
   saveSettings: $('#btn-save-settings'),
@@ -129,14 +144,20 @@ async function init() {
   });
 
   try {
-    const [data, info] = await Promise.all([api.getState(), api.getAppInfo()]);
+    const [data, info, update] = await Promise.all([
+      api.getState(),
+      api.getAppInfo(),
+      api.getUpdateStatus().catch(() => null),
+    ]);
     state.data = data;
     state.info = info;
+    state.update = update;
     state.savedSettingsTheme = data.settings.theme;
     state.themeSetting = data.settings.theme;
     applyTheme(data.settings.theme);
     applyInfo();
     render();
+    renderUpdate();
     api.onStateChanged((payload) => {
       state.data = payload;
       state.savedSettingsTheme = payload.settings.theme;
@@ -144,6 +165,10 @@ async function init() {
     });
     api.onNotice((notice) => {
       if (notice && notice.message) toast(notice.kind || 'info', notice.message);
+    });
+    api.onUpdateStatus((status) => {
+      state.update = status;
+      renderUpdate();
     });
   } catch (err) {
     toast('error', `加载失败：${err.message}`);
@@ -163,7 +188,6 @@ function applyInfo() {
   els.statusData.title = state.info.dataDir;
   els.dataDirText.textContent = shortPath(state.info.dataDir);
   els.dataDirText.title = state.info.dataDir;
-  els.releaseText.textContent = state.info.releasesUrl ? 'GitHub Releases' : '尚未配置';
   els.aboutLine.textContent = `MuseDeck ${version} · Electron ${state.info.electron} · Chromium ${state.info.chrome}`;
 }
 
@@ -172,6 +196,107 @@ function shortPath(value) {
   const parts = String(value).split(/[\\/]/).filter(Boolean);
   if (parts.length <= 3) return value;
   return `…\\${parts.slice(-2).join('\\')}`;
+}
+
+/* ---------------- updates ---------------- */
+
+function updateKey(status) {
+  return status ? `${status.phase}:${status.version || ''}` : '';
+}
+
+function renderUpdate() {
+  const status = state.update;
+  const version = (state.info && state.info.version) || status?.currentVersion || '';
+  const portable = Boolean(status && status.portable);
+  els.updateSub.textContent = `当前版本 v${version}${portable ? ' · 免安装版' : ''}`;
+
+  if (!status) {
+    els.updateStatus.textContent = '尚未检查更新';
+    els.updateStatus.className = 'update-status';
+    return;
+  }
+
+  const hasNew = status.phase === 'available' || status.phase === 'downloaded';
+  els.updateChip.hidden = !hasNew;
+  els.updateChip.textContent = status.version ? `v${status.version}` : '有新版本';
+
+  const percent = status.phase === 'downloaded' ? 100 : Math.max(0, Math.min(100, Number(status.percent) || 0));
+  const showProgress = status.phase === 'downloading' || status.phase === 'downloaded';
+  els.updateProgress.hidden = !showProgress;
+  els.updateProgressBar.style.width = `${percent}%`;
+
+  let text = status.message || '';
+  if (status.phase === 'idle') text = '尚未检查更新';
+  if (status.phase === 'none') text = `已是最新版本${version ? `（v${version}）` : ''}`;
+  els.updateStatus.textContent = text;
+  els.updateStatus.className = `update-status${status.phase === 'error' ? ' error' : hasNew ? ' highlight' : ''}`;
+
+  els.checkUpdate.hidden = portable;
+  els.checkUpdate.disabled = status.phase === 'checking' || status.phase === 'downloading';
+  els.checkUpdate.textContent = status.phase === 'checking' ? '检查中…' : '检查更新';
+  els.downloadUpdate.hidden = status.phase !== 'available' || portable;
+  els.downloadUpdate.disabled = status.phase === 'downloading';
+  els.installUpdate.hidden = status.phase !== 'downloaded';
+
+  const showBanner = hasNew && state.updateDismissed !== updateKey(status);
+  els.updateBanner.hidden = !showBanner;
+  if (showBanner) {
+    if (status.phase === 'downloaded') {
+      els.updateBannerTitle.textContent = status.version ? `v${status.version} 已准备好` : '更新已准备好';
+      els.updateBannerDesc.textContent = '重启 MuseDeck 完成安装，账号数据与登录状态都会保留。';
+      els.bannerAction.textContent = '重启并安装';
+    } else {
+      els.updateBannerTitle.textContent = status.version ? `发现新版本 v${status.version}` : '发现新版本';
+      els.updateBannerDesc.textContent = '先下载更新，完成后重启即可安装。';
+      els.bannerAction.textContent = '下载更新';
+    }
+  }
+}
+
+async function checkUpdates() {
+  try {
+    const status = await api.checkForUpdates();
+    if (status) {
+      state.update = status;
+      renderUpdate();
+    }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function downloadUpdate() {
+  try {
+    const status = await api.downloadUpdate();
+    if (status) {
+      state.update = status;
+      renderUpdate();
+    }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function installUpdate() {
+  const version = state.update && state.update.version;
+  const ok = await confirmDialog({
+    title: version ? `重启并安装 v${version}？` : '重启并安装更新？',
+    sub: '安装完成后面板会自动重新打开',
+    message: 'MuseDeck 会先关闭所有账号窗口，再启动安装程序。账号数据、Cookie 与代理配置都会保留。',
+    okText: '重启并安装',
+  });
+  if (!ok) return;
+  try {
+    await api.installUpdate();
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function runUpdateAction() {
+  if (!state.update) return;
+  if (state.update.phase === 'downloaded') await installUpdate();
+  else await downloadUpdate();
 }
 
 /* ---------------- rendering ---------------- */
@@ -687,6 +812,7 @@ function openSettings() {
   els.sDownload.value = settings.downloadDir || '';
   setThemeButtons(settings.theme);
   applyTheme(settings.theme);
+  renderUpdate();
   showModal(els.settingsModal);
 }
 
@@ -983,6 +1109,14 @@ function bindEvents() {
   els.openLogs.addEventListener('click', () => api.openLogs().catch((err) => toast('error', err.message)));
   els.releasesBtn.addEventListener('click', () => {
     api.openReleases().catch((err) => toast('info', err.message));
+  });
+  els.checkUpdate.addEventListener('click', checkUpdates);
+  els.downloadUpdate.addEventListener('click', downloadUpdate);
+  els.installUpdate.addEventListener('click', installUpdate);
+  els.bannerAction.addEventListener('click', runUpdateAction);
+  els.bannerClose.addEventListener('click', () => {
+    if (state.update) state.updateDismissed = updateKey(state.update);
+    renderUpdate();
   });
 
   els.passwordForm.addEventListener('submit', submitPassword);
