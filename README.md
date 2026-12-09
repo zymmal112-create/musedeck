@@ -1,8 +1,14 @@
 # MuseDeck
 
+[![Release](https://img.shields.io/github/v/release/zymmal112-create/musedeck?label=release)](https://github.com/zymmal112-create/musedeck/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4)](#安装)
+[![License](https://img.shields.io/github/license/zymmal112-create/musedeck)](LICENSE)
+
 Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在独立的浏览器会话里，登录一次长期保持；支持每账号独立代理、加密备份、托盘常驻与一键切换。
 
 > 本项目是 clean-room 实现，没有复制任何未授权仓库的代码。
+
+![MuseDeck 账号工作台](docs/screenshot.png)
 
 ---
 
