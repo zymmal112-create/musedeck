@@ -1,6 +1,6 @@
 {
   "name": "musedeck",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MuseDeck — Windows 多账号工作台 for muse.ai：隔离会话、独立代理、加密备份、托盘常驻",
   "main": "src/main/index.js",
   "author": "MuseDeck",
@@ -38,11 +38,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico"

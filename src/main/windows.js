@@ -224,7 +224,10 @@ class AccountWindows {
     });
     win.webContents.on('will-attach-webview', (event) => event.preventDefault());
 
-    win.webContents.on('page-title-updated', (_event, title) => {
+    win.webContents.on('page-title-updated', (event, title) => {
+      // Keep the account name in the window title so multiple account windows
+      // remain distinguishable in the taskbar.
+      event.preventDefault();
       notify('title', { title });
     });
 
