@@ -1,0 +1,65 @@
+{
+  "name": "musedeck",
+  "version": "1.0.0",
+  "description": "MuseDeck — Windows 多账号工作台 for muse.ai：隔离会话、独立代理、加密备份、托盘常驻",
+  "main": "src/main/index.js",
+  "author": "MuseDeck",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "smoke": "electron . --smoke-test",
+    "icon": "electron scripts/gen-icon.js",
+    "dist": "electron-builder --win nsis portable",
+    "pack": "electron-builder --win dir"
+  },
+  "devDependencies": {
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.musedeck.app",
+    "productName": "MuseDeck",
+    "copyright": "Copyright © 2026 MuseDeck",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.ico",
+      "build/icon.png",
+      "package.json",
+      "LICENSE",
+      "README.md"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MuseDeck",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "MuseDeck-${version}-portable.exe"
+    },
+    "artifactName": "MuseDeck-${version}-${arch}.${ext}",
+    "publish": null
+  }
+}

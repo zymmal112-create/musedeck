@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MuseDeck</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h10"/><path d="M18 6h2"/><circle cx="16" cy="6" r="2"/><path d="M4 12h2"/><path d="M10 12h10"/><circle cx="8" cy="12" r="2"/><path d="M4 18h8"/><path d="M16 18h4"/><circle cx="14" cy="18" r="2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M20 15v3a2 2 0 0 1-2 2h-3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 3h6l1 4H8z"/><path d="m7 7 1 13h8l1-13"/><path d="M10 11v5"/><path d="M14 11v5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4.5 4.5 0 0 0 6.4.4l2.2-2.2a4.5 4.5 0 0 0-6.4-6.4l-1.3 1.3"/><path d="M14 11a4.5 4.5 0 0 0-6.4-.4l-2.2 2.2a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 20V9"/><path d="m7 14 5-5 5 5"/><path d="M5 4h14"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.4 3 7.4 7 9 4-1.6 7-4.6 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 4 5.8 4 9s-1.5 6.4-4 9c-2.5-2.6-4-5.8-4-9s1.5-6.4 4-9z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3 20h18z"/><path d="M12 10v4"/><circle cx="12" cy="17.5" r=".7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m5.6 5.6 2.8 2.8"/><path d="m15.6 15.6 2.8 2.8"/><path d="m18.4 5.6-2.8 2.8"/><path d="m8.4 15.6-2.8 2.8"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">M</div>
+        <div class="brand-text"><strong>MuseDeck</strong><span>多账号工作台</span></div>
+      </div>
+
+      <nav class="nav">
+        <button type="button" class="nav-item active">
+          <svg class="icon"><use href="#i-grid"/></svg>
+          <span>账号工作台</span>
+          <em id="nav-count">0</em>
+        </button>
+        <button type="button" class="nav-item" id="nav-settings">
+          <svg class="icon"><use href="#i-settings"/></svg>
+          <span>设置与备份</span>
+        </button>
+      </nav>
+
+      <div class="side-stats">
+        <div class="stat">
+          <span class="stat-label">账号</span>
+          <strong id="stat-total">0</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">运行中</span>
+          <strong id="stat-running" class="green">0</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">独立代理</span>
+          <strong id="stat-proxy">0</strong>
+        </div>
+      </div>
+
+      <div class="side-note">
+        <svg class="icon"><use href="#i-shield"/></svg>
+        <div><strong>本地隔离</strong><span>每个账号独立会话<br>数据只保存在本机</span></div>
+      </div>
+
+      <div class="side-foot">
+        <button type="button" class="data-link" id="btn-data-dir" title="打开数据目录">
+          <svg class="icon"><use href="#i-folder"/></svg>
+          <span id="side-data-label">数据目录</span>
+        </button>
+        <span class="version" id="side-version">v1.0.0</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="title-block">
+          <h1>账号工作台</h1>
+          <p>隔离会话 · 独立代理 · 一键切换</p>
+        </div>
+        <div class="top-actions">
+          <label class="search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input id="search" type="search" placeholder="搜索名称、备注或标签" autocomplete="off" spellcheck="false">
+            <kbd>Ctrl F</kbd>
+          </label>
+          <button type="button" class="btn ghost" id="btn-open-all">
+            <svg class="icon"><use href="#i-play"/></svg>打开全部
+          </button>
+          <button type="button" class="btn primary" id="btn-add">
+            <svg class="icon"><use href="#i-plus"/></svg>新增账号
+          </button>
+        </div>
+      </header>
+
+      <section class="toolbar">
+        <div class="chips" id="filters">
+          <button type="button" class="chip active" data-filter="all">全部 <em id="count-all">0</em></button>
+          <button type="button" class="chip" data-filter="open">运行中 <em id="count-open">0</em></button>
+          <button type="button" class="chip" data-filter="closed">未打开 <em id="count-closed">0</em></button>
+          <button type="button" class="chip" data-filter="proxy">独立代理 <em id="count-proxy">0</em></button>
+        </div>
+        <div class="toolbar-right">
+          <span class="limit-hint" id="limit-hint"></span>
+          <button type="button" class="btn ghost subtle" id="btn-close-all">
+            <svg class="icon"><use href="#i-x"/></svg>全部关闭
+          </button>
+        </div>
+      </section>
+
+      <section class="grid" id="grid" aria-live="polite"></section>
+
+      <section class="empty" id="empty" hidden>
+        <div class="empty-art">
+          <div class="orbit"></div>
+          <div class="empty-logo">M</div>
+        </div>
+        <h2 id="empty-title">还没有添加账号</h2>
+        <p id="empty-desc">每个账号运行在完全隔离的会话里，登录一次后长期保持。<br>可以给每个账号配置独立的代理出口。</p>
+        <button type="button" class="btn primary" id="btn-empty-add">
+          <svg class="icon"><use href="#i-plus"/></svg>添加第一个账号
+        </button>
+      </section>
+
+      <footer class="statusbar">
+        <div class="status-left">
+          <span class="dot"></span>
+          <span id="status-text">就绪</span>
+        </div>
+        <div class="status-right">
+          <button type="button" class="data-link" id="btn-data-dir-2">
+            <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
+          </button>
+          <span class="sep"></span>
+          <span id="status-version">MuseDeck v1.0.0</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 账号编辑 -->
+  <div class="modal-layer" id="account-modal" hidden>
+    <div class="modal-backdrop" data-close="account"></div>
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="account-modal-title">新增账号</h2>
+          <p id="account-modal-sub">每个账号拥有独立的 Cookie 与本地存储</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="account" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <form id="account-form" novalidate>
+        <div class="modal-body">
+          <div class="avatar-row">
+            <div class="avatar big" id="avatar-preview"><span>新</span></div>
+            <div class="avatar-copy">
+              <div class="avatar-actions">
+                <button type="button" class="btn small ghost" id="btn-pick-avatar">选择图片</button>
+                <button type="button" class="btn small text" id="btn-clear-avatar">移除</button>
+              </div>
+              <p class="hint">PNG / JPG / WebP，自动缩放到 128×128，只保存在本机。</p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="f-name">账号名称 <i>*</i></label>
+            <input id="f-name" maxlength="40" placeholder="例如：主力号" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="f-note">备注</label>
+            <input id="f-note" maxlength="160" placeholder="这个账号用来做什么" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="f-tags">标签</label>
+            <input id="f-tags" maxlength="140" placeholder="用逗号分隔，例如：主力, 创作" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label>主题色</label>
+            <div class="swatches" id="swatches"></div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="section-head">
+            <div>
+              <h3>网络与代理</h3>
+              <p>只作用于这个账号的窗口，不影响系统和其他账号。</p>
+            </div>
+            <span class="proxy-chip" id="proxy-summary">跟随系统</span>
+          </div>
+
+          <div class="segmented" id="proxy-modes" role="group" aria-label="代理模式">
+            <button type="button" data-mode="system">跟随系统</button>
+            <button type="button" data-mode="direct">直连</button>
+            <button type="button" data-mode="http">HTTP</button>
+            <button type="button" data-mode="https">HTTPS</button>
+            <button type="button" data-mode="socks5">SOCKS5</button>
+          </div>
+
+          <div class="proxy-fields" id="proxy-fields" hidden>
+            <div class="grid-2">
+              <div class="field">
+                <label for="f-host">代理地址 <i>*</i></label>
+                <input id="f-host" placeholder="127.0.0.1" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="f-port">端口 <i>*</i></label>
+                <input id="f-port" type="number" min="1" max="65535" placeholder="7890" autocomplete="off">
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="f-user">用户名</label>
+                <input id="f-user" maxlength="128" placeholder="没有可留空" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="f-pass">密码</label>
+                <div class="input-action">
+                  <input id="f-pass" type="password" maxlength="256" placeholder="没有可留空" autocomplete="new-password">
+                  <button type="button" class="mini-btn" id="btn-clear-pass" hidden>清除已存</button>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="f-bypass">绕过列表</label>
+              <input id="f-bypass" maxlength="512" placeholder="&lt;local&gt;" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="test-row">
+              <button type="button" class="btn small ghost" id="btn-test-proxy">
+                <svg class="icon"><use href="#i-globe"/></svg>测试代理
+              </button>
+              <span class="proxy-result" id="proxy-result"></span>
+            </div>
+          </div>
+
+          <p class="hint note-line" id="proxy-note">跟随系统会直接使用电脑当前的网络设置。</p>
+        </div>
+        <div class="modal-foot">
+          <span class="foot-hint" id="account-foot-hint"></span>
+          <div class="foot-actions">
+            <button type="button" class="btn ghost" data-close="account">取消</button>
+            <button type="submit" class="btn primary" id="btn-save-account">保存账号</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 设置 -->
+  <div class="modal-layer" id="settings-modal" hidden>
+    <div class="modal-backdrop" data-close="settings"></div>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="settings-title">设置与备份</h2>
+          <p>所有数据都保存在本机，不上传任何服务器</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="settings" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <form id="settings-form">
+        <div class="modal-body">
+          <div class="field">
+            <label>外观</label>
+            <div class="segmented theme-seg" id="theme-modes">
+              <button type="button" data-theme="dark"><svg class="icon"><use href="#i-moon"/></svg>深色</button>
+              <button type="button" data-theme="light"><svg class="icon"><use href="#i-sun"/></svg>浅色</button>
+              <button type="button" data-theme="system">跟随系统</button>
+            </div>
+          </div>
+
+          <div class="switch-row">
+            <div><strong>关闭窗口时最小化到托盘</strong><span>保持账号窗口在后台运行，双击托盘恢复</span></div>
+            <label class="switch"><input type="checkbox" id="s-tray"><i></i></label>
+          </div>
+          <div class="switch-row">
+            <div><strong>开机自动启动</strong><span>随系统启动并静默进入托盘（仅安装版生效）</span></div>
+            <label class="switch"><input type="checkbox" id="s-startup"><i></i></label>
+          </div>
+
+          <div class="grid-2 tight">
+            <div class="field">
+              <label for="s-max">同时打开的账号上限</label>
+              <input id="s-max" type="number" min="1" max="16" step="1">
+            </div>
+            <div class="field">
+              <label>下载目录</label>
+              <div class="input-action">
+                <input id="s-download" readonly placeholder="默认询问保存位置">
+                <button type="button" class="mini-btn" id="btn-pick-download">选择</button>
+              </div>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn small text" id="btn-clear-download">使用默认下载位置</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="section-head">
+            <div>
+              <h3>加密备份</h3>
+              <p>AES-256-GCM 加密，包含账号配置、代理凭据与 Cookie。</p>
+            </div>
+          </div>
+          <div class="backup-actions">
+            <button type="button" class="btn ghost" id="btn-export">
+              <svg class="icon"><use href="#i-download"/></svg>导出备份
+            </button>
+            <button type="button" class="btn ghost" id="btn-import">
+              <svg class="icon"><use href="#i-upload"/></svg>导入备份
+            </button>
+          </div>
+          <p class="hint">导入会以新账号形式追加，不会覆盖本机现有账号；浏览器 IndexedDB 等深层数据不在备份范围内。</p>
+
+          <div class="divider"></div>
+
+          <div class="section-head">
+            <div>
+              <h3>数据与关于</h3>
+              <p id="about-line">MuseDeck</p>
+            </div>
+          </div>
+          <div class="link-list">
+            <button type="button" class="link-row" id="btn-open-data">
+              <svg class="icon"><use href="#i-folder"/></svg>
+              <span>打开数据目录</span>
+              <em id="data-dir-text"></em>
+              <svg class="icon chevron"><use href="#i-chevron"/></svg>
+            </button>
+            <button type="button" class="link-row" id="btn-open-logs">
+              <svg class="icon"><use href="#i-alert"/></svg>
+              <span>查看运行日志</span>
+              <em>排障时使用</em>
+              <svg class="icon chevron"><use href="#i-chevron"/></svg>
+            </button>
+            <button type="button" class="link-row" id="btn-releases">
+              <svg class="icon"><use href="#i-external"/></svg>
+              <span>检查新版本</span>
+              <em id="release-text">GitHub Releases</em>
+              <svg class="icon chevron"><use href="#i-chevron"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="foot-hint">修改会立即生效</span>
+          <div class="foot-actions">
+            <button type="button" class="btn ghost" data-close="settings">关闭</button>
+            <button type="submit" class="btn primary" id="btn-save-settings">保存设置</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 密码 -->
+  <div class="modal-layer" id="password-modal" hidden>
+    <div class="modal-backdrop" data-close="password"></div>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="password-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="password-title">导出加密备份</h2>
+          <p id="password-sub">密码不会保存，请自行牢记</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="password" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <form id="password-form">
+        <div class="modal-body">
+          <div class="field">
+            <label for="p-password">备份密码</label>
+            <input id="p-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="至少 8 个字符">
+          </div>
+          <div class="field" id="p-confirm-field">
+            <label for="p-confirm">确认密码</label>
+            <input id="p-confirm" type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="再输入一次">
+          </div>
+          <p class="form-error" id="password-error" hidden></p>
+          <p class="hint" id="password-hint">备份文件包含 Cookie 与代理凭据，请妥善保管。</p>
+        </div>
+        <div class="modal-foot">
+          <span class="foot-hint"></span>
+          <div class="foot-actions">
+            <button type="button" class="btn ghost" data-close="password">取消</button>
+            <button type="submit" class="btn primary" id="btn-password-submit">导出</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 接力选择 -->
+  <div class="modal-layer" id="relay-modal" hidden>
+    <div class="modal-backdrop" data-close="relay"></div>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="relay-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="relay-title">用其它账号打开</h2>
+          <p id="relay-sub">把当前页面接力到另一个隔离账号</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="relay" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body relay-body">
+        <div class="relay-url" id="relay-url"></div>
+        <div class="picker" id="relay-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 确认 -->
+  <div class="modal-layer" id="confirm-modal" hidden>
+    <div class="modal-backdrop" data-close="confirm"></div>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="confirm-title">确认操作</h2>
+          <p id="confirm-sub"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close="confirm" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-message" id="confirm-message"></p>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-hint"></span>
+        <div class="foot-actions">
+          <button type="button" class="btn ghost" id="confirm-cancel">取消</button>
+          <button type="button" class="btn danger" id="confirm-ok">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createAccount, updateAccount, deleteAccount, reorderAccounts, findAccount, touchOpened } = require('../src/main/lib/accounts');
+const { normalizeState } = require('../src/main/lib/validation');
+
+function freshState() {
+  return normalizeState({ accounts: [] });
+}
+
+test('创建账号填充默认值', () => {
+  const state = freshState();
+  const acc = createAccount(state, { name: '小号' });
+  assert.equal(state.accounts.length, 1);
+  assert.ok(acc.id);
+  assert.equal(acc.name, '小号');
+  assert.equal(acc.proxy.mode, 'system');
+  assert.equal(acc.color, '#7c6cff');
+});
+
+test('未命名账号自动编号', () => {
+  const state = freshState();
+  const acc = createAccount(state, {});
+  assert.equal(acc.name, '账号 1');
+});
+
+test('更新账号保留 id 与创建时间', () => {
+  const state = freshState();
+  const acc = createAccount(state, { name: 'A' });
+  const updated = updateAccount(state, acc.id, { name: 'B', note: '改过' });
+  assert.equal(updated.id, acc.id);
+  assert.equal(updated.createdAt, acc.createdAt);
+  assert.equal(updated.note, '改过');
+});
+
+test('删除账号', () => {
+  const state = freshState();
+  const acc = createAccount(state, { name: 'A' });
+  deleteAccount(state, acc.id);
+  assert.equal(state.accounts.length, 0);
+  assert.equal(findAccount(state, acc.id), null);
+});
+
+test('拖拽排序必须覆盖全部账号', () => {
+  const state = freshState();
+  const a = createAccount(state, { name: 'A' });
+  const b = createAccount(state, { name: 'B' });
+  reorderAccounts(state, [b.id, a.id]);
+  assert.deepEqual(state.accounts.map((x) => x.name), ['B', 'A']);
+  assert.throws(() => reorderAccounts(state, [a.id]), /不完整/);
+  assert.throws(() => reorderAccounts(state, [a.id, 'nope']), /未知账号/);
+});
+
+test('记录最近打开时间', () => {
+  const state = freshState();
+  const acc = createAccount(state, { name: 'A' });
+  touchOpened(state, acc.id, '2026-01-01T00:00:00.000Z');
+  assert.equal(findAccount(state, acc.id).lastOpenedAt, '2026-01-01T00:00:00.000Z');
+});

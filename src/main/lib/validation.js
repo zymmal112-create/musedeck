@@ -1,0 +1,150 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+
+const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
+const COLOR_RE = /^#[0-9a-f]{6}$/i;
+const HOST_RE = /^[a-z0-9._:[\]-]+$/i;
+const AVATAR_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i;
+const MAX_AVATAR_BYTES = 800 * 1024;
+
+const DEFAULT_SETTINGS = {
+  theme: 'dark',
+  closeToTray: true,
+  startWithWindows: false,
+  downloadDir: '',
+  maxOpenWindows: 8,
+  confirmCloseAll: true,
+};
+
+const DEFAULT_PROXY = {
+  mode: 'system',
+  host: '',
+  port: 0,
+  username: '',
+  password: '',
+  bypass: '<local>',
+};
+
+function text(value, max) {
+  if (value === null || value === undefined) return '';
+  return String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
+}
+
+function normalizeProxy(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const proxy = {
+    mode: PROXY_MODES.includes(raw.mode) ? raw.mode : 'system',
+    host: text(raw.host, 253),
+    port: Number.parseInt(raw.port, 10) || 0,
+    username: text(raw.username, 128),
+    password: typeof raw.password === 'string' ? raw.password.slice(0, 256) : '',
+    passwordEnc: typeof raw.passwordEnc === 'string' ? raw.passwordEnc.slice(0, 8192) : '',
+    bypass: text(raw.bypass, 512) || '<local>',
+  };
+  if (proxy.mode === 'http' || proxy.mode === 'https' || proxy.mode === 'socks5') {
+    if (!proxy.host) throw new Error('代理地址不能为空');
+    if (!HOST_RE.test(proxy.host) || /\s/.test(proxy.host)) throw new Error('代理地址格式不正确');
+    if (proxy.port < 1 || proxy.port > 65535) throw new Error('代理端口必须在 1-65535 之间');
+  } else {
+    proxy.host = '';
+    proxy.port = 0;
+    proxy.username = '';
+    proxy.password = '';
+    proxy.passwordEnc = '';
+  }
+  return proxy;
+}
+
+function normalizeAvatar(value) {
+  if (typeof value !== 'string') return '';
+  if (!value) return '';
+  if (value.length > MAX_AVATAR_BYTES) throw new Error('头像文件过大（上限 800KB）');
+  if (!AVATAR_RE.test(value)) return '';
+  return value;
+}
+
+function normalizeColor(value) {
+  return COLOR_RE.test(String(value || '')) ? String(value).toLowerCase() : '#7c6cff';
+}
+
+function normalizeTags(value) {
+  const list = Array.isArray(value) ? value : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const tag = text(item, 16);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function normalizeAccount(input, { now = new Date().toISOString(), fallbackName = '未命名账号' } = {}) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const name = text(raw.name, 40) || fallbackName;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
+    name,
+    note: text(raw.note, 160),
+    color: normalizeColor(raw.color),
+    tags: normalizeTags(raw.tags),
+    avatar: normalizeAvatar(raw.avatar),
+    proxy: normalizeProxy(raw.proxy),
+    createdAt: raw.createdAt || now,
+    updatedAt: now,
+    lastOpenedAt: raw.lastOpenedAt || '',
+  };
+}
+
+function normalizeSettings(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const settings = { ...DEFAULT_SETTINGS };
+  if (['dark', 'light', 'system'].includes(raw.theme)) settings.theme = raw.theme;
+  if (typeof raw.closeToTray === 'boolean') settings.closeToTray = raw.closeToTray;
+  if (typeof raw.startWithWindows === 'boolean') settings.startWithWindows = raw.startWithWindows;
+  if (typeof raw.confirmCloseAll === 'boolean') settings.confirmCloseAll = raw.confirmCloseAll;
+  if (typeof raw.downloadDir === 'string') settings.downloadDir = text(raw.downloadDir, 500);
+  const max = Number.parseInt(raw.maxOpenWindows, 10);
+  if (Number.isInteger(max)) settings.maxOpenWindows = Math.min(16, Math.max(1, max));
+  return settings;
+}
+
+function normalizeState(raw) {
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const accounts = [];
+  const ids = new Set();
+  for (const item of Array.isArray(input.accounts) ? input.accounts : []) {
+    try {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const account = normalizeAccount(item);
+      if (ids.has(account.id)) account.id = randomUUID();
+      ids.add(account.id);
+      accounts.push(account);
+    } catch {
+      // Skip invalid entries instead of breaking the whole state.
+    }
+  }
+  return {
+    version: 1,
+    settings: normalizeSettings(input.settings),
+    accounts,
+  };
+}
+
+module.exports = {
+  PROXY_MODES,
+  DEFAULT_SETTINGS,
+  DEFAULT_PROXY,
+  MAX_AVATAR_BYTES,
+  text,
+  normalizeProxy,
+  normalizeAvatar,
+  normalizeColor,
+  normalizeTags,
+  normalizeAccount,
+  normalizeSettings,
+  normalizeState,
+};

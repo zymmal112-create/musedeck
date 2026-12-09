@@ -1,0 +1,21 @@
+node_modules/
+release/
+dist/
+out/
+
+# smoke test artifacts
+smoke.png
+smoke-modal.png
+smoke-light.png
+smoke.json
+
+# logs and local data
+*.log
+MuseDeckData/
+
+# editor / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store

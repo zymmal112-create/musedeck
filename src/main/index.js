@@ -1,0 +1,576 @@
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, session, shell, safeStorage } = require('electron');
+const { resolveRuntimePaths } = require('./paths');
+const { Logger } = require('./lib/logger');
+const { JsonStore } = require('./lib/store');
+const { normalizeState, normalizeSettings } = require('./lib/validation');
+const { findAccount, createAccount, touchOpened } = require('./lib/accounts');
+const { AccountWindows, buildUserAgent, isMuseUrl } = require('./windows');
+const { registerIpc } = require('./ipc');
+const { publicState } = require('./view');
+
+const isSmoke = process.argv.includes('--smoke-test');
+const startHidden = process.argv.includes('--hidden');
+
+app.setName('MuseDeck');
+app.setAppUserModelId('com.musedeck.app');
+
+// Keep sessions (Partitions) next to state.json in portable / custom data mode.
+if (isSmoke) {
+  const smokeDir = path.join(os.tmpdir(), `musedeck-smoke-${Date.now()}`);
+  fs.mkdirSync(smokeDir, { recursive: true });
+  app.setPath('userData', smokeDir);
+} else {
+  const dataArg = process.argv.find((arg) => arg.startsWith('--data-dir='));
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+  if (dataArg || portableDir) {
+    const dataDir = dataArg
+      ? path.resolve(dataArg.slice('--data-dir='.length))
+      : path.join(portableDir, 'MuseDeckData');
+    fs.mkdirSync(dataDir, { recursive: true });
+    app.setPath('userData', dataDir);
+  }
+}
+
+let state = null;
+let store = null;
+let logger = null;
+let paths = null;
+let windows = null;
+let dashboard = null;
+let tray = null;
+let quitting = false;
+let startupNotice = '';
+let trayHintShown = false;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showDashboard());
+  app.whenReady()
+    .then(start)
+    .catch((err) => {
+      const message = err && err.stack ? err.stack : String(err);
+      if (logger) logger.error('启动失败', { error: message });
+      app.whenReady().then(() => {
+        require('electron').dialog.showErrorBox('MuseDeck 启动失败', message);
+        app.exit(1);
+      });
+    });
+}
+
+function iconPath() {
+  return path.join(app.getAppPath(), 'build', 'icon.png');
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function start() {
+  Menu.setApplicationMenu(null);
+  paths = resolveRuntimePaths({ app });
+  logger = new Logger(paths.logDir);
+  logger.info('MuseDeck 启动', {
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    dataDir: paths.dataDir,
+    smoke: isSmoke,
+  });
+
+  app.userAgentFallback = buildUserAgent();
+
+  const defaults = { version: 1, settings: normalizeSettings({}), accounts: [] };
+  store = new JsonStore(paths.stateFile, { defaults, normalize: normalizeWithSecrets });
+  try {
+    state = store.load();
+  } catch (err) {
+    startupNotice = err.message;
+    logger.warn('状态文件恢复', { error: err.message });
+    state = normalizeState(defaults);
+  }
+
+  if (isSmoke) seedSmokeState();
+  if (state.settings.theme === 'system') nativeTheme.themeSource = 'system';
+  else nativeTheme.themeSource = state.settings.theme;
+
+  try {
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  } catch {
+    // default session may not exist yet on some builds
+  }
+
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+  });
+
+  windows = new AccountWindows({
+    getAccount: (id) => findAccount(state, id),
+    getSettings: () => state.settings,
+    onStatus: handleWindowStatus,
+    logger,
+    iconPath: iconPath(),
+  });
+
+  registerIpc({
+    app,
+    ipcMain: require('electron').ipcMain,
+    state,
+    persist,
+    broadcast,
+    windows,
+    logger,
+    paths,
+    dashboard: () => dashboard,
+    applySettings,
+    openAccountById,
+  });
+
+  app.on('login', handleProxyLogin);
+  app.on('before-quit', () => {
+    quitting = true;
+    if (windows) windows.destroyAll();
+  });
+  app.on('window-all-closed', () => {
+    if (quitting) return;
+    if (!state || !state.settings.closeToTray) app.quit();
+  });
+
+  applySettings();
+  createDashboard();
+
+  if (!isSmoke) {
+    createTray();
+    if (startupNotice) {
+      dashboard.once('ready-to-show', () => {
+        require('electron').dialog.showMessageBox(dashboard, {
+          type: 'warning',
+          title: '配置已恢复',
+          message: '检测到配置文件异常，已自动恢复到可用的备份。',
+          detail: startupNotice,
+        }).catch(() => {});
+      });
+    }
+    if (state.settings.startWithWindows && !app.isPackaged) {
+      logger.info('开发模式下不会真正写入开机启动项');
+    }
+  } else {
+    runSmoke().catch((err) => {
+      console.error('SMOKE_FAILED', err);
+      app.exit(1);
+    });
+  }
+}
+
+function persist(reason) {
+  try {
+    store.save(prepareForSave(state));
+  } catch (err) {
+    logger.error('保存状态失败', { reason, error: err.message });
+  }
+  broadcast(reason);
+  refreshTray();
+}
+
+function normalizeWithSecrets(raw) {
+  const input = raw && typeof raw === 'object' ? raw : {};
+  for (const account of Array.isArray(input.accounts) ? input.accounts : []) {
+    const proxy = account && account.proxy;
+    if (!proxy || !proxy.passwordEnc) continue;
+    try {
+      proxy.password = safeStorage.decryptString(Buffer.from(String(proxy.passwordEnc), 'base64'));
+    } catch (err) {
+      if (logger) logger.warn('代理密码解密失败，需要重新填写', { error: err.message });
+    }
+    delete proxy.passwordEnc;
+  }
+  return normalizeState(input);
+}
+
+function prepareForSave(source) {
+  const copy = JSON.parse(JSON.stringify(source));
+  if (!safeStorage.isEncryptionAvailable()) return copy;
+  for (const account of copy.accounts) {
+    const password = account.proxy && account.proxy.password;
+    if (!password) continue;
+    try {
+      account.proxy.passwordEnc = safeStorage.encryptString(password).toString('base64');
+      account.proxy.password = '';
+    } catch (err) {
+      if (logger) logger.warn('代理密码加密失败，将以明文保存', { error: err.message });
+    }
+  }
+  return copy;
+}
+
+function broadcast(reason) {
+  if (!dashboard || dashboard.isDestroyed()) return;
+  try {
+    dashboard.webContents.send('state:changed', { ...publicState(state, windows ? windows.listOpen() : {}), reason });
+  } catch {
+    // dashboard may be reloading
+  }
+}
+
+function createDashboard() {
+  if (dashboard && !dashboard.isDestroyed()) return dashboard;
+  dashboard = new BrowserWindow({
+    width: 1240,
+    height: 820,
+    minWidth: 980,
+    minHeight: 640,
+    show: false,
+    title: 'MuseDeck',
+    backgroundColor: '#070a11',
+    icon: iconPath(),
+    autoHideMenuBar: true,
+    titleBarStyle: 'default',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      devTools: true,
+    },
+  });
+  dashboard.setMenuBarVisibility(false);
+  dashboard.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+
+  dashboard.once('ready-to-show', () => {
+    if (!startHidden && !isSmoke) dashboard.show();
+  });
+
+  dashboard.on('close', (event) => {
+    if (!quitting && state.settings.closeToTray) {
+      event.preventDefault();
+      dashboard.hide();
+      showTrayHint();
+    }
+  });
+
+  dashboard.on('closed', () => {
+    dashboard = null;
+  });
+
+  dashboard.webContents.setWindowOpenHandler(({ url }) => {
+    if (url && /^https?:/i.test(url)) shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+  dashboard.webContents.on('will-navigate', (event) => event.preventDefault());
+  dashboard.webContents.on('render-process-gone', (_event, details) => {
+    logger.error('工作台进程异常退出', details);
+  });
+
+  return dashboard;
+}
+
+function showDashboard() {
+  if (quitting) return;
+  if (!state) return;
+  if (dashboard && !dashboard.isDestroyed()) {
+    if (dashboard.isMinimized()) dashboard.restore();
+    dashboard.show();
+    dashboard.focus();
+  } else {
+    createDashboard();
+    dashboard.once('ready-to-show', () => dashboard && dashboard.show());
+  }
+}
+
+function createTray() {
+  const file = iconPath();
+  if (!fs.existsSync(file)) {
+    logger.warn('托盘图标缺失，跳过托盘', { file });
+    return;
+  }
+  try {
+    const image = nativeImage.createFromPath(file);
+    tray = new Tray(image.resize({ width: 16, height: 16 }));
+    tray.setToolTip('MuseDeck · Muse 多账号工作台');
+    tray.on('click', showDashboard);
+    tray.on('double-click', showDashboard);
+    refreshTray();
+  } catch (err) {
+    logger.warn('创建托盘失败', { error: err.message });
+  }
+}
+
+function refreshTray() {
+  if (!tray || !state) return;
+  const items = [
+    { label: '打开工作台', click: showDashboard },
+    { type: 'separator' },
+  ];
+  if (!state.accounts.length) {
+    items.push({ label: '还没有添加账号', enabled: false });
+  } else {
+    for (const account of state.accounts.slice(0, 12)) {
+      items.push({
+        label: `${account.name}${windows && windows.has(account.id) ? '  · 运行中' : ''}`,
+        click: () => openAccountById(account.id).catch((err) => showNotice('error', err.message)),
+      });
+    }
+    if (state.accounts.length > 12) {
+      items.push({ label: `另外 ${state.accounts.length - 12} 个账号…`, click: showDashboard });
+    }
+  }
+  items.push(
+    { type: 'separator' },
+    {
+      label: '全部关闭',
+      enabled: Boolean(windows && windows.size),
+      click: () => {
+        windows.closeAll();
+        persist('tray-close-all');
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出 MuseDeck',
+      click: () => {
+        quitting = true;
+        app.quit();
+      },
+    },
+  );
+  try {
+    tray.setContextMenu(Menu.buildFromTemplate(items));
+  } catch {
+    // ignore menu rebuild races
+  }
+}
+
+function showTrayHint() {
+  if (trayHintShown || !tray) return;
+  trayHintShown = true;
+  try {
+    tray.displayBalloon({
+      title: 'MuseDeck 仍在运行',
+      content: '窗口已收进托盘，双击图标可以随时打开。',
+      iconType: 'info',
+      noSound: true,
+    });
+  } catch {
+    // balloon is best-effort
+  }
+}
+
+function showNotice(kind, message) {
+  if (!dashboard || dashboard.isDestroyed()) return;
+  try {
+    dashboard.webContents.send('app:notice', { kind, message });
+  } catch {
+    // ignore
+  }
+}
+
+function handleWindowStatus(payload) {
+  if (!payload) return;
+  if (payload.type === 'error') {
+    const account = findAccount(state, payload.id);
+    const name = account ? account.name : '账号';
+    logger.warn('账号页面加载失败', payload);
+    showNotice('error', `${name} 页面加载失败（${payload.errorDescription || payload.errorCode}），可在窗口内按 Ctrl+R 重试。`);
+  }
+  if (payload.type === 'opened' || payload.type === 'closed') {
+    refreshTray();
+  }
+  broadcast(`window-${payload.type}`);
+}
+
+async function openAccountById(id, url) {
+  if (!state) throw new Error('应用尚未就绪');
+  const account = findAccount(state, id);
+  if (!account) throw new Error('账号不存在或已被删除');
+  if (url && !isMuseUrl(url)) throw new Error('只能接力打开 muse.ai 页面');
+  if (!windows.has(id) && windows.size >= state.settings.maxOpenWindows) {
+    throw new Error(`最多同时打开 ${state.settings.maxOpenWindows} 个账号，请先关闭一个或在设置里调高上限`);
+  }
+  await windows.open(account, url);
+  touchOpened(state, id);
+  persist('account-open');
+  return { id, name: account.name };
+}
+
+function applySettings() {
+  if (!state) return;
+  nativeTheme.themeSource = state.settings.theme === 'system' ? 'system' : state.settings.theme;
+  if (!app.isPackaged) return;
+  try {
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    app.setLoginItemSettings({
+      openAtLogin: state.settings.startWithWindows,
+      path: exe,
+      args: state.settings.startWithWindows ? ['--hidden'] : [],
+    });
+  } catch (err) {
+    logger.warn('更新开机启动失败', { error: err.message });
+  }
+}
+
+function handleProxyLogin(event, webContents, _details, authInfo, callback) {
+  if (!authInfo || !authInfo.isProxy) return;
+  if (!windows) return;
+  const id = windows.findBySession(webContents && webContents.session);
+  if (!id) return;
+  const account = findAccount(state, id);
+  if (!account) return;
+  const { username, password } = account.proxy;
+  if (!username && !password) return;
+  event.preventDefault();
+  callback(username || '', password || '');
+}
+
+function seedSmokeState() {
+  if (state.accounts.length) return;
+  const samples = [
+    {
+      name: '主力号',
+      note: '长文创作与日常主号，周额度优先',
+      color: '#7c6cff',
+      tags: ['主力', '创作'],
+      proxy: { mode: 'http', host: '127.0.0.1', port: 7897, username: '', password: '', bypass: '<local>' },
+    },
+    {
+      name: '测速小号',
+      note: '走 SOCKS5 独立出口',
+      color: '#22d3ee',
+      tags: ['小号', '代理'],
+      proxy: { mode: 'socks5', host: '127.0.0.1', port: 1080, username: 'demo', password: 'demo', bypass: '<local>' },
+    },
+    {
+      name: '备用号',
+      note: '只用来做素材与对照',
+      color: '#f59e0b',
+      tags: ['备用'],
+      proxy: { mode: 'system', host: '', port: 0, username: '', password: '', bypass: '<local>' },
+    },
+  ];
+  for (const sample of samples) createAccount(state, sample);
+  store.save(prepareForSave(state));
+}
+
+async function waitForRenderer(win, expression, timeoutMs = 15000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      if (await win.webContents.executeJavaScript(expression, true)) return true;
+    } catch {
+      // app may still be loading
+    }
+    await delay(200);
+  }
+  return false;
+}
+
+async function runSmoke() {
+  const win = createDashboard();
+  const outDir = app.isPackaged ? paths.dataDir : app.getAppPath();
+  const consoleErrors = [];
+  win.webContents.on('console-message', (event) => {
+    const level = event && event.level;
+    if (level === 'error' || level === 3) consoleErrors.push(String(event.message || ''));
+  });
+  win.webContents.on('preload-error', (_event, preloadPath, error) => {
+    consoleErrors.push(`preload ${preloadPath}: ${error.message}`);
+  });
+
+  const ready = await waitForRenderer(win, 'window.__MUSEDECK_READY__ === true', 20000);
+  win.showInactive();
+  await delay(1200);
+
+  const layout = await win.webContents.executeJavaScript(`(() => {
+    const grid = document.getElementById('grid');
+    const main = document.querySelector('.main');
+    const empty = document.getElementById('empty');
+    return {
+      innerWidth,
+      innerHeight,
+      dpr: devicePixelRatio,
+      mainWidth: main ? main.clientWidth : null,
+      gridClientWidth: grid ? grid.clientWidth : null,
+      gridScrollWidth: grid ? grid.scrollWidth : null,
+      gridClientHeight: grid ? grid.clientHeight : null,
+      columns: grid ? getComputedStyle(grid).gridTemplateColumns : null,
+      cards: grid ? grid.children.length : null,
+      cardInfo: grid ? Array.from(grid.children).map((card) => {
+        const rect = card.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        return {
+          name: card.querySelector('h3') ? card.querySelector('h3').textContent : '',
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+          opacity: style.opacity,
+          visibility: style.visibility,
+          display: style.display,
+        };
+      }) : null,
+      emptyHidden: empty ? empty.hidden : null,
+      bodyScrollWidth: document.body.scrollWidth,
+      bodyScrollHeight: document.body.scrollHeight,
+    };
+  })()`, true).catch((err) => ({ error: err.message }));
+
+  const result = {
+    ready,
+    consoleErrors,
+    layout,
+    modalOpen: false,
+    screenshot: null,
+    modalScreenshot: null,
+    url: win.webContents.getURL(),
+    bounds: win.getBounds(),
+  };
+
+  try {
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
+    await win.webContents.executeJavaScript(`document.getElementById('btn-add').click()`, true);
+    await delay(420);
+    result.modalOpen = await win.webContents.executeJavaScript(
+      `!document.getElementById('account-modal').hidden && document.getElementById('account-modal').classList.contains('open')`,
+      true,
+    );
+    const modalImage = await win.webContents.capturePage();
+    const modalFile = path.join(outDir, 'smoke-modal.png');
+    fs.writeFileSync(modalFile, modalImage.toPNG());
+    result.modalScreenshot = modalFile;
+    await win.webContents.executeJavaScript(`document.querySelector('[data-close="account"]').click()`, true);
+    await delay(240);
+  } catch (err) {
+    result.consoleErrors.push(`modal check failed: ${err.message}`);
+  }
+
+  try {
+    const image = await win.webContents.capturePage();
+    const file = path.join(outDir, 'smoke.png');
+    fs.writeFileSync(file, image.toPNG());
+    result.screenshot = file;
+  } catch (err) {
+    result.consoleErrors.push(`capture failed: ${err.message}`);
+  }
+
+  try {
+    await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = 'light'`, true);
+    await delay(320);
+    const lightImage = await win.webContents.capturePage();
+    const lightFile = path.join(outDir, 'smoke-light.png');
+    fs.writeFileSync(lightFile, lightImage.toPNG());
+    result.lightScreenshot = lightFile;
+    await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = 'dark'`, true);
+  } catch (err) {
+    result.consoleErrors.push(`light capture failed: ${err.message}`);
+  }
+
+  fs.writeFileSync(path.join(outDir, 'smoke.json'), JSON.stringify(result, null, 2));
+  console.log('SMOKE_RESULT', JSON.stringify(result));
+  quitting = true;
+  app.exit(ready && result.consoleErrors.length === 0 ? 0 : 1);
+}
