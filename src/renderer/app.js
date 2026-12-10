@@ -60,6 +60,7 @@ const state = {
   networkBusy: false,
   networkMatchBusy: false,
   activeConv: null,
+  uiPage: 'accounts',
   groupMessages: {},
   singleStarted: {},
   detailId: null,
@@ -105,7 +106,6 @@ const els = {
   statusVersion: $('#status-version'),
   openAll: $('#btn-open-all'),
   closeAll: $('#btn-close-all'),
-  add: $('#btn-add'),
   refreshQuota: $('#btn-refresh-quota'),
 
   wsLoading: $('#ws-loading'),
@@ -635,6 +635,14 @@ function renderConvList() {
     : [el('div', { class: 'list-empty' }, '还没有聊天。点「+」新建群聊，或在账号块里点「单独聊天」。')]));
 }
 
+function setUiPage(page) {
+  state.uiPage = page === 'chats' ? 'chats' : 'accounts';
+  document.body.classList.toggle('page-accounts', state.uiPage === 'accounts');
+  document.body.classList.toggle('page-chats', state.uiPage === 'chats');
+  const plus = $('#btn-new-group');
+  if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : '添加账号';
+}
+
 function showPane(kind) {
   const isChat = kind === 'group' || kind === 'single';
   els.paneAccounts.hidden = kind !== 'accounts';
@@ -677,6 +685,7 @@ function selectAccountConv(id) {
   state.activeConv = { kind: 'account', id };
   state.detailId = id;
   showPane('accounts');
+  setUiPage('accounts');
   renderConvList();
   renderAccountBlocks();
   const block = els.acctBlocks && els.acctBlocks.querySelector(`.acct-block[data-id="${id}"]`);
@@ -697,6 +706,7 @@ function selectGroupConv(id) {
   state.chat.started = state.chat.messages.length > 0;
   state.activeConv = { kind: 'group', id };
   showPane('group');
+  setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.infoGroupName.textContent = group.name;
   els.chatRoomSub.textContent = `${group.memberIds.length} 人`;
@@ -726,6 +736,7 @@ async function selectSingleConv(id) {
   state.chat.started = state.chat.messages.length > 0;
   state.activeConv = { kind: 'single', id };
   showPane('single');
+  setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.chatRoomSub.textContent = skillNameById(account.skillId) || '未绑定技能';
   els.chatInput.placeholder = '发送消息…';
@@ -1053,6 +1064,7 @@ function applyWorkspaceState() {
   const loading = Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
   document.body.classList.toggle('workspace-loading', loading);
   if (els.wsLoading) els.wsLoading.hidden = !loading;
+  setUiPage(state.uiPage || 'accounts');
 }
 
 function workspaceAccount(account) {
@@ -2468,7 +2480,6 @@ function closeModal(layer, { keepTheme = false } = {}) {
 /* ---------------- events ---------------- */
 
 function bindEvents() {
-  els.add.addEventListener('click', () => openAccountModal());
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
   $('#nav-skills').addEventListener('click', openSkillModal);
@@ -2488,7 +2499,10 @@ function bindEvents() {
       : (state.data.accounts[0] || {}).id;
     if (targetId) selectAccountConv(targetId);
   });
-  $('#btn-new-group').addEventListener('click', () => openMemberPicker('create'));
+  $('#btn-new-group').addEventListener('click', () => {
+    if (state.uiPage === 'chats') openMemberPicker('create');
+    else openAccountModal();
+  });
   els.groupMore.addEventListener('click', () => els.infoPanel.classList.toggle('open'));
   els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
   els.chatClearInfo.addEventListener('click', clearChat);

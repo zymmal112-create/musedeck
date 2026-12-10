@@ -219,8 +219,12 @@ body {
   letter-spacing: 0.04em; flex-shrink: 0;
 }
 .list-section-head span:last-child { color: var(--faint); font-weight: 400; }
-.acct-list { flex: 0 1 auto; max-height: 42%; overflow-y: auto; min-height: 0; border-bottom: 1px solid var(--line); }
+.acct-list { flex: 1; overflow-y: auto; min-height: 0; }
 .conv-list { flex: 1; overflow-y: auto; min-height: 0; }
+#acct-section { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#chat-section { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+body.page-chats #acct-section { display: none; }
+body.page-accounts #chat-section { display: none; }
 .conv-row {
   display: flex;
   align-items: center;

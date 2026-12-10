@@ -695,7 +695,7 @@ async function runSmoke() {
 
   try {
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
-    await win.webContents.executeJavaScript(`document.getElementById('btn-add').click()`, true);
+    await win.webContents.executeJavaScript(`document.getElementById('btn-new-group').click()`, true);
     await delay(420);
     result.modalOpen = await win.webContents.executeJavaScript(
       `!document.getElementById('account-modal').hidden && document.getElementById('account-modal').classList.contains('open')`,
@@ -795,6 +795,8 @@ async function runSmoke() {
   }
 
   try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-chat').click()`, true);
+    await delay(360);
     await win.webContents.executeJavaScript(`document.getElementById('btn-new-group').click()`, true);
     await delay(360);
     result.picker = await win.webContents.executeJavaScript(`(() => {
