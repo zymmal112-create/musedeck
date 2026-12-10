@@ -386,18 +386,20 @@ async function maybeAutoRelay(id, quotaValue) {
 }
 
 let boundsTimer = null;
+function writeWindowBounds() {
+  if (!dashboard || dashboard.isDestroyed() || !state || dashboard.isMaximized()) return;
+  try {
+    const b = dashboard.getBounds();
+    state.settings.windowBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+    store.save(prepareForSave(state));
+  } catch {
+    // best effort
+  }
+}
 function saveWindowBounds() {
-  if (!dashboard || dashboard.isDestroyed() || !state) return;
+  if (!dashboard || dashboard.isDestroyed()) return;
   clearTimeout(boundsTimer);
-  boundsTimer = setTimeout(() => {
-    try {
-      const b = dashboard.getBounds();
-      state.settings.windowBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
-      store.save(prepareForSave(state));
-    } catch {
-      // best effort
-    }
-  }, 400);
+  boundsTimer = setTimeout(writeWindowBounds, 400);
 }
 
 function createDashboard() {
@@ -435,6 +437,10 @@ function createDashboard() {
 
   dashboard.on('resize', saveWindowBounds);
   dashboard.on('move', saveWindowBounds);
+  dashboard.on('close', () => {
+    clearTimeout(boundsTimer);
+    writeWindowBounds();
+  });
 
   dashboard.on('close', (event) => {
     if (!quitting && state.settings.closeToTray) {
