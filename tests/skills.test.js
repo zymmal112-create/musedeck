@@ -76,7 +76,7 @@ test('自媒体技能包模板完整且可规范化', () => {
   for (const template of MEDIA_SKILL_TEMPLATES) {
     const skill = normalizeSkill(template);
     assert.equal(skill.group, '自媒体');
-    assert.ok(skill.content.length > 100);
+    assert.ok(skill.content.length > 400);
     assert.ok(skill.content.includes('输出'));
   }
 });
