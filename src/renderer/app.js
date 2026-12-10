@@ -59,9 +59,7 @@ const state = {
   networkAudit: null,
   networkBusy: false,
   networkMatchBusy: false,
-  wsSkillChoice: '__account__',
   chat: {
-    mode: 'chat',
     members: new Set(),
     started: false,
     busy: false,
@@ -70,7 +68,6 @@ const state = {
     messages: [],
     topic: '',
     rounds: 2,
-    roles: {},
     membersSeeded: false,
     runId: 0,
   },
@@ -122,7 +119,6 @@ const els = {
   wsSettings: $('#ws-settings'),
   wsVersion: $('#ws-version'),
   wsQuick: $('#ws-quick'),
-  wsSkill: $('#ws-skill'),
   wsSkillLabel: $('#ws-skill-label'),
   wsQuickPrompt: $('#ws-quick-prompt'),
   wsQuickSend: $('#ws-quick-send'),
@@ -131,7 +127,6 @@ const els = {
   groupModal: $('#group-modal'),
   groupMembers: $('#group-members'),
   groupPrompt: $('#group-prompt'),
-  groupSkill: $('#group-skill'),
   groupTimeout: $('#group-timeout'),
   groupRun: $('#btn-group-run'),
   groupStatus: $('#group-status'),
@@ -247,10 +242,6 @@ const els = {
   skillOnlineBtn: $('#btn-skill-online-list'),
   skillOnlinePreview: $('#skill-online-preview'),
   skillSearch: $('#skill-search'),
-  chatTeamSelect: $('#chat-team-select'),
-  chatTeamName: $('#chat-team-name'),
-  chatTeamSave: $('#btn-chat-team-save'),
-  chatTeamDelete: $('#btn-chat-team-delete'),
 
   networkModal: $('#network-modal'),
   networkAuditBtn: $('#btn-network-audit'),
@@ -261,7 +252,6 @@ const els = {
   networkList: $('#network-list'),
 
   chatModal: $('#chat-modal'),
-  chatModes: $('#chat-modes'),
   chatMembers: $('#chat-members'),
   chatTopic: $('#chat-topic'),
   chatRounds: $('#chat-rounds'),
@@ -980,16 +970,6 @@ function syncSkillSelects() {
   const signature = skills.map((skill) => `${skill.id}:${skill.name}`).join('|');
   if (signature === skillSelectSignature) return;
   skillSelectSignature = signature;
-  fillSkillSelect(els.groupSkill, {
-    value: els.groupSkill.value || '__account__',
-    accountLabel: '按账号绑定',
-    noneLabel: '不使用技能',
-  });
-  fillSkillSelect(els.wsSkill, {
-    value: state.wsSkillChoice,
-    accountLabel: '按账号绑定',
-    noneLabel: '不使用技能',
-  });
   if (!els.accountModal.hidden) {
     fillSkillSelect(els.accountSkill, { value: els.accountSkill.value || '', placeholder: '不绑定技能' });
   }
@@ -1016,7 +996,7 @@ function renderSkillList() {
     : allSkills;
   if (!skills.length) {
     els.skillList.replaceChildren(el('div', { class: 'skill-empty' },
-      query ? `没有匹配「${state.skillQuery}」的技能。` : '还没有技能，点“载入示例”快速开始。'));
+      query ? `没有匹配「${state.skillQuery}」的技能。` : '还没有技能，去左侧在线技能库导入一个。'));
     return;
   }
   const items = skills.map((skill) => {
@@ -1115,24 +1095,6 @@ async function deleteSkill() {
     renderSkillList();
     fillSkillEditor(null);
     toast('success', '技能已删除');
-  } catch (err) {
-    toast('error', err.message);
-  }
-}
-
-async function addSkillExamples() {
-  try {
-    const result = await api.addSkillExamples();
-    await refresh();
-    if (result.added) {
-      const last = result.skills[result.skills.length - 1];
-      state.skillEditingId = last.id;
-      renderSkillList();
-      fillSkillEditor(last);
-      toast('success', `已载入 ${result.added} 个示例技能`);
-    } else {
-      toast('info', '示例技能已经在技能库里了');
-    }
   } catch (err) {
     toast('error', err.message);
   }
@@ -1263,25 +1225,9 @@ async function exportSkill() {
 
 /* ---------------- quick send ---------------- */
 
-let wsSkillSignature = '';
 function renderQuickSend(active) {
-  const skills = (state.data && state.data.skills) || [];
-  const signature = `${skills.map((skill) => `${skill.id}:${skill.name}`).join('|')}::${state.wsSkillChoice}::${active ? active.skillId : ''}`;
-  if (signature !== wsSkillSignature) {
-    wsSkillSignature = signature;
-    fillSkillSelect(els.wsSkill, {
-      value: state.wsSkillChoice,
-      accountLabel: '按账号绑定',
-      noneLabel: '不使用技能',
-    });
-  }
   const bound = active ? skillNameById(active.skillId) : '';
-  const label = state.wsSkillChoice === '__account__'
-    ? (bound || '未绑定技能')
-    : state.wsSkillChoice === 'none'
-      ? '不使用技能'
-      : (skillNameById(state.wsSkillChoice) || '技能已删除');
-  els.wsSkillLabel.textContent = label;
+  els.wsSkillLabel.textContent = bound || '未绑定技能';
 }
 
 async function sendQuick() {
@@ -1302,7 +1248,7 @@ async function sendQuick() {
     const result = await api.sendToAccount({
       id,
       prompt,
-      skillId: state.wsSkillChoice,
+      skillId: '__account__',
     });
     if (!result || !result.ok) throw new Error((result && result.error) || '发送失败');
     els.wsQuickPrompt.value = '';
@@ -1555,108 +1501,13 @@ async function applyAllMatches() {
 
 /* ---------------- chat ---------------- */
 
-function chatRoleOptions() {
-  const skills = (state.data && state.data.skills) || [];
-  return [
-    { value: '', label: '账号技能' },
-    ...skills.map((skill) => ({ value: skill.id, label: skill.name })),
-  ];
-}
-
-const CHAT_MODE_TITLES = {
-  chat: '群聊',
-  roundtable: '自动圆桌',
-  collab: '协作流水线',
-};
-
 function chatMembers() {
   const accounts = state.data.accounts;
+  const order = new Map(accounts.map((account, index) => [account.id, index]));
   return [...state.chat.members]
     .map((id) => accounts.find((account) => account.id === id))
-    .filter(Boolean);
-}
-
-function moveChatMember(id, dir) {
-  const arr = [...state.chat.members];
-  const index = arr.indexOf(id);
-  const target = index + dir;
-  if (index < 0 || target < 0 || target >= arr.length) return;
-  [arr[index], arr[target]] = [arr[target], arr[index]];
-  state.chat.members = new Set(arr);
-  renderChatMembers();
-}
-
-function chatTeams() {
-  return (state.data && state.data.settings && state.data.settings.chatTeams) || [];
-}
-
-function renderChatTeams() {
-  if (!els.chatTeamSelect) return;
-  const teams = chatTeams();
-  const current = els.chatTeamSelect.value;
-  els.chatTeamSelect.replaceChildren(
-    el('option', { value: '' }, '不使用小组'),
-    ...teams.map((team) => el('option', { value: team.name }, team.name)),
-  );
-  els.chatTeamSelect.value = teams.some((team) => team.name === current) ? current : '';
-  els.chatTeamDelete.hidden = !els.chatTeamSelect.value;
-}
-
-function applyChatTeam(name) {
-  const team = chatTeams().find((entry) => entry.name === name);
-  if (!team) return;
-  const ids = team.members
-    .map((member) => member.id)
-    .filter((id) => state.data.accounts.some((account) => account.id === id));
-  if (ids.length < 2) {
-    toast('error', '该小组成员不足，账号可能已被删除');
-    return;
-  }
-  state.chat.members = new Set(ids);
-  state.chat.roles = {};
-  for (const member of team.members) {
-    if (member.skillId) state.chat.roles[member.id] = member.skillId;
-  }
-  state.chat.membersSeeded = true;
-  renderChatMembers();
-}
-
-async function saveChatTeam() {
-  const members = chatMembers();
-  if (members.length < 2) {
-    toast('error', '至少选择 2 个账号再保存小组');
-    return;
-  }
-  const name = els.chatTeamName.value.trim() || `小组${chatTeams().length + 1}`;
-  const team = {
-    name,
-    members: members.map((account) => ({ id: account.id, skillId: state.chat.roles[account.id] || '' })),
-  };
-  const teams = [...chatTeams().filter((entry) => entry.name !== name), team].slice(0, 12);
-  try {
-    await api.updateSettings({ chatTeams: teams });
-    await refresh();
-    els.chatTeamName.value = '';
-    renderChatTeams();
-    els.chatTeamSelect.value = name;
-    els.chatTeamDelete.hidden = false;
-    toast('success', `已保存小组「${name}」，下次一键套用`);
-  } catch (err) {
-    toast('error', err.message);
-  }
-}
-
-async function deleteChatTeam() {
-  const name = els.chatTeamSelect.value;
-  if (!name) return;
-  try {
-    await api.updateSettings({ chatTeams: chatTeams().filter((entry) => entry.name !== name) });
-    await refresh();
-    renderChatTeams();
-    toast('success', `已删除小组「${name}」`);
-  } catch (err) {
-    toast('error', err.message);
-  }
+    .filter(Boolean)
+    .sort((a, b) => order.get(a.id) - order.get(b.id));
 }
 
 function renderChatMembers() {
@@ -1668,15 +1519,11 @@ function renderChatMembers() {
     state.chat.membersSeeded = true;
   }
   state.chat.members = selected;
-  const orderedIds = [...selected];
   els.chatMembers.replaceChildren(...accounts.map((account) => {
     const status = workspaceAccount(account);
-    const effectiveSkillId = state.chat.roles[account.id] || account.skillId;
-    const effectiveName = skillNameById(effectiveSkillId) || '';
-    const orderIndex = orderedIds.indexOf(account.id);
-    const isSelected = orderIndex >= 0;
+    const boundSkill = skillNameById(account.skillId) || '';
     const checkbox = el('input', { type: 'checkbox', value: account.id });
-    checkbox.checked = isSelected;
+    checkbox.checked = selected.has(account.id);
     checkbox.disabled = state.chat.busy;
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) {
@@ -1689,49 +1536,17 @@ function renderChatMembers() {
       } else {
         selected.delete(account.id);
       }
-      renderChatMembers();
+      updateChatCost();
     });
-    const roleSelect = el('select', { class: 'chat-role-select', 'aria-label': '协作角色（技能）' },
-      ...chatRoleOptions().map((option) => el('option', { value: option.value }, option.label)),
-    );
-    roleSelect.value = state.chat.roles[account.id] || '';
-    roleSelect.disabled = state.chat.busy;
-    roleSelect.addEventListener('change', () => {
-      state.chat.roles[account.id] = roleSelect.value;
-      renderChatMembers();
-    });
-    const upBtn = el('button', { type: 'button', title: '提前一位', 'aria-label': '提前一位' }, '↑');
-    const downBtn = el('button', { type: 'button', title: '延后一位', 'aria-label': '延后一位' }, '↓');
-    upBtn.disabled = state.chat.busy || !isSelected || orderIndex <= 0;
-    downBtn.disabled = state.chat.busy || !isSelected || orderIndex >= orderedIds.length - 1;
-    const move = (dir) => (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      moveChatMember(account.id, dir);
-    };
-    upBtn.addEventListener('click', move(-1));
-    downBtn.addEventListener('click', move(1));
     return el('label', { class: 'group-member' },
       checkbox,
-      el('span', { class: 'chat-order-badge' }, isSelected ? String(orderIndex + 1) : ''),
       buildAvatar(account),
       el('span', { class: 'group-member-copy' },
         el('strong', {}, account.name),
-        el('small', { class: status.cls }, `${status.text}${effectiveName ? ` · ${effectiveName}` : ''}`),
+        el('small', { class: status.cls }, `${status.text}${boundSkill ? ` · ${boundSkill}` : ''}`),
       ),
-      roleSelect,
-      el('span', { class: 'chat-reorder' }, upBtn, downBtn),
     );
   }));
-  updateChatCost();
-}
-
-function setChatMode(mode) {
-  state.chat.mode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
-  for (const button of $$('button', els.chatModes)) {
-    button.classList.toggle('active', button.dataset.mode === state.chat.mode);
-  }
-  els.chatRoundsField.hidden = state.chat.mode !== 'roundtable';
   updateChatCost();
 }
 
@@ -1739,19 +1554,9 @@ function updateChatCost() {
   const count = state.chat.members ? state.chat.members.size : 0;
   const rounds = Number(els.chatRounds.value) || state.chat.rounds || 2;
   state.chat.rounds = rounds;
-  if (state.chat.mode === 'collab') {
-    els.chatCost.textContent = count < 2
-      ? '至少选择 2 个账号，再开始协作流水线。'
-      : `预计 ${count} 次请求（每位成员一棒）：第一位定大纲、中间成员执行完善、最后一位总结定稿；在左侧为每人选择技能作为角色。`;
-  } else if (state.chat.mode === 'roundtable') {
-    els.chatCost.textContent = count < 2
-      ? '至少选择 2 个账号，再开始圆桌。'
-      : `预计 ${count} × ${rounds} = ${count * rounds} 次请求；每个账号的默认技能会作为它的角色。`;
-  } else {
-    els.chatCost.textContent = count < 2
-      ? '至少选择 2 个账号，再开始群聊。'
-      : `每次你发一条消息，${count} 个账号会依次回复；每个账号的默认技能会作为它的角色。`;
-  }
+  els.chatCost.textContent = count < 2
+    ? '至少选择 2 个账号拉进群聊。'
+    : `发一条消息，${count} 个成员依次回复；点「让他们讨论」自动聊 ${rounds} 轮。每人用自己绑定的技能。`;
 }
 
 function setChatStatus(text) {
@@ -1762,16 +1567,16 @@ function setChatStatus(text) {
 function renderChatRoom() {
   const chat = state.chat;
   els.chatStart.disabled = chat.busy;
-  els.chatStart.replaceChildren(icon(chat.busy ? 'clock' : 'play'), chat.busy ? '进行中…' : '开始');
+  els.chatStart.replaceChildren(icon(chat.busy ? 'clock' : 'play'), chat.busy ? '进行中…' : '让他们讨论');
   els.chatStop.hidden = !chat.busy;
   els.chatStop.disabled = chat.stopped;
-  els.chatComposer.hidden = !(chat.started && chat.mode === 'chat');
+  els.chatComposer.hidden = false;
   els.chatSend.disabled = chat.busy;
   els.chatInput.disabled = chat.busy;
   els.chatCopy.disabled = !chat.messages.some((message) => message.role === 'user' || message.role === 'member');
   els.chatClear.disabled = chat.busy;
   els.chatRoomTitle.textContent = chat.started
-    ? `${CHAT_MODE_TITLES[chat.mode] || '群聊'}${chat.topic ? ` · ${chat.topic}` : ''}`
+    ? `群聊${chat.topic ? ` · ${chat.topic}` : ''}`
     : '还没有开始';
   els.chatStatus.textContent = chat.status || '';
   els.chatFoot.textContent = chat.messages.length
@@ -1823,8 +1628,6 @@ function openChatModal() {
     return;
   }
   renderChatMembers();
-  renderChatTeams();
-  setChatMode(state.chat.mode);
   renderChatMessages();
   renderChatRoom();
   showModal(els.chatModal);
@@ -1847,7 +1650,6 @@ async function chatTurnFor(runId, account, options) {
       mode: options.mode,
       topic: state.chat.topic,
       userMessage: options.userMessage || '',
-      roleKey: state.chat.roles[account.id] || '',
       messages,
       round: options.round,
       rounds: options.rounds,
@@ -1862,8 +1664,7 @@ async function chatTurnFor(runId, account, options) {
   if (runId !== state.chat.runId) return false;
   const result = response && response.result;
   if (result && result.ok && result.text) {
-    const roleKey = state.chat.roles[account.id] || '';
-    const roleLabel = roleKey ? (skillNameById(roleKey) || '') : (skillNameById(account.skillId) || '');
+    const roleLabel = skillNameById(account.skillId) || '';
     state.chat.messages.push({
       role: 'member',
       id: account.id,
@@ -1884,11 +1685,12 @@ async function chatTurnFor(runId, account, options) {
   return Boolean(result && result.ok);
 }
 
-async function runRoundtable(runId) {
+async function runAutoDiscuss(runId, seedText) {
   const members = chatMembers();
   const rounds = Math.max(1, Math.min(5, state.chat.rounds || 2));
-  state.chat.messages.push({ role: 'system', text: `圆桌开始 · ${members.length} 个账号 · ${rounds} 轮` });
+  state.chat.messages.push({ role: 'system', text: `开始讨论 · ${members.length} 个成员 · ${rounds} 轮` });
   renderChatMessages();
+  let firstTurn = true;
   for (let round = 1; round <= rounds; round += 1) {
     if (runId !== state.chat.runId || state.chat.stopped) break;
     state.chat.messages.push({ role: 'system', text: `第 ${round} / ${rounds} 轮` });
@@ -1896,10 +1698,12 @@ async function runRoundtable(runId) {
     for (const account of members) {
       if (runId !== state.chat.runId || state.chat.stopped) break;
       await chatTurnFor(runId, account, {
-        mode: 'roundtable',
+        mode: 'chat',
+        userMessage: firstTurn ? seedText : '',
         round,
         rounds,
       });
+      firstTurn = false;
     }
   }
   if (runId !== state.chat.runId) return;
@@ -1912,62 +1716,31 @@ async function runRoundtable(runId) {
   renderChatRoom();
 }
 
-async function runCollab(runId) {
-  const members = chatMembers();
-  state.chat.messages.push({ role: 'system', text: `协作流水线开始 · ${members.length} 个账号依次接力` });
-  renderChatMessages();
-  for (let index = 0; index < members.length; index += 1) {
-    if (runId !== state.chat.runId || state.chat.stopped) break;
-    await chatTurnFor(runId, members[index], {
-      mode: 'collab',
-      round: index + 1,
-      rounds: members.length,
-    });
-  }
-  if (runId !== state.chat.runId) return;
-  const stopped = state.chat.stopped;
-  state.chat.busy = false;
-  state.chat.stopped = false;
-  state.chat.messages.push({ role: 'system', text: stopped ? '流水线已停止' : '流水线完成' });
-  renderChatMessages();
-  setChatStatus(stopped ? '已停止' : '流水线完成');
-  renderChatRoom();
-}
-
-async function startChat() {
+async function startAutoDiscuss() {
   if (state.chat.busy) return;
   const members = chatMembers();
   if (members.length < 2) {
-    toast('error', '请至少选择 2 个账号');
+    toast('error', '请至少选择 2 个账号拉进群聊');
     return;
   }
-  const mode = state.chat.mode;
   const topic = els.chatTopic.value.trim();
-  if ((mode === 'roundtable' || mode === 'collab') && !topic) {
-    toast('error', mode === 'collab' ? '协作流水线需要先填写任务主题' : '自动圆桌需要先填写议题');
+  const hasHistory = state.chat.messages.some((m) => m.role === 'user' || m.role === 'member');
+  if (!topic && !hasHistory) {
+    toast('error', '先填个话题，或先在下面发一条消息');
     els.chatTopic.focus();
     return;
   }
   state.chat.topic = topic;
   state.chat.rounds = Number(els.chatRounds.value) || 2;
-  state.chat.messages = [];
   state.chat.started = true;
   state.chat.stopped = false;
-  state.chat.busy = mode !== 'chat';
+  state.chat.busy = true;
   const runId = ++state.chat.runId;
-  setChatStatus(mode === 'chat' ? '等待你发言' : '准备开始…');
+  setChatStatus('准备开始…');
   renderChatMessages();
   renderChatRoom();
-  if (mode === 'chat') {
-    setTimeout(() => els.chatInput.focus(), 80);
-    return;
-  }
   try {
-    if (mode === 'collab') {
-      await runCollab(runId);
-    } else {
-      await runRoundtable(runId);
-    }
+    await runAutoDiscuss(runId, hasHistory ? '' : topic);
   } catch (err) {
     if (runId !== state.chat.runId) return;
     state.chat.busy = false;
@@ -1980,7 +1753,7 @@ async function startChat() {
 }
 
 async function sendChatMessage() {
-  if (state.chat.busy || !state.chat.started || state.chat.mode !== 'chat') return;
+  if (state.chat.busy) return;
   const prompt = els.chatInput.value.trim();
   if (!prompt) {
     els.chatInput.focus();
@@ -1988,9 +1761,11 @@ async function sendChatMessage() {
   }
   const members = chatMembers();
   if (members.length < 2) {
-    toast('error', '请至少选择 2 个账号');
+    toast('error', '请至少选择 2 个账号拉进群聊');
     return;
   }
+  state.chat.started = true;
+  state.chat.topic = els.chatTopic.value.trim();
   els.chatInput.value = '';
   state.chat.messages.push({ role: 'user', name: '我', text: prompt });
   state.chat.busy = true;
@@ -2034,7 +1809,7 @@ function clearChat() {
 async function copyChat() {
   const chat = state.chat;
   const lines = [];
-  const title = chat.mode === 'roundtable' ? '自动圆桌' : '群聊';
+  const title = '群聊';
   lines.push(`${title}${chat.topic ? `：${chat.topic}` : ''}`, '');
   for (const message of chat.messages) {
     if (message.role !== 'user' && message.role !== 'member') continue;
@@ -2131,7 +1906,7 @@ async function runGroupBroadcast() {
     const result = await api.broadcastGroup({
       ids,
       prompt,
-      skillId: els.groupSkill.value || '__account__',
+      skillId: '__account__',
       timeoutMs: Number(els.groupTimeout.value) || 120000,
     });
     state.groupResults = result;
@@ -2767,12 +2542,6 @@ function bindEvents() {
   els.wsGroup.addEventListener('click', openGroupModal);
   els.wsSleep.addEventListener('click', sleepCurrent);
   els.wsSettings.addEventListener('click', openSettings);
-  els.wsSkill.addEventListener('change', () => {
-    state.wsSkillChoice = els.wsSkill.value || '__account__';
-    const id = state.workspace && state.workspace.activeId;
-    const account = id && state.data.accounts.find((entry) => entry.id === id);
-    renderQuickSend(account || null);
-  });
   els.wsQuickSend.addEventListener('click', sendQuick);
   els.wsQuickPrompt.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -2785,7 +2554,6 @@ function bindEvents() {
   els.skillDelete.addEventListener('click', deleteSkill);
   els.skillExport.addEventListener('click', exportSkill);
   $('#btn-skill-new').addEventListener('click', newSkill);
-  $('#btn-skill-examples').addEventListener('click', addSkillExamples);
   $('#btn-skill-import').addEventListener('click', importSkills);
   els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
   for (const button of $$('[data-online-preset]')) {
@@ -2806,18 +2574,8 @@ function bindEvents() {
   els.networkAuditBtn.addEventListener('click', runNetworkAudit);
   els.networkMatchAllBtn.addEventListener('click', applyAllMatches);
 
-  els.chatModes.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-mode]');
-    if (button) setChatMode(button.dataset.mode);
-  });
   els.chatRounds.addEventListener('change', updateChatCost);
-  els.chatStart.addEventListener('click', startChat);
-  els.chatTeamSelect.addEventListener('change', () => {
-    els.chatTeamDelete.hidden = !els.chatTeamSelect.value;
-    if (els.chatTeamSelect.value) applyChatTeam(els.chatTeamSelect.value);
-  });
-  els.chatTeamSave.addEventListener('click', saveChatTeam);
-  els.chatTeamDelete.addEventListener('click', deleteChatTeam);
+  els.chatStart.addEventListener('click', startAutoDiscuss);
   els.skillSearch.addEventListener('input', () => {
     state.skillQuery = els.skillSearch.value;
     renderSkillList();

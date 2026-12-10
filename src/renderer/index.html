@@ -88,7 +88,6 @@
         <div class="ws-current" id="ws-current"></div>
         <div class="ws-quick" id="ws-quick">
           <div class="ws-quick-head"><span>快捷发送</span><em id="ws-skill-label">未绑定技能</em></div>
-          <select id="ws-skill" aria-label="选择技能"></select>
           <textarea id="ws-quick-prompt" rows="2" maxlength="4000" placeholder="输入问题，Ctrl+Enter 发送"></textarea>
           <div class="ws-quick-foot">
             <span id="ws-quick-status"></span>
@@ -580,12 +579,6 @@
           <textarea id="group-prompt" rows="4" maxlength="4000" placeholder="例如：请用三点总结这个选题的受众痛点，并给出三个标题。"></textarea>
         </div>
         <div class="group-controls">
-          <label class="group-timeout">技能
-            <select id="group-skill">
-              <option value="__account__">按账号绑定</option>
-              <option value="none">不使用技能</option>
-            </select>
-          </label>
           <label class="group-timeout">等待回复
             <select id="group-timeout">
               <option value="60000">60 秒</option>
@@ -631,7 +624,6 @@
           <div class="skill-list" id="skill-list"></div>
           <div class="skill-side-actions">
             <button type="button" class="btn small ghost" id="btn-skill-new">新建</button>
-            <button type="button" class="btn small text" id="btn-skill-examples">载入示例</button>
             <button type="button" class="btn small text" id="btn-skill-import">导入 .md</button>
           </div>
           <div class="skill-online">
@@ -734,7 +726,7 @@
       <div class="modal-head">
         <div>
           <h2 id="chat-title">群聊协作</h2>
-          <p>你发言群聊、自动圆桌讨论，或协作流水线各司其职接力做完一件事</p>
+          <p>把账号拉进群，大家在里面聊；每人用自己绑定的技能</p>
         </div>
         <button type="button" class="icon-btn" data-close="chat" aria-label="关闭">
           <svg class="icon"><use href="#i-x"/></svg>
@@ -742,44 +734,30 @@
       </div>
       <div class="modal-body chat-body">
         <aside class="chat-side">
-          <div class="segmented" id="chat-modes" role="group" aria-label="群聊模式">
-            <button type="button" data-mode="chat" class="active">群聊</button>
-            <button type="button" data-mode="roundtable">圆桌</button>
-            <button type="button" data-mode="collab">协作流水线</button>
-          </div>
           <div class="field chat-topic-field">
-            <label for="chat-topic">议题 / 任务主题</label>
-            <input id="chat-topic" maxlength="800" placeholder="例如：短剧前三集怎么留钩子" autocomplete="off">
-          </div>
-          <div class="field chat-rounds-field">
-            <label for="chat-rounds">轮数</label>
-            <select id="chat-rounds">
-              <option value="1">1 轮</option>
-              <option value="2" selected>2 轮</option>
-              <option value="3">3 轮</option>
-              <option value="4">4 轮</option>
-              <option value="5">5 轮</option>
-            </select>
+            <label for="chat-topic">群名称（可选）</label>
+            <input id="chat-topic" maxlength="800" placeholder="例如：文案组讨论" autocomplete="off">
           </div>
           <div class="field chat-members-field">
-            <label>参与账号 <i>*</i><span class="hint-inline">选账号并指定技能（角色）</span></label>
+            <label>群成员 <i>*</i><span class="hint-inline">勾选要拉进群的账号，按列表顺序发言，每人用自己绑定的技能</span></label>
             <div class="chat-members" id="chat-members"></div>
           </div>
-          <p class="hint chat-cost-line" id="chat-cost">选择 2–6 个账号；每个账号的默认技能会作为它的角色。</p>
-          <div class="chat-teams">
-            <div class="field">
-              <label for="chat-team-select">我的小组</label>
-              <select id="chat-team-select"><option value="">不使用小组</option></select>
+          <p class="hint chat-cost-line" id="chat-cost">选择 2–6 个账号。</p>
+          <div class="chat-auto-row">
+            <div class="field chat-rounds-field">
+              <label for="chat-rounds">自动讨论</label>
+              <select id="chat-rounds">
+                <option value="1">1 轮</option>
+                <option value="2" selected>2 轮</option>
+                <option value="3">3 轮</option>
+                <option value="4">4 轮</option>
+                <option value="5">5 轮</option>
+              </select>
             </div>
-            <div class="chat-teams-row">
-              <input id="chat-team-name" maxlength="40" placeholder="小组名，如「文案组」" autocomplete="off">
-              <button type="button" class="btn small ghost" id="btn-chat-team-save">保存当前组合</button>
-              <button type="button" class="btn small text" id="btn-chat-team-delete" hidden>删除</button>
-            </div>
+            <button type="button" class="btn primary chat-start-btn" id="btn-chat-start">
+              <svg class="icon"><use href="#i-play"/></svg>让他们讨论
+            </button>
           </div>
-          <button type="button" class="btn primary chat-start-btn" id="btn-chat-start">
-            <svg class="icon"><use href="#i-play"/></svg>开始
-          </button>
         </aside>
         <div class="chat-room">
           <div class="chat-room-head">

@@ -809,22 +809,12 @@ async function runSmoke() {
         open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
         members: members.length,
         selected: Array.from(members).filter((input) => input.checked).length,
-        modes: document.querySelectorAll('#chat-modes button').length,
-        roleSelects: document.querySelectorAll('#chat-members .chat-role-select').length,
-        teamSelect: Boolean(document.getElementById('chat-team-select')),
-        orderBadges: document.querySelectorAll('#chat-members .chat-order-badge').length,
+        autoBtn: document.getElementById('btn-chat-start') ? document.getElementById('btn-chat-start').textContent.trim() : '',
+        composerVisible: Boolean(document.getElementById('chat-composer') && !document.getElementById('chat-composer').hidden),
         cost: cost ? cost.textContent : '',
       };
     })()`, true);
-    await win.webContents.executeJavaScript(`document.querySelector('#chat-modes button[data-mode="roundtable"]').click()`, true);
-    await delay(220);
-    result.chatRoundtable = await win.webContents.executeJavaScript(`(() => ({
-      roundsVisible: Boolean(document.getElementById('chat-rounds').offsetParent),
-      cost: document.getElementById('chat-cost').textContent,
-    }))()`, true);
-    await win.webContents.executeJavaScript(`document.querySelector('#chat-modes button[data-mode="collab"]').click()`, true);
-    await delay(220);
-    result.chatCollab = await win.webContents.executeJavaScript(`(() => ({
+    result.chatAuto = await win.webContents.executeJavaScript(`(() => ({
       roundsVisible: Boolean(document.getElementById('chat-rounds').offsetParent),
       cost: document.getElementById('chat-cost').textContent,
     }))()`, true);
