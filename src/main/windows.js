@@ -248,6 +248,36 @@ class AccountWindows {
     }
   }
 
+  // Browser-level fingerprint consistency (timezone/locale matched to the
+  // account's egress IP). Applied via CDP Emulation, not JS injection, so
+  // it behaves like a real browser setting. Shares the debugger with the
+  // quota watcher; attach only when nobody else has.
+  #applyFingerprint(wc, accountHint) {
+    if (!wc || wc.isDestroyed()) return;
+    const account = (accountHint && this.getAccount(accountHint.id)) || accountHint;
+    if (!account) return;
+    const timezone = account.timezone || '';
+    const locale = account.locale || '';
+    if (!timezone && !locale) return;
+    try {
+      const dbg = wc.debugger;
+      if (!dbg.isAttached()) dbg.attach('1.3');
+      if (timezone) {
+        dbg.sendCommand('Emulation.setTimezoneOverride', { timezoneId: timezone }).catch(() => {});
+      }
+      if (locale) {
+        dbg.sendCommand('Emulation.setLocaleOverride', { locale }).catch(() => {});
+      }
+    } catch {
+      // debugger unavailable: fall back to system timezone/locale
+    }
+  }
+
+  refreshFingerprint(id) {
+    const wc = this.getWebContents(id);
+    if (wc) this.#applyFingerprint(wc);
+  }
+
   /* ---------------- open / focus ---------------- */
 
   async open(account, url, { activate = true } = {}) {
@@ -426,6 +456,7 @@ class AccountWindows {
     const notify = (type, extra = {}) => this.onStatus({ type, id: account.id, ...extra });
 
     this.#applyWebRtcPolicy(account.proxy, wc);
+    this.#applyFingerprint(wc, account);
 
     wc.setWindowOpenHandler(({ url: target }) => {
       const safeExternal = target && /^(https?:|mailto:|tel:)/i.test(target);
@@ -486,6 +517,7 @@ class AccountWindows {
 
     wc.on('did-finish-load', () => {
       entry.lastUrl = wc.getURL();
+      this.#applyFingerprint(wc, account);
       notify('loaded', { url: entry.lastUrl });
     });
 
@@ -921,7 +953,10 @@ class AccountWindows {
     const ses = session.fromPartition(partitionFor(id));
     await ses.setProxy(buildProxyConfig(proxy));
     const wc = this.getWebContents(id);
-    if (wc) this.#applyWebRtcPolicy(proxy, wc);
+    if (wc) {
+      this.#applyWebRtcPolicy(proxy, wc);
+      this.#applyFingerprint(wc);
+    }
     try {
       await ses.closeAllConnections();
     } catch {

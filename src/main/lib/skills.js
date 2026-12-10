@@ -158,13 +158,82 @@ function exampleSkills() {
   return SKILL_EXAMPLES.map((example) => normalizeSkill(example));
 }
 
+const MAX_ONLINE_SKILL_BYTES = 256 * 1024;
+const ONLINE_SKILL_HOSTS = ['raw.githubusercontent.com', 'github.com', 'api.github.com'];
+
+function isAllowedSkillUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'https:' && ONLINE_SKILL_HOSTS.includes(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function decodeSegment(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+// Accepts "owner/repo", a github.com tree/blob URL, or a raw URL.
+// Directory listings use the GitHub contents API; single files import directly.
+function parseGitHubSource(input, fallbackPath = 'skills') {
+  const clean = String(input || '').trim();
+  if (!clean) return null;
+  const fallback = String(fallbackPath || '').trim().replace(/^\/+/, '').replace(/\/+$/, '');
+
+  if (/^https?:\/\//i.test(clean)) {
+    let url;
+    try {
+      url = new URL(clean);
+    } catch {
+      return null;
+    }
+    const host = url.hostname.toLowerCase();
+    const parts = url.pathname.split('/').filter(Boolean).map(decodeSegment);
+    if (host === 'raw.githubusercontent.com' && parts.length >= 4) {
+      return { type: 'raw', url: url.href };
+    }
+    if (host === 'github.com' && parts.length >= 2) {
+      const [owner, repo] = parts;
+      const kind = parts[2];
+      if ((kind === 'blob' || kind === 'raw') && parts.length >= 5) {
+        const ref = parts[3];
+        const filePath = parts.slice(4).join('/');
+        return { type: 'raw', url: `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${filePath}` };
+      }
+      if (kind === 'tree') {
+        const ref = parts[3] || '';
+        const dirPath = parts.slice(4).join('/') || fallback;
+        return { type: 'dir', owner, repo, ref, path: dirPath };
+      }
+      return { type: 'dir', owner, repo, ref: '', path: fallback };
+    }
+    return null;
+  }
+
+  const segments = clean.split('/').filter(Boolean).map(decodeSegment);
+  if (segments.length >= 2) {
+    const [owner, repo] = segments;
+    const dirPath = segments.slice(2).join('/') || fallback;
+    return { type: 'dir', owner, repo, ref: '', path: dirPath };
+  }
+  return null;
+}
+
 module.exports = {
   MAX_SKILL_NAME,
   MAX_SKILL_DESC,
   MAX_SKILL_CONTENT,
   MAX_SKILLS,
   MAX_PROMPT,
+  MAX_ONLINE_SKILL_BYTES,
   SKILL_EXAMPLES,
+  isAllowedSkillUrl,
+  parseGitHubSource,
   clampText,
   normalizeSkill,
   normalizeSkills,

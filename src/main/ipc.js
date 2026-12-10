@@ -14,13 +14,59 @@ const {
   composeSkillPrompt,
   clampPrompt,
   MAX_SKILLS,
+  MAX_ONLINE_SKILL_BYTES,
+  parseGitHubSource,
+  isAllowedSkillUrl,
 } = require('./lib/skills');
 const { buildTurnPrompt } = require('./lib/chatroom');
+const { suggestionFromGeo } = require('./lib/fingerprint');
 const { summarizeAudit } = require('./lib/network');
 const { exportBackup, importBackup } = require('./backup');
 const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, appInfo } = require('./view');
+
+async function fetchGeoForIp(ip) {
+  try {
+    const fields = 'status,message,country,countryCode,regionName,city,timezone,isp,proxy,hosting,query';
+    const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=${fields}`, {
+      headers: { 'User-Agent': 'MuseDeck' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || data.status !== 'success') return null;
+    return {
+      country: String(data.country || ''),
+      countryCode: String(data.countryCode || ''),
+      regionName: String(data.regionName || ''),
+      city: String(data.city || ''),
+      timezone: String(data.timezone || ''),
+      isp: String(data.isp || ''),
+      hosting: Boolean(data.hosting),
+      proxy: Boolean(data.proxy),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function enrichAuditGeo(accounts, results) {
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const uniqueIps = [...new Set(results.filter((item) => item.ok && item.ip).map((item) => item.ip))];
+  const geoByIp = new Map();
+  await Promise.all(uniqueIps.map(async (ip) => {
+    geoByIp.set(ip, await fetchGeoForIp(ip));
+  }));
+  for (const item of results) {
+    const account = byId.get(item.id);
+    item.currentTimezone = account ? account.timezone || '' : '';
+    item.currentLocale = account ? account.locale || '' : '';
+    const geo = item.ok && item.ip ? geoByIp.get(item.ip) || null : null;
+    item.geo = geo;
+    item.suggestion = geo ? suggestionFromGeo(geo) : null;
+  }
+}
 
 function timestamp() {
   const d = new Date();
@@ -123,6 +169,9 @@ function registerIpc(ctx) {
       } catch (err) {
         logger.warn('运行中的账号切换代理失败', { id, error: err.message });
       }
+    }
+    if (existing.timezone !== updated.timezone || existing.locale !== updated.locale) {
+      windows.refreshFingerprint(id);
     }
     windows.updateTitle(id, updated.name);
     persist('account-updated');
@@ -428,6 +477,72 @@ function registerIpc(ctx) {
     return { filePath: result.filePath };
   });
 
+  handle('skill:online-list', async (payload) => {
+    const parsed = parseGitHubSource(payload && payload.source, (payload && payload.path) || 'skills');
+    if (!parsed) throw new Error('无法识别的来源，请填写 owner/repo 或 GitHub 链接');
+    if (parsed.type === 'raw') {
+      if (!isAllowedSkillUrl(parsed.url)) throw new Error('只允许从 GitHub 导入技能');
+      const fileName = decodeURIComponent(new URL(parsed.url).pathname.split('/').filter(Boolean).pop() || 'skill.md');
+      return {
+        source: parsed,
+        items: [{ name: fileName.replace(/\.[^.]+$/, ''), path: fileName, downloadUrl: parsed.url, size: 0 }],
+      };
+    }
+    const encodedPath = parsed.path.split('/').map(encodeURIComponent).join('/');
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/contents/${encodedPath}`
+      + (parsed.ref ? `?ref=${encodeURIComponent(parsed.ref)}` : '');
+    const res = await fetch(apiUrl, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'MuseDeck' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.status === 404) throw new Error('未找到该目录，请确认仓库是公开的且路径正确');
+    if (!res.ok) throw new Error(`GitHub 返回 ${res.status}，请稍后重试`);
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error('该路径不是目录，单个文件请使用文件链接');
+    const items = data
+      .filter((entry) => entry && entry.type === 'file'
+        && /\.(md|markdown|txt)$/i.test(entry.name || '')
+        && Number(entry.size || 0) <= MAX_ONLINE_SKILL_BYTES
+        && typeof entry.download_url === 'string' && entry.download_url)
+      .map((entry) => ({
+        name: String(entry.name).replace(/\.[^.]+$/, ''),
+        path: String(entry.path || entry.name),
+        downloadUrl: entry.download_url,
+        size: Number(entry.size || 0),
+      }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+    return { source: parsed, items };
+  });
+
+  handle('skill:online-import', async (payload) => {
+    if (ctx.state.skills.length >= MAX_SKILLS) throw new Error(`技能数量已达上限（${MAX_SKILLS} 个）`);
+    const target = typeof payload === 'string' ? payload.trim() : String((payload && payload.downloadUrl) || '').trim();
+    if (!isAllowedSkillUrl(target)) throw new Error('只允许从 GitHub 导入技能');
+    const res = await fetch(target, {
+      headers: { 'User-Agent': 'MuseDeck' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`下载失败：GitHub 返回 ${res.status}`);
+    const declared = Number(res.headers.get('content-length') || 0);
+    if (declared > MAX_ONLINE_SKILL_BYTES) throw new Error('文件过大（超过 256 KB）');
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_ONLINE_SKILL_BYTES) throw new Error('文件过大（超过 256 KB）');
+    let fileName = 'skill.md';
+    try {
+      fileName = decodeURIComponent(new URL(target).pathname.split('/').filter(Boolean).pop() || fileName);
+    } catch {
+      // keep fallback name
+    }
+    const skill = parseSkillMarkdown(fileName, text);
+    if (!skill.content.trim()) throw new Error('文件里没有可用的技能指令');
+    if (ctx.state.skills.some((entry) => entry.name === skill.name)) {
+      skill.name = `${skill.name} (${ctx.state.skills.length + 1})`.slice(0, 40);
+    }
+    ctx.state.skills.push(skill);
+    persist('skill-online-imported');
+    return skill;
+  });
+
   handle('network:audit', async () => {
     const accounts = ctx.state.accounts;
     const results = [];
@@ -487,6 +602,7 @@ function registerIpc(ctx) {
     }
     const order = new Map(accounts.map((account, index) => [account.id, index]));
     results.sort((a, b) => (order.get(a.id) || 0) - (order.get(b.id) || 0));
+    await enrichAuditGeo(accounts, results);
     return { checkedAt: new Date().toISOString(), results, ...summarizeAudit(results) };
   });
 

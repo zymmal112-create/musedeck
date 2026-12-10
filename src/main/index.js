@@ -684,6 +684,11 @@ async function runSmoke() {
       `!document.getElementById('account-modal').hidden && document.getElementById('account-modal').classList.contains('open')`,
       true,
     );
+    result.fingerprintUi = await win.webContents.executeJavaScript(`(() => ({
+      timezones: document.getElementById('f-timezone') ? document.getElementById('f-timezone').options.length : 0,
+      locales: document.getElementById('f-locale') ? document.getElementById('f-locale').options.length : 0,
+      openAfterSaveChecked: Boolean(document.getElementById('f-open-after-save') && document.getElementById('f-open-after-save').checked),
+    }))()`, true);
     const modalImage = await win.webContents.capturePage();
     const modalFile = path.join(outDir, 'smoke-modal.png');
     fs.writeFileSync(modalFile, modalImage.toPNG());
@@ -730,6 +735,8 @@ async function runSmoke() {
         open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
         items: list ? list.children.length : 0,
         hasEditor: Boolean(document.getElementById('skill-content')),
+        onlineSource: document.getElementById('skill-online-source') ? document.getElementById('skill-online-source').value : '',
+        onlineButton: Boolean(document.getElementById('btn-skill-online-list')),
       };
     })()`, true);
     const skillImage = await win.webContents.capturePage();

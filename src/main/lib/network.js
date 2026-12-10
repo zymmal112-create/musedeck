@@ -44,6 +44,7 @@ function summarizeAudit(results) {
     sharedGroups: shared.length,
     sharedAccounts: sharedIds.size,
     unknown: items.filter((item) => item && item.unknown).length,
+    hosting: items.filter((item) => item && item.geo && item.geo.hosting).length,
     groups,
     shared,
   };

@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { normalizeQuota } = require('./quota');
 const { normalizeSkills } = require('./skills');
+const { sanitizeTimezone, sanitizeLocale } = require('./fingerprint');
 
 const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -101,6 +102,8 @@ function normalizeAccount(input, { now = new Date().toISOString(), fallbackName 
     proxy: normalizeProxy(raw.proxy),
     quota: normalizeQuota(raw.quota),
     skillId: typeof raw.skillId === 'string' ? text(raw.skillId, 64) : '',
+    timezone: sanitizeTimezone(raw.timezone),
+    locale: sanitizeLocale(raw.locale),
     createdAt: raw.createdAt || now,
     updatedAt: now,
     lastOpenedAt: raw.lastOpenedAt || '',

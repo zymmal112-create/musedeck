@@ -42,6 +42,15 @@ test('审计摘要区分独立、共享、失败与未知', () => {
   assert.equal(summary.unknown, 1);
 });
 
+test('审计摘要会数出机房 IP 的账号', () => {
+  const summary = summarizeAudit([
+    { id: 'a', ok: true, ip: '1.1.1.1', geo: { hosting: true } },
+    { id: 'b', ok: true, ip: '2.2.2.2', geo: { hosting: false } },
+    { id: 'c', ok: true, ip: '3.3.3.3' },
+  ]);
+  assert.equal(summary.hosting, 1);
+});
+
 test('重复代理只统计远程代理，忽略系统与直连', () => {
   const accounts = [
     { id: 'a', name: 'A', proxy: { mode: 'http', host: 'Proxy.Example', port: 8080 } },

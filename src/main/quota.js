@@ -90,7 +90,8 @@ function createQuotaManager({ windows, getAccount, onChange, logger }) {
     let attached = false;
 
     try {
-      wc.debugger.attach('1.3');
+      // The fingerprint layer may have attached first; sharing is fine.
+      if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
       attached = true;
     } catch (err) {
       logger.info('额度监听未启用（调试器不可用）', { id: accountId, error: err.message });

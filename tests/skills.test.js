@@ -10,6 +10,8 @@ const {
   parseSkillMarkdown,
   serializeSkillMarkdown,
   exampleSkills,
+  parseGitHubSource,
+  isAllowedSkillUrl,
   MAX_SKILL_CONTENT,
   MAX_PROMPT,
 } = require('../src/main/lib/skills');
@@ -98,6 +100,31 @@ test('技能保留创建与更新时间，缺失时使用当前时间', () => {
   const fresh = normalizeSkill({ name: 'B', content: 'b' }, { now: '2026-12-10T00:00:00.000Z' });
   assert.equal(fresh.createdAt, '2026-12-10T00:00:00.000Z');
   assert.equal(fresh.updatedAt, '2026-12-10T00:00:00.000Z');
+});
+
+test('GitHub 来源解析支持仓库简写、链接与单文件', () => {
+  assert.deepEqual(parseGitHubSource('owner/repo', 'skills'), {
+    type: 'dir', owner: 'owner', repo: 'repo', ref: '', path: 'skills',
+  });
+  assert.deepEqual(parseGitHubSource('https://github.com/o/r/tree/main/skills/extra'), {
+    type: 'dir', owner: 'o', repo: 'r', ref: 'main', path: 'skills/extra',
+  });
+  assert.deepEqual(parseGitHubSource('https://github.com/o/r/blob/main/skills/a.md'), {
+    type: 'raw', url: 'https://raw.githubusercontent.com/o/r/main/skills/a.md',
+  });
+  const raw = parseGitHubSource('https://raw.githubusercontent.com/o/r/main/skills/a.md');
+  assert.equal(raw.type, 'raw');
+  assert.equal(parseGitHubSource(''), null);
+  assert.equal(parseGitHubSource('onlyone'), null);
+  assert.equal(parseGitHubSource('https://example.com/o/r'), null);
+});
+
+test('在线技能只允许 HTTPS 的 GitHub 域名', () => {
+  assert.equal(isAllowedSkillUrl('https://raw.githubusercontent.com/o/r/main/a.md'), true);
+  assert.equal(isAllowedSkillUrl('https://github.com/o/r'), true);
+  assert.equal(isAllowedSkillUrl('http://raw.githubusercontent.com/o/r/main/a.md'), false);
+  assert.equal(isAllowedSkillUrl('https://evil.example.com/a.md'), false);
+  assert.equal(isAllowedSkillUrl('not a url'), false);
 });
 
 test('技能列表去重并跳过无效项', () => {

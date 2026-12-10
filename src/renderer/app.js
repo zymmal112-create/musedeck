@@ -3,6 +3,33 @@
 const api = window.musedeck;
 const NS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#7c6cff', '#22d3ee', '#34d399', '#f59e0b', '#fb7185', '#a78bfa', '#60a5fa', '#f472b6'];
+
+const TIMEZONE_OPTIONS = [
+  '', 'Asia/Shanghai', 'Asia/Taipei', 'Asia/Hong_Kong', 'Asia/Singapore', 'Asia/Tokyo',
+  'Asia/Seoul', 'Asia/Bangkok', 'Asia/Kolkata', 'Asia/Jakarta', 'Asia/Manila', 'Asia/Dubai',
+  'Europe/London', 'Europe/Berlin', 'Europe/Paris', 'Europe/Madrid', 'Europe/Rome',
+  'Europe/Amsterdam', 'Europe/Warsaw', 'Europe/Stockholm', 'America/New_York',
+  'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Toronto',
+  'America/Mexico_City', 'America/Sao_Paulo', 'Australia/Sydney', 'Pacific/Auckland', 'UTC',
+];
+const LOCALE_OPTIONS = [
+  '', 'zh-CN', 'zh-TW', 'zh-HK', 'en-US', 'en-GB', 'en-SG', 'en-CA', 'en-AU', 'en-NZ',
+  'en-IN', 'en-PH', 'ja-JP', 'ko-KR', 'de-DE', 'fr-FR', 'es-ES', 'it-IT', 'nl-NL',
+  'pt-PT', 'pt-BR', 'ru-RU', 'id-ID', 'ms-MY', 'th-TH', 'vi-VN', 'tr-TR', 'ar-AE', 'pl-PL', 'sv-SE',
+];
+
+function fillFingerprintSelects() {
+  if (!els.timezone || !els.locale) return;
+  els.timezone.replaceChildren(...TIMEZONE_OPTIONS.map((value) => el('option', { value }, value || '跟随系统')));
+  els.locale.replaceChildren(...LOCALE_OPTIONS.map((value) => el('option', { value }, value || '跟随系统')));
+}
+
+function ensureSelectOption(select, value) {
+  if (!select || !value) return;
+  if (![...select.options].some((option) => option.value === value)) {
+    select.append(el('option', { value }, value));
+  }
+}
 const MAX_GROUP_MEMBERS = 8;
 const MAX_CHAT_MEMBERS = 6;
 
@@ -133,6 +160,9 @@ const els = {
   note: $('#f-note'),
   tags: $('#f-tags'),
   accountSkill: $('#f-skill'),
+  timezone: $('#f-timezone'),
+  locale: $('#f-locale'),
+  openAfterSave: $('#f-open-after-save'),
   proxyModes: $('#proxy-modes'),
   proxyFields: $('#proxy-fields'),
   proxySummary: $('#proxy-summary'),
@@ -198,6 +228,11 @@ const els = {
   skillDelete: $('#btn-skill-delete'),
   skillExport: $('#btn-skill-export'),
   skillFoot: $('#skill-foot'),
+  skillOnlineSource: $('#skill-online-source'),
+  skillOnlinePath: $('#skill-online-path'),
+  skillOnlineStatus: $('#skill-online-status'),
+  skillOnlineList: $('#skill-online-list'),
+  skillOnlineBtn: $('#btn-skill-online-list'),
 
   networkModal: $('#network-modal'),
   networkAuditBtn: $('#btn-network-audit'),
@@ -238,6 +273,7 @@ const els = {
 init();
 
 async function init() {
+  fillFingerprintSelects();
   bindEvents();
   applyTheme('dark');
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
@@ -1076,6 +1112,70 @@ async function importSkills() {
   }
 }
 
+async function loadOnlineSkills() {
+  if (state.skillOnlineBusy) return;
+  const source = els.skillOnlineSource.value.trim();
+  const dirPath = els.skillOnlinePath.value.trim() || 'skills';
+  if (!source) {
+    toast('error', '请填写 GitHub 仓库（如 owner/repo）');
+    els.skillOnlineSource.focus();
+    return;
+  }
+  state.skillOnlineBusy = true;
+  state.onlineSkills = [];
+  els.skillOnlineBtn.disabled = true;
+  els.skillOnlineStatus.textContent = '正在加载…';
+  els.skillOnlineList.replaceChildren();
+  try {
+    const result = await api.listOnlineSkills({ source, path: dirPath });
+    state.onlineSkills = Array.isArray(result.items) ? result.items : [];
+    renderOnlineSkills();
+    els.skillOnlineStatus.textContent = state.onlineSkills.length
+      ? `共 ${state.onlineSkills.length} 个技能，点「导入」保存到本机技能库。`
+      : '这个目录下没有 .md 技能文件，换个目录试试。';
+  } catch (err) {
+    els.skillOnlineStatus.textContent = err.message;
+    toast('error', err.message);
+  } finally {
+    state.skillOnlineBusy = false;
+    els.skillOnlineBtn.disabled = false;
+  }
+}
+
+function renderOnlineSkills() {
+  const items = state.onlineSkills || [];
+  const rows = items.map((item) => {
+    const importBtn = el('button', { type: 'button', class: 'btn small ghost' }, '导入');
+    importBtn.addEventListener('click', async () => {
+      importBtn.disabled = true;
+      importBtn.textContent = '导入中…';
+      try {
+        const skill = await api.importOnlineSkill(item.downloadUrl);
+        await refresh();
+        if (skill && skill.id) {
+          state.skillEditingId = skill.id;
+          const found = state.data.skills.find((entry) => entry.id === skill.id);
+          renderSkillList();
+          fillSkillEditor(found || skill);
+        }
+        toast('success', `已导入技能「${skill.name}」`);
+      } catch (err) {
+        toast('error', err.message);
+        importBtn.disabled = false;
+        importBtn.textContent = '导入';
+      }
+    });
+    return el('div', { class: 'skill-online-row' },
+      el('div', { class: 'skill-online-copy' },
+        el('strong', {}, item.name || item.path),
+        el('span', {}, item.path || ''),
+      ),
+      importBtn,
+    );
+  });
+  els.skillOnlineList.replaceChildren(...rows);
+}
+
 async function exportSkill() {
   const skill = (state.data.skills || []).find((item) => item.id === state.skillEditingId);
   if (!skill) return;
@@ -1170,7 +1270,7 @@ function renderNetwork() {
   const audit = state.networkAudit;
   if (!audit) {
     els.networkStatus.textContent = '还没有检测';
-    els.networkSummary.replaceChildren(el('p', { class: 'hint' }, '点击“检测出口 IP”，应用会访问 ipify 查看每个账号当前的出口地址。'));
+    els.networkSummary.replaceChildren(el('p', { class: 'hint' }, '点击“检测出口 IP”，应用会访问 ipify 查看每个账号当前的出口地址，并查询所在地区用于时区匹配。'));
     els.networkWarnings.replaceChildren();
     els.networkList.replaceChildren();
     return;
@@ -1211,6 +1311,12 @@ function renderNetwork() {
       el('div', {}, el('strong', {}, `${audit.unknown} 个账号跟随系统代理`), el('span', {}, '无法单独检测出口，也无法在应用内与其它账号隔离。')),
     ));
   }
+  if (audit.hosting) {
+    warnings.push(el('div', { class: 'network-warning muted' },
+      icon('alert'),
+      el('div', {}, el('strong', {}, `${audit.hosting} 个账号的出口是机房 IP`), el('span', {}, '数据中心 IP 更容易被风控识别，建议换成住宅 / ISP 出口。')),
+    ));
+  }
   if (!warnings.length && audit.ok) {
     warnings.push(el('div', { class: 'network-ok' },
       icon('check'),
@@ -1223,19 +1329,34 @@ function renderNetwork() {
   const rows = audit.results.map((item) => {
     const account = state.data.accounts.find((entry) => entry.id === item.id);
     const shared = item.ok && item.ip && sharedIps.has(item.ip);
+    const geo = item.geo || null;
+    const geoLine = geo
+      ? [geo.timezone, [geo.country, geo.city].filter(Boolean).join(' '), geo.isp].filter(Boolean).join(' · ')
+      : '';
+    const suggestion = item.suggestion || null;
+    const needsMatch = Boolean(suggestion && account
+      && (account.timezone !== suggestion.timezone || account.locale !== suggestion.locale));
+    let applyBtn = null;
+    if (needsMatch) {
+      applyBtn = el('button', { type: 'button', class: 'btn small ghost network-apply' }, '匹配时区语言');
+      applyBtn.addEventListener('click', () => applyFingerprintSuggestion(item, applyBtn));
+    }
     const row = el('div', { class: `network-row${item.ok ? ' ok' : ' fail'}${shared ? ' shared' : ''}${item.unknown ? ' unknown' : ''}` },
       account ? buildAvatar(account) : el('div', { class: 'avatar' }, el('span', {}, (item.name || '?').slice(0, 1))),
       el('div', { class: 'network-row-copy' },
         el('strong', {}, item.name || (account && account.name) || '已删除账号'),
         el('span', {}, item.proxy || ''),
+        geoLine ? el('span', { class: 'network-geo' }, geoLine) : null,
       ),
       el('div', { class: 'network-row-result' },
         item.ok
           ? el('strong', { class: shared ? 'bad' : 'good' }, item.ip || '未知')
           : el('span', { class: 'bad' }, item.error || '检测失败'),
         item.ok && item.latencyMs ? el('em', {}, `${item.latencyMs} ms`) : null,
+        applyBtn,
       ),
       shared ? el('span', { class: 'network-tag bad' }, '共享') : (item.ok ? el('span', { class: 'network-tag good' }, '独立') : null),
+      geo && geo.hosting ? el('span', { class: 'network-tag bad' }, '机房IP') : null,
     );
     return row;
   });
@@ -1268,6 +1389,27 @@ async function runNetworkAudit() {
   } finally {
     state.networkBusy = false;
     els.networkAuditBtn.disabled = false;
+  }
+}
+
+async function applyFingerprintSuggestion(item, button) {
+  const suggestion = item && item.suggestion;
+  if (!item || !item.id || !suggestion) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = '匹配中…';
+  }
+  try {
+    await api.updateAccount(item.id, { timezone: suggestion.timezone, locale: suggestion.locale });
+    await refresh();
+    renderNetwork();
+    toast('success', `已把「${item.name}」的时区语言匹配为 ${suggestion.timezone} / ${suggestion.locale}`);
+  } catch (err) {
+    toast('error', err.message);
+    if (button) {
+      button.disabled = false;
+      button.textContent = '匹配时区语言';
+    }
   }
 }
 
@@ -1902,6 +2044,11 @@ function openAccountModal(account = null) {
     value: account ? account.skillId : '',
     placeholder: '不绑定技能',
   });
+  ensureSelectOption(els.timezone, account ? account.timezone : '');
+  ensureSelectOption(els.locale, account ? account.locale : '');
+  els.timezone.value = account ? account.timezone || '' : '';
+  els.locale.value = account ? account.locale || '' : '';
+  els.openAfterSave.checked = !account;
   els.host.value = account ? account.proxy.host : '';
   els.port.value = account && account.proxy.port ? String(account.proxy.port) : '';
   els.user.value = account ? account.proxy.username : '';
@@ -2023,21 +2170,33 @@ async function saveAccount(event) {
     color: state.edit.color,
     avatar: state.edit.avatar,
     skillId: els.accountSkill.value || '',
+    timezone: els.timezone.value || '',
+    locale: els.locale.value || '',
     proxy,
   };
 
   els.saveAccount.disabled = true;
   els.saveAccount.textContent = state.editingId ? '保存中…' : '创建中…';
+  const shouldOpenAfterSave = els.openAfterSave.checked;
   try {
+    let savedId = state.editingId;
     if (state.editingId) {
       await api.updateAccount(state.editingId, payload);
       toast('success', '账号已更新');
     } else {
-      await api.createAccount(payload);
+      const created = await api.createAccount(payload);
+      savedId = created && created.id ? created.id : null;
       toast('success', `已创建 ${name}`);
     }
     closeModal(els.accountModal);
     await refresh();
+    if (shouldOpenAfterSave && savedId) {
+      const saved = state.data.accounts.find((account) => account.id === savedId);
+      if (saved) {
+        setStatus(`正在打开 ${saved.name} 登录`);
+        await openAccount(saved);
+      }
+    }
   } catch (err) {
     toast('error', err.message);
   } finally {
@@ -2308,6 +2467,7 @@ function bindEvents() {
   $('#btn-skill-new').addEventListener('click', newSkill);
   $('#btn-skill-examples').addEventListener('click', addSkillExamples);
   $('#btn-skill-import').addEventListener('click', importSkills);
+  els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
 
   els.networkAuditBtn.addEventListener('click', runNetworkAudit);
 

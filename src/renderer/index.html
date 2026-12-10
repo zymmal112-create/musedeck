@@ -118,7 +118,7 @@
         </div>
         <div class="ws-foot">
           <span>Ctrl+Tab 切换</span>
-          <span id="ws-version">v1.3.0</span>
+          <span id="ws-version">v1.4.0</span>
         </div>
       </div>
 
@@ -147,7 +147,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.3.0</span>
+        <span class="version" id="side-version">v1.4.0</span>
       </div>
     </aside>
 
@@ -229,7 +229,7 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.3.0</span>
+          <span id="status-version">MuseDeck v1.4.0</span>
         </div>
       </footer>
     </main>
@@ -338,7 +338,23 @@
             </div>
           </div>
 
+          <div class="grid-2">
+            <div class="field">
+              <label for="f-timezone">时区（指纹）</label>
+              <select id="f-timezone"></select>
+            </div>
+            <div class="field">
+              <label for="f-locale">语言</label>
+              <select id="f-locale"></select>
+            </div>
+          </div>
+          <p class="hint note-line">时区和语言应与出口 IP 所在地区一致，留空跟随系统。在「网络隔离」检测后可按每个账号的出口 IP 一键匹配。</p>
+
           <p class="hint note-line" id="proxy-note">跟随系统会直接使用电脑当前的网络设置。</p>
+          <div class="switch-row">
+            <div><strong>保存后直接打开登录</strong><span>立刻打开这个账号到 muse.ai 登录页，登录一次之后长期保持</span></div>
+            <label class="switch"><input type="checkbox" id="f-open-after-save" checked><i></i></label>
+          </div>
         </div>
         <div class="modal-foot">
           <span class="foot-hint" id="account-foot-hint"></span>
@@ -467,7 +483,7 @@
             <div class="update-panel-head">
               <div>
                 <strong>应用更新</strong>
-                <span id="update-sub">当前版本 v1.3.0</span>
+                <span id="update-sub">当前版本 v1.4.0</span>
               </div>
               <span class="update-chip" id="update-chip" hidden>有新版本</span>
             </div>
@@ -572,6 +588,20 @@
             <button type="button" class="btn small text" id="btn-skill-examples">载入示例</button>
             <button type="button" class="btn small text" id="btn-skill-import">导入 .md</button>
           </div>
+          <div class="skill-online">
+            <div class="skill-side-head"><span>在线技能库</span><em>GitHub</em></div>
+            <div class="field">
+              <label for="skill-online-source">仓库（owner/repo 或链接）</label>
+              <input id="skill-online-source" value="zymmal112-create/musedeck" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="skill-online-path">目录</label>
+              <input id="skill-online-path" value="skills" autocomplete="off" spellcheck="false">
+            </div>
+            <button type="button" class="btn small ghost" id="btn-skill-online-list">加载列表</button>
+            <p class="hint" id="skill-online-status">公开仓库无需登录 GitHub，点「导入」即可保存到本机技能库。</p>
+            <div class="skill-online-list" id="skill-online-list"></div>
+          </div>
         </div>
         <form class="skill-editor" id="skill-form">
           <div class="field">
@@ -633,10 +663,10 @@
         <div class="network-summary" id="network-summary"></div>
         <div class="network-warnings" id="network-warnings"></div>
         <div class="network-list" id="network-list"></div>
-        <p class="hint">独立代理账号会自动启用 WebRTC 防泄漏（disable_non_proxied_udp）；「跟随系统」和「直连」账号共享本机出口，无法在应用内单独隔离。</p>
+        <p class="hint">独立代理账号会自动启用 WebRTC 防泄漏（disable_non_proxied_udp）；「跟随系统」和「直连」账号共享本机出口，无法在应用内单独隔离。检测后点账号行的「匹配时区语言」，把该账号的时区与语言设成出口 IP 所在地区的设置，并标注机房 IP。</p>
       </div>
       <div class="modal-foot">
-        <span class="foot-hint">检测只访问 ipify，不会上传账号信息</span>
+        <span class="foot-hint">出口检测访问 ipify；匹配时区时向 ip-api.com 查询地理信息，不上传账号数据</span>
         <div class="foot-actions">
           <button type="button" class="btn ghost" data-close="network">关闭</button>
         </div>
