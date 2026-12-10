@@ -767,7 +767,7 @@ function accountBlock(account) {
   const metaText = [
     proxyAddr,
     isolationText(account),
-    [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · '),
+    [account.timezone, account.locale].filter(Boolean).join(' · ') || '跟随系统',
     skillNameById(account.skillId) ? `技能：${skillNameById(account.skillId)}` : '未绑定技能',
     `上次打开：${timeAgo(account.lastOpenedAt)}`,
   ];
