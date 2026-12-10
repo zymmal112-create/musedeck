@@ -196,7 +196,8 @@ const els = {
   relayUrl: $('#relay-url'),
   relayList: $('#relay-list'),
 
-  skillModal: $('#skill-modal'),
+  paneSkills: $('#pane-skills'),
+  skillEditorTitle: $('#skill-editor-title'),
   skillList: $('#skill-list'),
   skillCount: $('#skill-count'),
   skillForm: $('#skill-form'),
@@ -636,11 +637,12 @@ function renderConvList() {
 }
 
 function setUiPage(page) {
-  state.uiPage = page === 'chats' ? 'chats' : 'accounts';
+  state.uiPage = page === 'chats' ? 'chats' : page === 'skills' ? 'skills' : 'accounts';
   document.body.classList.toggle('page-accounts', state.uiPage === 'accounts');
   document.body.classList.toggle('page-chats', state.uiPage === 'chats');
+  document.body.classList.toggle('page-skills', state.uiPage === 'skills');
   const plus = $('#btn-new-group');
-  if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : '添加账号';
+  if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : state.uiPage === 'skills' ? '新建技能' : '添加账号';
 }
 
 function showPane(kind) {
@@ -648,10 +650,13 @@ function showPane(kind) {
   els.paneAccounts.hidden = kind !== 'accounts';
   els.paneGroup.hidden = !isChat;
   els.paneEmpty.hidden = kind !== 'empty';
+  if (els.paneSkills) els.paneSkills.hidden = kind !== 'skills';
   const accountsBtn = $('#nav-accounts');
   const chatBtn = $('#nav-chat');
-  if (accountsBtn) accountsBtn.classList.toggle('active', !isChat);
+  const skillsBtn = $('#nav-skills');
+  if (accountsBtn) accountsBtn.classList.toggle('active', kind === 'accounts' || kind === 'empty');
   if (chatBtn) chatBtn.classList.toggle('active', isChat);
+  if (skillsBtn) skillsBtn.classList.toggle('active', kind === 'skills');
 }
 
 function ensureConvSelection() {
@@ -1093,14 +1098,18 @@ function syncSkillSelects() {
   }
 }
 
-function openSkillModal() {
+async function showSkillsPage() {
+  if (state.workspace && state.workspace.activeId) {
+    await backToDashboard();
+  }
   const skills = (state.data && state.data.skills) || [];
   if (!skills.some((skill) => skill.id === state.skillEditingId)) {
     state.skillEditingId = skills.length ? skills[0].id : null;
   }
   renderSkillList();
   fillSkillEditor(skills.find((skill) => skill.id === state.skillEditingId) || null);
-  showModal(els.skillModal);
+  showPane('skills');
+  setUiPage('skills');
 }
 
 function renderSkillList() {
@@ -1152,12 +1161,18 @@ function renderSkillList() {
       boundCount ? `已绑定 ${boundCount} 个账号` : '未绑定账号',
       skill.source ? 'GitHub' : '',
     ].filter(Boolean).join(' · ');
+    const tileColor = COLORS[[...skill.name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % COLORS.length];
+    const tile = el('div', { class: 'skill-tile' },
+      el('span', { style: `color:${tileColor};background:${tintOfColor(tileColor)}` }, (skill.name || '?').trim().charAt(0).toUpperCase()));
     const button = el('button', {
       type: 'button',
       class: `skill-item${skill.id === state.skillEditingId ? ' active' : ''}`,
     },
-      el('strong', {}, skill.name),
-      el('span', {}, meta),
+      tile,
+      el('div', { class: 'skill-item-copy' },
+        el('strong', {}, skill.name),
+        el('span', {}, meta),
+      ),
     );
     button.addEventListener('click', () => {
       state.skillEditingId = skill.id;
@@ -1170,6 +1185,7 @@ function renderSkillList() {
 }
 
 function fillSkillEditor(skill) {
+  if (els.skillEditorTitle) els.skillEditorTitle.textContent = skill ? skill.name : '新建技能';
   els.skillName.value = skill ? skill.name : '';
   els.skillGroup.value = skill ? skill.group || '' : '';
   els.skillContent.value = skill ? skill.content : '';
@@ -2633,7 +2649,6 @@ const modalKeys = {
   settings: () => els.settingsModal,
   password: () => els.passwordModal,
   relay: () => els.relayModal,
-  skill: () => els.skillModal,
   network: () => els.networkModal,
   'member-picker': () => els.memberPickerModal,
   confirm: () => els.confirmModal,
@@ -2677,7 +2692,7 @@ function closeModal(layer, { keepTheme = false } = {}) {
 function bindEvents() {
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
-  $('#nav-skills').addEventListener('click', openSkillModal);
+  $('#nav-skills').addEventListener('click', showSkillsPage);
   $('#nav-network').addEventListener('click', openNetworkModal);
   $('#nav-chat').addEventListener('click', () => {
     if (!state.data) return;
@@ -2710,6 +2725,7 @@ function bindEvents() {
   });
   $('#btn-new-group').addEventListener('click', () => {
     if (state.uiPage === 'chats') openMemberPicker('create');
+    else if (state.uiPage === 'skills') newSkill();
     else openAccountModal();
   });
   els.groupMore.addEventListener('click', () => els.infoPanel.classList.toggle('open'));

@@ -760,10 +760,12 @@ async function runSmoke() {
     await win.webContents.executeJavaScript(`document.getElementById('nav-skills').click()`, true);
     await delay(360);
     result.skillModal = await win.webContents.executeJavaScript(`(() => {
-      const modal = document.getElementById('skill-modal');
+      const pane = document.getElementById('pane-skills');
       const list = document.getElementById('skill-list');
       return {
-        open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
+        open: Boolean(pane && pane.offsetParent),
+        bodyClass: document.body.className,
+        sidebarVisible: Boolean(document.getElementById('skill-section') && document.getElementById('skill-section').offsetParent),
         items: list ? list.children.length : 0,
         hasEditor: Boolean(document.getElementById('skill-content')),
         onlineSource: document.getElementById('skill-online-source') ? document.getElementById('skill-online-source').value : '',
@@ -777,13 +779,14 @@ async function runSmoke() {
         hasUpdateBtn: Boolean(document.getElementById('btn-skill-update')),
         onlineCollapsed: document.getElementById('skill-online-wrap') ? document.getElementById('skill-online-wrap').hidden : null,
         hasDescField: Boolean(document.getElementById('skill-desc')),
+        formWidth: document.getElementById('skill-form') ? Math.round(document.getElementById('skill-form').getBoundingClientRect().width) : 0,
+        paneWidth: pane ? Math.round(pane.getBoundingClientRect().width) : 0,
       };
     })()`, true);
     const skillImage = await win.webContents.capturePage();
     const skillFile = path.join(outDir, 'smoke-skills.png');
     fs.writeFileSync(skillFile, skillImage.toPNG());
     result.skillScreenshot = skillFile;
-    await win.webContents.executeJavaScript(`document.querySelector('#skill-modal [data-close="skill"]').click()`, true);
     await delay(240);
   } catch (err) {
     result.consoleErrors.push(`skill modal check failed: ${err.message}`);
