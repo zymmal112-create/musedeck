@@ -77,6 +77,7 @@ async function enrichAuditGeo(accounts, results, settings) {
     item.currentGeoLon = account && Number.isFinite(account.geoLon) ? account.geoLon : null;
     item.fingerprintSpoof = !settings || settings.fingerprintSpoof !== false;
     item.stickyMinutes = account ? parseStickyMinutes(account.proxy && account.proxy.username) : null;
+    item.proxyBypass = account && account.proxy ? String(account.proxy.bypass || '') : '';
     const geo = item.ok && item.ip ? geoByIp.get(item.ip) || null : null;
     item.geo = geo;
     item.suggestion = geo ? suggestionFromGeo(geo) : null;

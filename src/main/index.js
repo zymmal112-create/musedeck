@@ -26,6 +26,9 @@ app.setName('MuseDeck');
 // Keep DNS resolution inside the per-account proxy instead of letting
 // Chromium upgrade lookups to DNS-over-HTTPS over the local connection.
 app.commandLine.appendSwitch('force-secure-dns-mode', 'off');
+// QUIC (HTTP/3 over UDP) bypasses HTTP proxies entirely; disable it so all
+// account traffic stays on the assigned proxy egress.
+app.commandLine.appendSwitch('disable-quic');
 app.setAppUserModelId('com.musedeck.app');
 
 // Keep sessions (Partitions) next to state.json in portable / custom data mode.

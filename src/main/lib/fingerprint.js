@@ -252,6 +252,7 @@ function buildFingerprintScript(seedKey) {
     `try { Object.defineProperty(navProto, "hardwareConcurrency", { get: function () { return ${profile.hardwareConcurrency}; }, configurable: true }); } catch (e) {}`,
     `if ("deviceMemory" in window.navigator) { try { Object.defineProperty(navProto, "deviceMemory", { get: function () { return ${profile.deviceMemory}; }, configurable: true }); } catch (e) {} }`,
     'try { Object.defineProperty(navProto, "webdriver", { get: function () { return false; }, configurable: true }); } catch (e) {}',
+    'try { if (window.navigator && navigator.getBattery) { var battLevel = 0.55 + ((SEED % 40) / 100); var battCharging = SEED % 3 === 0; var fakeBattery = function () { return Promise.resolve({ level: battLevel, charging: battCharging, chargingTime: Infinity, dischargingTime: Infinity, onlevelchange: null, onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, addEventListener: function () {}, removeEventListener: function () {}, dispatchEvent: function () { return false; } }); }; try { Object.defineProperty(window.navigator, "getBattery", { value: fakeBattery, configurable: true }); } catch (e) { try { window.navigator.getBattery = fakeBattery; } catch (e2) {} } } } catch (e) {}',
     '}',
     '} catch (e) {}',
     '} catch (e) {}',

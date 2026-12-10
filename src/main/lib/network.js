@@ -83,6 +83,11 @@ function assessAccountRisks(results) {
       raise(1);
       reasons.push(`代理粘性时长较短（约 ${item.stickyMinutes} 分钟），IP 会定期轮换`);
     }
+    const bypass = String(item.proxyBypass || '').toLowerCase();
+    if (bypass && (bypass.includes('muse') || bypass.includes('*'))) {
+      raise(2);
+      reasons.push('代理绕行规则包含 muse.ai 或通配符，可能绕过代理直连');
+    }
     risks.set(item.id, { level, reasons });
   }
   return risks;

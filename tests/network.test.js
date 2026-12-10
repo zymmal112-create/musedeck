@@ -102,4 +102,11 @@ test('风险评估覆盖指纹关闭与短粘性', () => {
   assert.ok(risks.get('a').reasons.some((reason) => reason.includes('指纹')));
   assert.ok(risks.get('a').reasons.some((reason) => reason.includes('粘性')));
   assert.equal(risks.get('b').level, 0);
+  const bypassRisks = assessAccountRisks([
+    { id: 'x', ok: true, ip: '3.3.3.3', mode: 'http', proxyBypass: '<local>,muse.ai' },
+    { id: 'y', ok: true, ip: '4.4.4.4', mode: 'http', proxyBypass: '<local>' },
+  ]);
+  assert.equal(bypassRisks.get('x').level, 2);
+  assert.ok(bypassRisks.get('x').reasons.some((reason) => reason.includes('绕行')));
+  assert.equal(bypassRisks.get('y').level, 0);
 });

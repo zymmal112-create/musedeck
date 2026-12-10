@@ -5,7 +5,7 @@ const path = require('node:path');
 const { app, BrowserWindow, Menu, nativeTheme, session, shell, WebContentsView } = require('electron');
 const { buildProxyConfig, isRemote } = require('./lib/proxy');
 const { downloadDirFor } = require('./lib/network');
-const { buildFingerprintScript, acceptLanguageFor, userAgentMetadataFor } = require('./lib/fingerprint');
+const { buildFingerprintScript, acceptLanguageFor, userAgentMetadataFor, hashSeed } = require('./lib/fingerprint');
 
 const AUTH_HOSTS = [
   'muse.ai',
@@ -283,6 +283,13 @@ class AccountWindows {
           if (acceptLanguage) params.acceptLanguage = acceptLanguage;
           jobs.push(dbgUa.sendCommand('Emulation.setUserAgentOverride', params).catch(() => {}));
         }
+        const seedHash = hashSeed(account.id);
+        jobs.push(dbgUa.sendCommand('Network.emulateNetworkConditions', {
+          offline: false,
+          latency: 40 + (seedHash % 90),
+          downloadThroughput: [10, 15, 25, 40][(seedHash >> 3) % 4] * 1024 * 1024 / 8,
+          uploadThroughput: [5, 8, 12, 20][(seedHash >> 5) % 4] * 1024 * 1024 / 8,
+        }).catch(() => {}));
       } catch {
         // debugger unavailable: shared UA fallback
       }
@@ -298,6 +305,7 @@ class AccountWindows {
           jobs.push(dbg.sendCommand('Emulation.setLocaleOverride', { locale }).catch(() => {}));
           const acceptLanguage = acceptLanguageFor(locale);
           if (acceptLanguage) {
+            jobs.push(dbg.sendCommand('Network.enable').catch(() => {}));
             jobs.push(dbg.sendCommand('Network.setExtraHTTPHeaders', {
               headers: { 'Accept-Language': acceptLanguage },
             }).catch(() => {}));
