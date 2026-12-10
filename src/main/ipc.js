@@ -18,6 +18,8 @@ const {
   MAX_ONLINE_SKILL_BYTES,
   parseGitHubSource,
   isAllowedSkillUrl,
+  MEDIA_SKILL_TEMPLATES,
+  buildRepoSearchUrl,
 } = require('./lib/skills');
 const { buildTurnPrompt } = require('./lib/chatroom');
 const { suggestionFromGeo } = require('./lib/fingerprint');
@@ -459,6 +461,26 @@ function registerIpc(ctx) {
     return { id: removed.id, name: removed.name };
   });
 
+  handle('skill:media-pack', () => {
+    const created = [];
+    let skipped = 0;
+    for (const template of MEDIA_SKILL_TEMPLATES) {
+      if (ctx.state.skills.some((entry) => entry.name === template.name)) {
+        skipped += 1;
+        continue;
+      }
+      if (ctx.state.skills.length >= MAX_SKILLS) {
+        skipped += 1;
+        continue;
+      }
+      const skill = normalizeSkill(template);
+      ctx.state.skills.push(skill);
+      created.push(skill);
+    }
+    if (created.length) persist('skill-media-pack');
+    return { created, skipped };
+  });
+
   handle('skill:import', async () => {
     const win = ctx.dashboard();
     const options = {
@@ -508,6 +530,27 @@ function registerIpc(ctx) {
     if (result.canceled || !result.filePath) return null;
     fs.writeFileSync(result.filePath, serializeSkillMarkdown(skill), 'utf8');
     return { filePath: result.filePath };
+  });
+
+  handle('skill:online-search', async (payload) => {
+    const url = buildRepoSearchUrl(payload && payload.query);
+    if (!url) throw new Error('请输入搜索关键词');
+    const res = await fetch(url, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'MuseDeck' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.status === 403 || res.status === 429) throw new Error('GitHub 搜索太频繁，请稍候再试');
+    if (!res.ok) throw new Error(`GitHub 返回 ${res.status}，请稍后重试`);
+    const data = await res.json();
+    const items = (Array.isArray(data && data.items) ? data.items : [])
+      .filter((item) => item && typeof item.full_name === 'string')
+      .map((item) => ({
+        fullName: item.full_name,
+        description: String(item.description || '').slice(0, 200),
+        stars: Number(item.stargazers_count) || 0,
+        url: String(item.html_url || ''),
+      }));
+    return { items };
   });
 
   handle('skill:online-list', async (payload) => {

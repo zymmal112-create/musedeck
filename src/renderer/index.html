@@ -253,7 +253,7 @@
             <input id="f-tags" maxlength="140" placeholder="用逗号分隔，例如：主力, 创作" autocomplete="off">
           </div>
           <div class="field">
-            <label for="f-skill">默认技能</label>
+            <label for="f-skill">挂载技能</label>
             <select id="f-skill"></select>
             <span class="hint">快捷发送、并行广播和群聊会优先使用这个技能。</span>
           </div>
@@ -539,11 +539,13 @@
       <div class="modal-body skill-body">
         <div class="skill-side">
           <div class="skill-side-head"><span>我的技能</span><em id="skill-count">0</em></div>
+          <select id="skill-group-filter" class="skill-group-filter" aria-label="按分组筛选"></select>
           <input id="skill-search" class="skill-search" placeholder="搜索技能名或备注" autocomplete="off">
           <div class="skill-list" id="skill-list"></div>
           <div class="skill-side-actions">
             <button type="button" class="btn small ghost" id="btn-skill-new">新建技能</button>
             <button type="button" class="btn small text" id="btn-skill-import">导入本地 .md</button>
+            <button type="button" class="btn small ghost" id="btn-skill-media-pack">创建自媒体技能包</button>
           </div>
         </div>
         <form class="skill-editor" id="skill-form">
@@ -555,6 +557,10 @@
             <label for="skill-desc">备注（只给你看，不发给账号）</label>
             <input id="skill-desc" maxlength="160" placeholder="例如：写短剧时用" autocomplete="off">
           </div>
+          <div class="field">
+            <label for="skill-group">分组</label>
+            <input id="skill-group" maxlength="40" placeholder="例如：自媒体" autocomplete="off">
+          </div>
           <div class="field skill-content-field">
             <label for="skill-content">技能指令</label>
             <textarea id="skill-content" maxlength="8000" rows="5" placeholder="写给账号的规则，例如：回答前先说结论，再给理由。直接写正文即可，不用加格式。"></textarea>
@@ -564,6 +570,14 @@
       </div>
       <div class="skill-online">
         <div class="skill-side-head"><span>从 GitHub 导入</span><em>公开仓库</em></div>
+        <div class="skill-online-fields">
+          <div class="field field-grow">
+            <label for="skill-repo-search">搜仓库</label>
+            <input id="skill-repo-search" placeholder="关键词，如 短视频脚本、自媒体文案" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="button" class="btn small ghost" id="btn-skill-repo-search">搜索仓库</button>
+        </div>
+        <div class="skill-online-list" id="skill-repo-results"></div>
         <div class="skill-online-fields">
           <div class="field field-grow">
             <label for="skill-online-source">仓库</label>
@@ -584,6 +598,7 @@
         <div class="foot-actions">
           <button type="button" class="btn small danger ghost" id="btn-skill-delete" hidden>删除</button>
           <button type="button" class="btn small ghost" id="btn-skill-export" hidden>导出 .md</button>
+          <button type="button" class="btn small ghost" id="btn-skill-update" hidden>从 GitHub 更新</button>
           <button type="submit" form="skill-form" class="btn primary" id="btn-skill-save">保存技能</button>
           <button type="button" class="btn ghost" data-close="skill">关闭</button>
         </div>

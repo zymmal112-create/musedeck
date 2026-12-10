@@ -533,14 +533,23 @@ function showNotice(kind, message) {
   }
 }
 
+const loadNoticeAt = new Map();
+
 function handleWindowStatus(payload) {
   if (!payload) return;
   if (payload.type === 'focus' || payload.type === 'title') return;
   if (payload.type === 'error') {
-    const account = findAccount(state, payload.id);
-    const name = account ? account.name : '账号';
-    logger.warn('账号页面加载失败', payload);
-    showNotice('error', `${name} 页面加载失败（${payload.errorDescription || payload.errorCode}），可在窗口内按 Ctrl+R 重试。`);
+    // Rate-limit the toast per account; the state broadcast below still
+    // refreshes the dashboard so the failed marker shows up immediately.
+    const now = Date.now();
+    const last = loadNoticeAt.get(payload.id) || 0;
+    if (now - last >= 60000) {
+      loadNoticeAt.set(payload.id, now);
+      const account = findAccount(state, payload.id);
+      const name = account ? account.name : '账号';
+      logger.warn('账号页面加载失败', payload);
+      showNotice('error', `${name} 页面加载失败（${payload.errorDescription || payload.errorCode}），已自动重试过一次，可在窗口内按 Ctrl+R 再试。`);
+    }
   }
   if (payload.type === 'loaded' && payload.id && quota) {
     quota.scheduleRefresh(payload.id);
@@ -761,6 +770,11 @@ async function runSmoke() {
         onlineButton: Boolean(document.getElementById('btn-skill-online-list')),
         onlinePresets: document.querySelectorAll('[data-online-preset]').length,
         hasSearch: Boolean(document.getElementById('skill-search')),
+        hasMediaPack: Boolean(document.getElementById('btn-skill-media-pack')),
+        hasRepoSearch: Boolean(document.getElementById('skill-repo-search')),
+        hasGroupField: Boolean(document.getElementById('skill-group')),
+        hasGroupFilter: Boolean(document.getElementById('skill-group-filter')),
+        hasUpdateBtn: Boolean(document.getElementById('btn-skill-update')),
       };
     })()`, true);
     const skillImage = await win.webContents.capturePage();

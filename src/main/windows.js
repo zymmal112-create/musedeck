@@ -592,6 +592,8 @@ class AccountWindows {
     wc.on('did-start-load', () => {
       entry.loading = true;
       entry.loaded = false;
+      entry.loadFailed = false;
+      entry.loadSeq = (entry.loadSeq || 0) + 1;
       if (entry.kind === 'view') this.#applyVisibility();
       notify('loading', {});
     });
@@ -600,6 +602,8 @@ class AccountWindows {
       entry.lastUrl = wc.getURL();
       entry.loading = false;
       entry.loaded = true;
+      entry.loadFailed = false;
+      entry.retryCount = 0;
       this.#applyFingerprint(wc, account);
       if (entry.kind === 'view') this.#applyVisibility();
       notify('loaded', { url: entry.lastUrl });
@@ -614,10 +618,29 @@ class AccountWindows {
 
     wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return;
+      const url = String(validatedURL || '');
+      this.logger.warn('页面加载失败', { id: account.id, errorCode, errorDescription, validatedURL });
+      // Login redirect hops (Meta/Facebook/Instagram) fail transiently on
+      // proxy resets mid-chain; the chain usually continues or succeeds on
+      // retry, so never alarm the user for those.
+      if (/facebook\.com|instagram\.com|auth\.meta\.com|redirect-cycle/.test(url)) return;
+      // First failure of this load: silently reload once after a pause.
+      // Only if that also fails do we surface an error (and mark the
+      // account as load-failed on the dashboard).
+      if ((entry.retryCount || 0) < 1) {
+        entry.retryCount = (entry.retryCount || 0) + 1;
+        entry.loading = false;
+        const seq = entry.loadSeq || 0;
+        setTimeout(() => {
+          if (wc.isDestroyed() || (entry.loadSeq || 0) !== seq) return;
+          wc.reload();
+        }, 2500);
+        return;
+      }
       entry.loading = false;
       entry.loaded = true;
+      entry.loadFailed = true;
       if (entry.kind === 'view') this.#applyVisibility();
-      this.logger.warn('页面加载失败', { id: account.id, errorCode, errorDescription, validatedURL });
       notify('error', { errorCode, errorDescription });
     });
 
@@ -815,6 +838,7 @@ class AccountWindows {
           state: 'running',
           mode: 'embedded',
           loading: Boolean(entry.loading),
+          loadFailed: Boolean(entry.loadFailed),
         };
       } else if (entry.win && !entry.win.isDestroyed()) {
         out[id] = {
@@ -824,6 +848,7 @@ class AccountWindows {
           state: 'running',
           mode: 'window',
           loading: Boolean(entry.loading),
+          loadFailed: Boolean(entry.loadFailed),
         };
       }
     }

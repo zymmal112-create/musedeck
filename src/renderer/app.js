@@ -53,6 +53,7 @@ const state = {
   skillEditingId: null,
   skillBusy: false,
   skillQuery: '',
+  skillGroupFilter: '',
   networkAudit: null,
   networkBusy: false,
   networkMatchBusy: false,
@@ -201,10 +202,13 @@ const els = {
   skillForm: $('#skill-form'),
   skillName: $('#skill-name'),
   skillDesc: $('#skill-desc'),
+  skillGroup: $('#skill-group'),
+  skillGroupFilter: $('#skill-group-filter'),
   skillContent: $('#skill-content'),
   skillSave: $('#btn-skill-save'),
   skillDelete: $('#btn-skill-delete'),
   skillExport: $('#btn-skill-export'),
+  skillUpdate: $('#btn-skill-update'),
   skillFoot: $('#skill-foot'),
   skillOnlineSource: $('#skill-online-source'),
   skillOnlinePath: $('#skill-online-path'),
@@ -213,6 +217,9 @@ const els = {
   skillOnlineBtn: $('#btn-skill-online-list'),
   skillOnlinePreview: $('#skill-online-preview'),
   skillSearch: $('#skill-search'),
+  skillRepoSearch: $('#skill-repo-search'),
+  skillRepoSearchBtn: $('#btn-skill-repo-search'),
+  skillRepoResults: $('#skill-repo-results'),
 
   networkModal: $('#network-modal'),
   networkAuditBtn: $('#btn-network-audit'),
@@ -565,7 +572,7 @@ function renderConvList() {
       ),
       el('div', { class: 'right' },
         el('span', { class: 'time' }, timeAgo(account.lastOpenedAt)),
-        el('span', { class: `conv-dot${isOpen ? ' on' : ''}` }),
+        el('span', { class: `conv-dot${runtime && runtime.loadFailed ? ' err' : isOpen ? ' on' : ''}`, title: runtime && runtime.loadFailed ? '页面加载失败' : '' }),
       ),
       grip,
     );
@@ -767,8 +774,9 @@ function accountBlock(account) {
   const runtime = (state.data.runtime || {})[account.id];
   const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
   const isSleeping = Boolean(runtime) && runtime.state === 'sleeping';
-  const statusText = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
-  const statusCls = isSleeping ? 'sleep' : isOpen ? 'open' : '';
+  const loadFailed = Boolean(runtime && runtime.loadFailed);
+  const statusText = loadFailed ? '加载失败' : isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
+  const statusCls = loadFailed ? 'err' : isSleeping ? 'sleep' : isOpen ? 'open' : '';
   const proxyAddr = ['http', 'https', 'socks5'].includes(account.proxy.mode)
     ? `${account.proxy.host}:${account.proxy.port}`
     : proxyShortLabel(account.proxy);
@@ -1099,19 +1107,31 @@ function openSkillModal() {
 function renderSkillList() {
   const allSkills = (state.data && state.data.skills) || [];
   els.skillCount.textContent = String(allSkills.length);
+  const groups = [...new Set(allSkills.map((skill) => skill.group || '').filter(Boolean))].sort();
+  if (els.skillGroupFilter) {
+    if (state.skillGroupFilter && !groups.includes(state.skillGroupFilter)) state.skillGroupFilter = '';
+    els.skillGroupFilter.replaceChildren(
+      el('option', { value: '' }, '全部分组'),
+      ...groups.map((group) => el('option', { value: group }, group)),
+    );
+    els.skillGroupFilter.value = state.skillGroupFilter;
+  }
   const query = String(state.skillQuery || '').trim().toLowerCase();
-  const skills = query
-    ? allSkills.filter((skill) => `${skill.name} ${skill.description || ''}`.toLowerCase().includes(query))
-    : allSkills;
+  const skills = allSkills.filter((skill) => {
+    if (state.skillGroupFilter && skill.group !== state.skillGroupFilter) return false;
+    if (query && !`${skill.name} ${skill.description || ''} ${skill.group || ''}`.toLowerCase().includes(query)) return false;
+    return true;
+  });
   if (!skills.length) {
     els.skillList.replaceChildren(el('div', { class: 'skill-empty' },
-      query ? `没有匹配「${state.skillQuery}」的技能。` : '还没有技能。点「新建技能」自己写一个，或在下方从 GitHub 导入。'));
+      allSkills.length ? '没有匹配的技能。' : '还没有技能。点「新建技能」自己写一个，或在下方从 GitHub 导入。'));
     return;
   }
   const accounts = (state.data && state.data.accounts) || [];
   const items = skills.map((skill) => {
     const boundCount = accounts.filter((account) => account.skillId === skill.id).length;
     const meta = [
+      skill.group || '',
       skill.description || '',
       boundCount ? `已绑定 ${boundCount} 个账号` : '未绑定账号',
       skill.source ? 'GitHub' : '',
@@ -1136,9 +1156,11 @@ function renderSkillList() {
 function fillSkillEditor(skill) {
   els.skillName.value = skill ? skill.name : '';
   els.skillDesc.value = skill ? skill.description : '';
+  els.skillGroup.value = skill ? skill.group || '' : '';
   els.skillContent.value = skill ? skill.content : '';
   els.skillDelete.hidden = !skill;
   els.skillExport.hidden = !skill;
+  els.skillUpdate.hidden = !(skill && skill.source);
   els.skillSave.textContent = skill ? '保存修改' : '创建技能';
   if (!skill) {
     els.skillFoot.textContent = '新建后在账号编辑里绑定给账号';
@@ -1178,6 +1200,7 @@ async function saveSkill(event) {
   const payload = {
     name,
     description: els.skillDesc.value.trim(),
+    group: els.skillGroup.value.trim(),
     content,
   };
   state.skillBusy = true;
@@ -1275,6 +1298,52 @@ async function loadOnlineSkills() {
 
 function renderOnlineSkills() {
   const items = state.onlineSkills || [];
+  const fileItems = items.filter((item) => item.type !== 'dir');
+  const importSelectedBtn = el('button', { type: 'button', class: 'btn small ghost' }, '导入选中（0）');
+  const updateImportCount = () => {
+    const n = els.skillOnlineList.querySelectorAll('.skill-online-check:checked').length;
+    importSelectedBtn.textContent = `导入选中（${n}）`;
+  };
+  const selectAllBtn = el('button', { type: 'button', class: 'btn small text' }, '全选');
+  selectAllBtn.addEventListener('click', () => {
+    els.skillOnlineList.querySelectorAll('.skill-online-check').forEach((box) => { box.checked = true; });
+    updateImportCount();
+  });
+  importSelectedBtn.addEventListener('click', async () => {
+    const boxes = [...els.skillOnlineList.querySelectorAll('.skill-online-check:checked')];
+    if (!boxes.length) {
+      toast('error', '先勾选要导入的技能文件');
+      return;
+    }
+    importSelectedBtn.disabled = true;
+    selectAllBtn.disabled = true;
+    let ok = 0;
+    let fail = 0;
+    let lastSkill = null;
+    for (let i = 0; i < boxes.length; i += 1) {
+      importSelectedBtn.textContent = `导入中 ${i + 1}/${boxes.length}…`;
+      try {
+        lastSkill = await api.importOnlineSkill(boxes[i].value);
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    await refresh();
+    if (lastSkill && lastSkill.id) {
+      state.skillEditingId = lastSkill.id;
+      const found = state.data.skills.find((entry) => entry.id === lastSkill.id);
+      renderSkillList();
+      fillSkillEditor(found || lastSkill);
+    }
+    importSelectedBtn.disabled = false;
+    selectAllBtn.disabled = false;
+    toast(fail ? 'info' : 'success', `已导入 ${ok} 个技能${fail ? `，失败 ${fail} 个` : ''}`);
+    renderOnlineSkills();
+  });
+  const controls = fileItems.length
+    ? el('div', { class: 'skill-online-controls' }, selectAllBtn, importSelectedBtn)
+    : null;
   const rows = items.map((item) => {
     if (item.type === 'dir') {
       const enterBtn = el('button', { type: 'button', class: 'btn small ghost' }, '进入');
@@ -1297,8 +1366,11 @@ function renderOnlineSkills() {
         const res = await api.importOnlineSkill({ downloadUrl: item.downloadUrl, preview: true });
         const sk = res && res.preview;
         if (sk) {
+          const full = [sk.name, sk.description, '', sk.content].filter(Boolean).join('\n');
           els.skillOnlinePreview.hidden = false;
-          els.skillOnlinePreview.textContent = [sk.name, sk.description, '', sk.content].filter(Boolean).join('\n').slice(0, 4000);
+          els.skillOnlinePreview.textContent = full.length > 4000
+            ? `${full.slice(0, 4000)}\n……（预览截断，导入后可看全文）`
+            : full;
         }
       } catch (err) {
         toast('error', err.message);
@@ -1326,7 +1398,10 @@ function renderOnlineSkills() {
         importBtn.textContent = '导入';
       }
     });
+    const checkbox = el('input', { type: 'checkbox', class: 'skill-online-check', value: item.downloadUrl });
+    checkbox.addEventListener('change', updateImportCount);
     return el('div', { class: 'skill-online-row' },
+      checkbox,
       el('div', { class: 'skill-online-copy' },
         el('strong', {}, item.name || item.path),
         el('span', {}, item.size ? `${(item.size / 1024).toFixed(1)} KB` : ''),
@@ -1335,7 +1410,92 @@ function renderOnlineSkills() {
       importBtn,
     );
   });
-  els.skillOnlineList.replaceChildren(...rows);
+  els.skillOnlineList.replaceChildren(...(controls ? [controls] : []), ...rows);
+  updateImportCount();
+}
+
+async function searchOnlineRepos() {
+  const query = els.skillRepoSearch.value.trim();
+  if (!query) {
+    toast('error', '请输入搜索关键词，如 短视频脚本');
+    els.skillRepoSearch.focus();
+    return;
+  }
+  els.skillRepoSearchBtn.disabled = true;
+  els.skillRepoResults.replaceChildren(el('div', { class: 'skill-empty' }, '正在搜索 GitHub 仓库…'));
+  try {
+    const result = await api.searchOnlineRepos({ query });
+    const items = (result && result.items) || [];
+    if (!items.length) {
+      els.skillRepoResults.replaceChildren(el('div', { class: 'skill-empty' }, '没有搜到相关仓库，换个关键词试试。'));
+      return;
+    }
+    const rows = items.map((item) => {
+      const useBtn = el('button', { type: 'button', class: 'btn small ghost' }, '使用');
+      useBtn.addEventListener('click', () => {
+        els.skillOnlineSource.value = item.fullName;
+        if (!els.skillOnlinePath.value.trim()) els.skillOnlinePath.value = 'skills';
+        loadOnlineSkills();
+      });
+      return el('div', { class: 'skill-online-row' },
+        el('div', { class: 'skill-online-copy' },
+          el('strong', {}, item.fullName),
+          el('span', {}, [item.description, item.stars ? `${item.stars} stars` : ''].filter(Boolean).join(' · ')),
+        ),
+        useBtn,
+      );
+    });
+    els.skillRepoResults.replaceChildren(...rows);
+  } catch (err) {
+    els.skillRepoResults.replaceChildren(el('div', { class: 'skill-empty' }, err.message));
+    toast('error', err.message);
+  } finally {
+    els.skillRepoSearchBtn.disabled = false;
+  }
+}
+
+async function createMediaSkillPack() {
+  if (state.skillBusy) return;
+  state.skillBusy = true;
+  try {
+    const result = await api.createMediaSkillPack();
+    await refresh();
+    const created = (result && result.created) || [];
+    if (created.length) {
+      state.skillEditingId = created[0].id;
+      state.skillGroupFilter = '自媒体';
+      renderSkillList();
+      fillSkillEditor(created[0]);
+      toast('success', `已创建 ${created.length} 个自媒体技能（在「自媒体」分组里，去账号编辑挂载）`);
+    } else {
+      toast('info', '自媒体技能包已经在库里了，没有重复创建');
+    }
+  } catch (err) {
+    toast('error', err.message);
+  } finally {
+    state.skillBusy = false;
+  }
+}
+
+async function updateSkillFromSource() {
+  if (state.skillBusy) return;
+  const skill = (state.data.skills || []).find((item) => item.id === state.skillEditingId);
+  if (!skill || !skill.source) return;
+  state.skillBusy = true;
+  els.skillUpdate.disabled = true;
+  try {
+    const updated = await api.importOnlineSkill(skill.source);
+    await refresh();
+    const found = state.data.skills.find((entry) => entry.id === skill.id);
+    if (found) fillSkillEditor(found);
+    renderSkillList();
+    toast('success', `已更新技能「${updated.name}」`);
+  } catch (err) {
+    toast('error', err.message);
+  } finally {
+    state.skillBusy = false;
+    els.skillUpdate.disabled = false;
+  }
 }
 
 async function exportSkill() {
@@ -2550,7 +2710,20 @@ function bindEvents() {
   els.skillExport.addEventListener('click', exportSkill);
   $('#btn-skill-new').addEventListener('click', newSkill);
   $('#btn-skill-import').addEventListener('click', importSkills);
+  $('#btn-skill-media-pack').addEventListener('click', createMediaSkillPack);
+  els.skillUpdate.addEventListener('click', updateSkillFromSource);
   els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
+  els.skillRepoSearchBtn.addEventListener('click', searchOnlineRepos);
+  els.skillRepoSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      searchOnlineRepos();
+    }
+  });
+  els.skillGroupFilter.addEventListener('change', () => {
+    state.skillGroupFilter = els.skillGroupFilter.value;
+    renderSkillList();
+  });
 
   els.networkAuditBtn.addEventListener('click', runNetworkAudit);
   els.networkMatchAllBtn.addEventListener('click', applyAllMatches);

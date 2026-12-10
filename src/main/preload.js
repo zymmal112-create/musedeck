@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld('musedeck', {
   importSkills: () => call('skill:import'),
   exportSkill: (id) => call('skill:export', id),
   listOnlineSkills: (payload) => call('skill:online-list', payload),
+  searchOnlineRepos: (payload) => call('skill:online-search', payload),
+  createMediaSkillPack: () => call('skill:media-pack'),
   importOnlineSkill: (downloadUrl) => call('skill:online-import', downloadUrl),
   copyText: (text) => call('clipboard:write', text),
 

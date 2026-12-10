@@ -11,6 +11,8 @@ const {
   serializeSkillMarkdown,
   parseGitHubSource,
   isAllowedSkillUrl,
+  MEDIA_SKILL_TEMPLATES,
+  buildRepoSearchUrl,
   MAX_SKILL_CONTENT,
   MAX_PROMPT,
 } = require('../src/main/lib/skills');
@@ -81,6 +83,29 @@ test('Markdown 技能可以解析、序列化并往返', () => {
   const again = parseSkillMarkdown('again.md', serialized);
   assert.equal(again.name, skill.name);
   assert.equal(again.content.trim(), skill.content.trim());
+});
+
+test('技能分组会保留，缺失时为空', () => {
+  assert.equal(normalizeSkill({ name: 'A', content: 'x', group: '自媒体' }).group, '自媒体');
+  assert.equal(normalizeSkill({ name: 'A', content: 'x' }).group, '');
+});
+
+test('自媒体技能包模板完整且可规范化', () => {
+  assert.equal(MEDIA_SKILL_TEMPLATES.length, 7);
+  assert.equal(new Set(MEDIA_SKILL_TEMPLATES.map((item) => item.name)).size, 7);
+  for (const template of MEDIA_SKILL_TEMPLATES) {
+    const skill = normalizeSkill(template);
+    assert.equal(skill.group, '自媒体');
+    assert.ok(skill.content.length > 100);
+    assert.ok(skill.content.includes('输出'));
+  }
+});
+
+test('仓库搜索地址编码关键词并拒绝空查询', () => {
+  const url = buildRepoSearchUrl('短视频 脚本');
+  assert.ok(url.startsWith('https://api.github.com/search/repositories?q='));
+  assert.ok(url.includes(encodeURIComponent('短视频 脚本')));
+  assert.equal(buildRepoSearchUrl('   '), '');
 });
 
 test('没有 front matter 时使用文件名', () => {

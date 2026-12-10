@@ -243,6 +243,8 @@ body.page-chats .list-foot { display: none; }
 .conv-row .time { font-size: 10.5px; color: var(--faint); white-space: nowrap; }
 .conv-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
 .conv-dot.on { background: var(--green); }
+.conv-dot.err { background: var(--red); }
+.acct-status.err { color: var(--red); }
 .group-ava {
   width: 42px;
   height: 42px;
@@ -2176,6 +2178,8 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 .skill-online-fields .field-grow { flex: 1; min-width: 220px; }
 .skill-online-fields .field-dir { width: 150px; }
 .skill-search { height: 32px; margin-bottom: 8px; }
+.skill-group-filter { height: 32px; margin-bottom: 8px; width: 100%; font-size: 11px; }
+.skill-online-controls { display: flex; gap: 6px; align-items: center; }
 .skill-online-preview {
   margin: 0;
   max-height: 190px;
