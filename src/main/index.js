@@ -249,6 +249,15 @@ function normalizeWithSecrets(raw) {
     }
     delete proxy.passwordEnc;
   }
+  const pool = input.settings && input.settings.proxyPool;
+  if (pool && pool.passwordEnc) {
+    try {
+      pool.password = safeStorage.decryptString(Buffer.from(String(pool.passwordEnc), 'base64'));
+    } catch (err) {
+      if (logger) logger.warn('代理池密码解密失败，需要重新填写', { error: err.message });
+    }
+    delete pool.passwordEnc;
+  }
   return normalizeState(input);
 }
 
@@ -263,6 +272,15 @@ function prepareForSave(source) {
       account.proxy.password = '';
     } catch (err) {
       if (logger) logger.warn('代理密码加密失败，将以明文保存', { error: err.message });
+    }
+  }
+  const pool = copy.settings && copy.settings.proxyPool;
+  if (pool && pool.password) {
+    try {
+      pool.passwordEnc = safeStorage.encryptString(pool.password).toString('base64');
+      pool.password = '';
+    } catch (err) {
+      if (logger) logger.warn('代理池密码加密失败，将以明文保存', { error: err.message });
     }
   }
   return copy;
@@ -706,6 +724,11 @@ async function runSmoke() {
       `!document.getElementById('settings-modal').hidden`,
       true,
     );
+    result.proxyPoolUi = await win.webContents.executeJavaScript(`(() => ({
+      hasHost: Boolean(document.getElementById('s-pool-host')),
+      hasTemplate: Boolean(document.getElementById('s-pool-username')),
+      hasPassword: Boolean(document.getElementById('s-pool-password')),
+    }))()`, true);
     result.updatePanel = await win.webContents.executeJavaScript(`(() => {
       const panel = document.getElementById('update-panel');
       const status = document.getElementById('update-status');

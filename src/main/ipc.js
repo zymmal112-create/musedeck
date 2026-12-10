@@ -20,6 +20,7 @@ const {
 } = require('./lib/skills');
 const { buildTurnPrompt } = require('./lib/chatroom');
 const { suggestionFromGeo } = require('./lib/fingerprint');
+const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
 const { exportBackup, importBackup } = require('./backup');
 const { isMuseUrl } = require('./windows');
@@ -151,6 +152,12 @@ function registerIpc(ctx) {
 
   handle('account:create', (payload) => {
     const account = createAccount(ctx.state, payload || {});
+    const pool = ctx.state.settings.proxyPool;
+    if (pool && pool.enabled && poolAppliesTo(account.proxy)) {
+      const st = pickState(pool.states, ctx.state.accounts.length - 1);
+      const proxy = buildPoolProxy(pool, { st });
+      if (proxy) account.proxy = normalizeProxy(proxy);
+    }
     persist('account-created');
     return account;
   });
@@ -701,7 +708,12 @@ function registerIpc(ctx) {
 
   handle('settings:update', (patch) => {
     const previousSpoof = ctx.state.settings.fingerprintSpoof !== false;
-    const next = normalizeSettings({ ...ctx.state.settings, ...(patch || {}) });
+    const incoming = { ...(patch || {}) };
+    if (incoming.proxyPool && !incoming.proxyPool.password && ctx.state.settings.proxyPool
+      && ctx.state.settings.proxyPool.password) {
+      incoming.proxyPool = { ...incoming.proxyPool, password: ctx.state.settings.proxyPool.password };
+    }
+    const next = normalizeSettings({ ...ctx.state.settings, ...incoming });
     ctx.state.settings = next;
     if (previousSpoof !== (next.fingerprintSpoof !== false)) {
       windows.refreshAllFingerprints();

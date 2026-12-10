@@ -187,6 +187,12 @@ const els = {
   sAutoRelay: $('#s-autorelay'),
   sPerAccountDownloads: $('#s-per-account-downloads'),
   sFingerprintSpoof: $('#s-fingerprint-spoof'),
+  sPoolOn: $('#s-pool-on'),
+  sPoolHost: $('#s-pool-host'),
+  sPoolPort: $('#s-pool-port'),
+  sPoolUsername: $('#s-pool-username'),
+  sPoolStates: $('#s-pool-states'),
+  sPoolPassword: $('#s-pool-password'),
   sSleep: $('#s-sleep'),
   sMax: $('#s-max'),
   sDownload: $('#s-download'),
@@ -2265,6 +2271,14 @@ function openSettings() {
   els.sAutoRelay.checked = settings.autoRelayQuota;
   els.sPerAccountDownloads.checked = settings.perAccountDownloads !== false;
   els.sFingerprintSpoof.checked = settings.fingerprintSpoof !== false;
+  const pool = settings.proxyPool || {};
+  els.sPoolOn.checked = pool.enabled === true;
+  els.sPoolHost.value = pool.host || '';
+  els.sPoolPort.value = pool.port ? String(pool.port) : '';
+  els.sPoolUsername.value = pool.usernameTemplate || '';
+  els.sPoolStates.value = pool.states || '';
+  els.sPoolPassword.value = '';
+  els.sPoolPassword.placeholder = pool.hasPassword ? '已保存，留空保持不变' : '没有可留空';
   els.sSleep.value = String(settings.sleepAfterMinutes);
   els.sMax.value = String(settings.maxOpenWindows);
   els.sDownload.value = settings.downloadDir || '';
@@ -2294,6 +2308,15 @@ async function saveSettings(event) {
       autoRelayQuota: els.sAutoRelay.checked,
       perAccountDownloads: els.sPerAccountDownloads.checked,
       fingerprintSpoof: els.sFingerprintSpoof.checked,
+      proxyPool: {
+        enabled: els.sPoolOn.checked,
+        mode: 'http',
+        host: els.sPoolHost.value.trim(),
+        port: Math.min(65535, Math.max(1, Number(els.sPoolPort.value) || 3010)),
+        usernameTemplate: els.sPoolUsername.value.trim(),
+        states: els.sPoolStates.value.trim(),
+        ...(els.sPoolPassword.value ? { password: els.sPoolPassword.value } : {}),
+      },
       sleepAfterMinutes: Math.min(240, Math.max(0, Number(els.sSleep.value) || 0)),
       maxOpenWindows: Math.min(16, Math.max(1, max)),
       downloadDir: els.sDownload.value.trim(),

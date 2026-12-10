@@ -23,6 +23,16 @@ const DEFAULT_SETTINGS = {
   autoRelayQuota: false,
   perAccountDownloads: true,
   fingerprintSpoof: true,
+  proxyPool: {
+    enabled: false,
+    mode: 'http',
+    host: '',
+    port: 3010,
+    usernameTemplate: '',
+    states: '',
+    password: '',
+    passwordEnc: '',
+  },
 };
 
 const DEFAULT_PROXY = {
@@ -119,6 +129,21 @@ function normalizeAccount(input, { now = new Date().toISOString(), fallbackName 
   };
 }
 
+function normalizeProxyPool(raw) {
+  const pool = raw && typeof raw === 'object' ? raw : {};
+  const port = Number.parseInt(pool.port, 10);
+  return {
+    enabled: pool.enabled === true,
+    mode: ['http', 'https', 'socks5'].includes(pool.mode) ? pool.mode : 'http',
+    host: text(pool.host, 128),
+    port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3010,
+    usernameTemplate: text(pool.usernameTemplate, 256),
+    states: text(pool.states, 256),
+    password: typeof pool.password === 'string' ? pool.password.slice(0, 256) : '',
+    passwordEnc: typeof pool.passwordEnc === 'string' ? pool.passwordEnc.slice(0, 8192) : '',
+  };
+}
+
 function normalizeSettings(input) {
   const raw = input && typeof input === 'object' ? input : {};
   const settings = { ...DEFAULT_SETTINGS };
@@ -133,6 +158,9 @@ function normalizeSettings(input) {
   if (typeof raw.autoRelayQuota === 'boolean') settings.autoRelayQuota = raw.autoRelayQuota;
   if (typeof raw.perAccountDownloads === 'boolean') settings.perAccountDownloads = raw.perAccountDownloads;
   if (typeof raw.fingerprintSpoof === 'boolean') settings.fingerprintSpoof = raw.fingerprintSpoof;
+  settings.proxyPool = normalizeProxyPool(raw.proxyPool && typeof raw.proxyPool === 'object'
+    ? raw.proxyPool
+    : DEFAULT_SETTINGS.proxyPool);
   const sleep = Number.parseInt(raw.sleepAfterMinutes, 10);
   if (Number.isInteger(sleep)) settings.sleepAfterMinutes = Math.min(240, Math.max(0, sleep));
   return settings;

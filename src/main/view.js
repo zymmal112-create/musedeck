@@ -14,10 +14,19 @@ function publicAccount(account) {
   };
 }
 
+function publicSettings(settings) {
+  const copy = { ...(settings || {}) };
+  if (copy.proxyPool && typeof copy.proxyPool === 'object') {
+    const { password, passwordEnc, ...pool } = copy.proxyPool;
+    copy.proxyPool = { ...pool, password: '', hasPassword: Boolean(password || passwordEnc) };
+  }
+  return copy;
+}
+
 function publicState(state, runtime) {
   return {
     version: state.version,
-    settings: state.settings,
+    settings: publicSettings(state.settings),
     accounts: state.accounts.map(publicAccount),
     skills: state.skills,
     runtime: runtime || {},
@@ -41,4 +50,4 @@ function appInfo({ app, paths, version }) {
   };
 }
 
-module.exports = { publicAccount, publicState, appInfo };
+module.exports = { publicAccount, publicSettings, publicState, appInfo };

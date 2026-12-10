@@ -118,7 +118,7 @@
         </div>
         <div class="ws-foot">
           <span>Ctrl+Tab 切换</span>
-          <span id="ws-version">v1.6.0</span>
+          <span id="ws-version">v1.7.0</span>
         </div>
       </div>
 
@@ -147,7 +147,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.6.0</span>
+        <span class="version" id="side-version">v1.7.0</span>
       </div>
     </aside>
 
@@ -229,7 +229,7 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.6.0</span>
+          <span id="status-version">MuseDeck v1.7.0</span>
         </div>
       </footer>
     </main>
@@ -416,6 +416,38 @@
             <label class="switch"><input type="checkbox" id="s-fingerprint-spoof"><i></i></label>
           </div>
 
+          <div class="proxy-pool-block">
+            <div class="switch-row">
+              <div><strong>新建账号自动分配独立代理</strong><span>按下方粘性模板为新账号生成独立会话出口；编辑器里已手填代理的账号不覆盖</span></div>
+              <label class="switch"><input type="checkbox" id="s-pool-on"><i></i></label>
+            </div>
+            <div class="grid-2 tight">
+              <div class="field">
+                <label for="s-pool-host">网关地址</label>
+                <input id="s-pool-host" placeholder="us.cliproxy.io" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="s-pool-port">端口</label>
+                <input id="s-pool-port" type="number" min="1" max="65535" placeholder="3010">
+              </div>
+            </div>
+            <div class="field">
+              <label for="s-pool-username">用户名模板</label>
+              <input id="s-pool-username" placeholder="cgpq1185001-region-US-st-{st}-sid-{sid}-t-120" autocomplete="off" spellcheck="false">
+              <span class="hint"><code>{sid}</code> 每账号随机会话号，<code>{st}</code> 从下方州池轮流取值。ClipProxy 格式：region-国家-st-州名-sid-会话-t-分钟（州名无空格，纽约写 newyork）。</span>
+            </div>
+            <div class="field">
+              <label for="s-pool-states">州池（逗号分隔，轮流分配）</label>
+              <input id="s-pool-states" placeholder="Nevada,newyork,California,Texas,Florida" autocomplete="off" spellcheck="false">
+              <span class="hint">粘性到期换 IP 后仍在同一州内（官方只有州级参数、无城市级）；留空则只按国家分配。</span>
+            </div>
+            <div class="field">
+              <label for="s-pool-password">代理密码</label>
+              <input id="s-pool-password" type="password" autocomplete="new-password" placeholder="没有可留空">
+              <span class="hint">加密保存在本机，不上传；留空保持已存密码不变。</span>
+            </div>
+          </div>
+
           <div class="grid-2 tight">
             <div class="field">
               <label for="s-max">同时打开的账号上限</label>
@@ -487,7 +519,7 @@
             <div class="update-panel-head">
               <div>
                 <strong>应用更新</strong>
-                <span id="update-sub">当前版本 v1.6.0</span>
+                <span id="update-sub">当前版本 v1.7.0</span>
               </div>
               <span class="update-chip" id="update-chip" hidden>有新版本</span>
             </div>
