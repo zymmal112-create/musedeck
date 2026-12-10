@@ -416,6 +416,30 @@ body {
 .head-icons { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .chat-status-text { font-size: 11px; color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.acct-blocks { flex: 1; overflow-y: auto; min-height: 0; }
+.acct-block {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.acct-block.selected { background: var(--panel-2); }
+.acct-block .avatar { width: 52px; height: 52px; font-size: 20px; }
+.acct-block-main { min-width: 0; }
+.acct-block-name { display: flex; align-items: center; gap: 9px; font-size: 15.5px; font-weight: 600; }
+.acct-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: var(--faint); }
+.acct-status i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.acct-status.open { color: var(--green); }
+.acct-status.sleep { color: var(--amber); }
+.acct-block-note { color: var(--muted); font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acct-block-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; font-size: 11.5px; color: var(--faint); align-items: center; }
+.acct-block-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 136px; }
+.acct-block-actions .open-btn { justify-content: center; height: 36px; }
+.acct-block-actions .row2 { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+
 .detail-wrap { flex: 1; overflow-y: auto; min-height: 0; }
 .detail-col { max-width: 640px; margin: 0 auto; padding: 26px 26px 30px; }
 .detail-top { display: flex; align-items: center; gap: 16px; padding-bottom: 20px; }

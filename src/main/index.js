@@ -676,7 +676,7 @@ async function runSmoke() {
           display: style.display,
         };
       }),
-      detailVisible: Boolean(document.getElementById('pane-account') && document.getElementById('pane-account').offsetParent),
+      detailVisible: Boolean(document.getElementById('pane-accounts') && document.getElementById('pane-accounts').offsetParent),
       bodyScrollWidth: document.body.scrollWidth,
       bodyScrollHeight: document.body.scrollHeight,
     };

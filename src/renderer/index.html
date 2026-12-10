@@ -168,43 +168,14 @@
         </div>
       </div>
 
-      <div id="pane-account" class="pane-view">
+      <div id="pane-accounts" class="pane-view">
         <div class="main-head">
           <div>
-            <div class="t" id="d-head-name"></div>
-            <div class="s" id="d-head-sub"></div>
-          </div>
-
-        </div>
-        <div class="detail-wrap">
-          <div class="detail-col">
-            <div class="detail-top">
-              <div class="avatar big" id="d-avatar">M</div>
-              <div>
-                <div class="nm" id="d-name"></div>
-                <div class="nt" id="d-note"></div>
-              </div>
-            </div>
-            <div class="kv">
-              <div class="r"><span class="k">代理出口</span><span class="v" id="d-ip"></span></div>
-              <div class="r"><span class="k">隔离状态</span><span class="v" id="d-iso"></span></div>
-              <div class="r"><span class="k">时区 / 语言</span><span class="v" id="d-tz"></span></div>
-              <div class="r"><span class="k">绑定技能</span><span class="v" id="d-skill"></span></div>
-              <div class="r"><span class="k">剩余额度</span><span class="v"><span class="quota-bar"><i id="d-quota-bar"></i></span><span id="d-quota-text"></span></span></div>
-              <div class="r"><span class="k">状态</span><span class="v" id="d-state"></span></div>
-              <div class="r"><span class="k">上次打开</span><span class="v" id="d-opened"></span></div>
-            </div>
-            <div class="detail-btns">
-              <button type="button" class="btn primary" id="d-open">打开账号会话</button>
-              <button type="button" class="btn ghost" id="d-relay" hidden>页面接力</button>
-              <button type="button" class="btn ghost" id="d-refresh">刷新额度</button>
-              <button type="button" class="btn ghost" id="d-sleep" hidden>休眠当前</button>
-              <button type="button" class="btn ghost" id="d-relaybest" hidden>择优接力</button>
-              <button type="button" class="btn ghost" id="d-edit">编辑</button>
-              <button type="button" class="btn ghost danger-text" id="d-delete">删除</button>
-            </div>
+            <div class="t">账号工作台</div>
+            <div class="s" id="acct-head-sub"></div>
           </div>
         </div>
+        <div class="acct-blocks" id="acct-blocks"></div>
       </div>
 
       <div id="pane-empty" class="pane-view" hidden>

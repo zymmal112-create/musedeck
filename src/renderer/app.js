@@ -227,28 +227,10 @@ const els = {
   networkList: $('#network-list'),
 
   paneGroup: $('#pane-group'),
-  paneAccount: $('#pane-account'),
+  paneAccounts: $('#pane-accounts'),
   paneEmpty: $('#pane-empty'),
-  dHeadName: $('#d-head-name'),
-  dHeadSub: $('#d-head-sub'),
-  dAvatar: $('#d-avatar'),
-  dName: $('#d-name'),
-  dNote: $('#d-note'),
-  dIp: $('#d-ip'),
-  dTz: $('#d-tz'),
-  dSkill: $('#d-skill'),
-  dQuotaBar: $('#d-quota-bar'),
-  dQuotaText: $('#d-quota-text'),
-  dState: $('#d-state'),
-  dOpened: $('#d-opened'),
-  dOpen: $('#d-open'),
-  dRelay: $('#d-relay'),
-  dRefresh: $('#d-refresh'),
-  dSleep: $('#d-sleep'),
-  dRelayBest: $('#d-relaybest'),
-  dIso: $('#d-iso'),
-  dEdit: $('#d-edit'),
-  dDelete: $('#d-delete'),
+  acctBlocks: $('#acct-blocks'),
+  acctHeadSub: $('#acct-head-sub'),
   chatRounds: $('#chat-rounds'),
   chatStart: $('#btn-chat-start'),
   chatStatus: $('#chat-status'),
@@ -486,6 +468,7 @@ function render() {
 
   renderConvList();
   ensureConvSelection();
+  if (els.paneAccounts && !els.paneAccounts.hidden) renderAccountBlocks();
 
   els.openAll.disabled = !accounts.some((account) => !runtime[account.id] || runtime[account.id].state === 'sleeping');
   els.closeAll.disabled = runtimeEntries.length === 0;
@@ -652,7 +635,7 @@ function renderConvList() {
 
 function showPane(kind) {
   const isChat = kind === 'group' || kind === 'single';
-  els.paneAccount.hidden = kind !== 'account';
+  els.paneAccounts.hidden = kind !== 'accounts';
   els.paneGroup.hidden = !isChat;
   els.paneEmpty.hidden = kind !== 'empty';
   const accountsBtn = $('#nav-accounts');
@@ -691,9 +674,11 @@ function selectAccountConv(id) {
   state.chat.singleId = null;
   state.activeConv = { kind: 'account', id };
   state.detailId = id;
-  showPane('account');
-  renderAccountDetail(account);
+  showPane('accounts');
   renderConvList();
+  renderAccountBlocks();
+  const block = els.acctBlocks && els.acctBlocks.querySelector(`.acct-block[data-id="${id}"]`);
+  if (block) block.scrollIntoView({ block: 'center' });
 }
 
 function selectGroupConv(id) {
@@ -754,39 +739,80 @@ function isolationText(account) {
   return duplicated ? '独立代理 · 与其它账号共用同一代理' : '独立代理 · 出口独立';
 }
 
-function renderAccountDetail(account) {
+function accountBlock(account) {
   const runtime = (state.data.runtime || {})[account.id];
   const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
   const isSleeping = Boolean(runtime) && runtime.state === 'sleeping';
-  els.dHeadName.textContent = account.name;
-  els.dHeadSub.textContent = account.timezone || account.locale
-    ? [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · ')
-    : proxyLabel(account.proxy);
-  const avatar = buildAvatar(account, true);
-  els.dAvatar.replaceWith(avatar);
-  avatar.id = 'd-avatar';
-  els.dAvatar = avatar;
-  els.dName.textContent = account.name;
-  els.dNote.textContent = account.note || '未填写备注';
-  els.dIp.textContent = proxyLabel(account.proxy);
-  els.dIso.textContent = isolationText(account);
-  els.dRelay.hidden = !isOpen;
-  els.dRefresh.hidden = !isOpen;
-  els.dSleep.hidden = !isOpen;
-  els.dRelayBest.hidden = !isOpen;
-  els.dTz.textContent = [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · ');
-  els.dSkill.textContent = skillNameById(account.skillId) || '未绑定技能';
-  const quota = quotaInfo(account.quota);
-  if (quota && typeof quota.percent === 'number') {
-    els.dQuotaBar.style.width = `${Math.max(0, Math.min(100, 100 - quota.percent))}%`;
-    els.dQuotaText.textContent = quota.text;
-  } else {
-    els.dQuotaBar.style.width = '0%';
-    els.dQuotaText.textContent = quota ? quota.text : '未识别';
+  const statusText = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
+  const statusCls = isSleeping ? 'sleep' : isOpen ? 'open' : '';
+  const metaText = [
+    proxyLabel(account.proxy),
+    isolationText(account),
+    [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · '),
+    skillNameById(account.skillId) ? `技能：${skillNameById(account.skillId)}` : '未绑定技能',
+    `上次打开：${timeAgo(account.lastOpenedAt)}`,
+  ];
+  const openBtn = el('button', { type: 'button', class: `btn small ${isOpen ? 'ghost' : 'primary'} open-btn` },
+    icon(isOpen ? 'focus' : isSleeping ? 'moon' : 'play'), isOpen ? '聚焦会话' : isSleeping ? '唤醒账号' : '打开账号会话');
+  openBtn.addEventListener('click', () => openAccount(account));
+  const actions = el('div', { class: 'acct-block-actions' }, openBtn);
+  if (isOpen) {
+    const row2 = el('div', { class: 'row2' });
+    const relayBtn = el('button', { type: 'button', class: 'btn small ghost', title: '把当前页面接到其它账号' }, '页面接力');
+    relayBtn.addEventListener('click', () => openRelay(account));
+    const refreshBtn = el('button', { type: 'button', class: 'btn small ghost' }, '刷新额度');
+    refreshBtn.addEventListener('click', (event) => refreshQuota(account, event.currentTarget));
+    const sleepBtn = el('button', { type: 'button', class: 'btn small ghost' }, '休眠');
+    sleepBtn.addEventListener('click', async () => {
+      try {
+        const result = await api.sleepAccount(account.id);
+        if (result.slept) toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
+      } catch (err) {
+        toast('error', err.message);
+      }
+    });
+    const relayBestBtn = el('button', { type: 'button', class: 'btn small ghost' }, '择优接力');
+    relayBestBtn.addEventListener('click', () => relayBest(account));
+    row2.append(relayBtn, refreshBtn, sleepBtn, relayBestBtn);
+    actions.append(row2);
   }
-  els.dState.textContent = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
-  els.dOpened.textContent = timeAgo(account.lastOpenedAt);
-  els.dOpen.textContent = isOpen ? '聚焦会话' : isSleeping ? '唤醒账号' : '打开账号会话';
+  const editBtn = iconButton('edit', '编辑账号', () => openAccountModal(account));
+  const deleteBtn = iconButton('trash', '删除账号', () => removeAccount(account), 'danger');
+  const editRow = el('div', { class: 'row2' }, editBtn, deleteBtn);
+  actions.append(editRow);
+
+  const block = el('div', { class: `acct-block${state.detailId === account.id ? ' selected' : ''}`, 'data-id': account.id },
+    buildAvatar(account),
+    el('div', { class: 'acct-block-main' },
+      el('div', { class: 'acct-block-name' }, account.name,
+        el('span', { class: `acct-status ${statusCls}` }, el('i'), statusText)),
+      el('div', { class: 'acct-block-note' }, account.note || '未填写备注'),
+      el('div', { class: 'acct-block-meta' },
+        ...metaText.map((text) => el('span', {}, text)),
+        quotaMetaRow(account.quota),
+      ),
+    ),
+    actions,
+  );
+  block.addEventListener('click', (event) => {
+    if (event.target.closest('button')) return;
+    state.detailId = account.id;
+    renderAccountBlocks();
+    if (state.workspace && state.workspace.activeId) openAccount(account);
+  });
+  return block;
+}
+
+function renderAccountBlocks() {
+  if (!els.acctBlocks || !state.data) return;
+  const accounts = filteredAccounts();
+  els.acctBlocks.replaceChildren(...(accounts.length
+    ? accounts.map((account) => accountBlock(account))
+    : [el('div', { class: 'list-empty' }, state.data.accounts.length ? '没有匹配的账号。' : '还没有账号，点下方「添加账号」。')]));
+  if (els.acctHeadSub) {
+    const running = Object.values(state.data.runtime || {}).filter((entry) => entry.state !== 'sleeping').length;
+    els.acctHeadSub.textContent = `${state.data.accounts.length} 个账号 · ${running} 运行中`;
+  }
 }
 
 function renderMemberGrid() {
@@ -2449,40 +2475,6 @@ function bindEvents() {
     if (targetId) selectAccountConv(targetId);
   });
   $('#btn-new-group').addEventListener('click', () => openMemberPicker('create'));
-  els.dOpen.addEventListener('click', () => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (account) openAccount(account);
-  });
-  els.dRelay.addEventListener('click', () => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (account) openRelay(account);
-  });
-  els.dRefresh.addEventListener('click', (event) => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (account) refreshQuota(account, event.currentTarget);
-  });
-  els.dSleep.addEventListener('click', async () => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (!account) return;
-    try {
-      const result = await api.sleepAccount(account.id);
-      if (result.slept) toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
-    } catch (err) {
-      toast('error', err.message);
-    }
-  });
-  els.dRelayBest.addEventListener('click', () => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (account) relayBest(account);
-  });
-  els.dEdit.addEventListener('click', () => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (account) openAccountModal(account);
-  });
-  els.dDelete.addEventListener('click', () => {
-    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
-    if (account) removeAccount(account);
-  });
   els.groupMore.addEventListener('click', () => els.infoPanel.classList.toggle('open'));
   els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
   els.chatClearInfo.addEventListener('click', clearChat);
