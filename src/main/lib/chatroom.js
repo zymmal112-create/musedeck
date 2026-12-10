@@ -73,7 +73,7 @@ function buildTurnPrompt({
         : '请阅读已有讨论，回应至少一位其他成员的观点，补充新的信息，不要重复别人说过的话。')
       : single
         ? '请阅读对话记录，针对最新一条消息给出你的回答，控制在 400 字以内。'
-        : '请阅读群聊记录，针对最新一条消息给出你的回答，控制在 400 字以内。';
+        : '请阅读群聊记录，针对最新一条消息给出你的回答，控制在 400 字以内。如果这个问题需要其他成员的专业视角才能解决，在回答末尾用 @成员名 请他补充（一次最多点名2人，并简述需要他补充什么）；能自己解决就不要点名，避免全员空转。';
   const latest = safeMode === 'chat' ? clamp(userMessage, MAX_USER_MESSAGE) : '';
   // Skill content gets whatever room the question leaves (up to MAX_ROLE),
   // reserving a slice for the transcript — long imported skills must not be

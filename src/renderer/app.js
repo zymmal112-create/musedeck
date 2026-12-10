@@ -61,6 +61,7 @@ const state = {
   lastChatConv: null,
   uiPage: 'accounts',
   groupMessages: {},
+  chatDrafts: {},
   detailId: null,
   picker: null,
   chat: {
@@ -533,7 +534,9 @@ function currentConvKey() {
 
 function saveCurrentConvMessages() {
   const key = currentConvKey();
-  if (key) state.groupMessages[key] = state.chat.messages;
+  if (!key) return;
+  state.groupMessages[key] = state.chat.messages;
+  if (els.chatInput) state.chatDrafts[key] = els.chatInput.value;
 }
 
 function lastConvPreview(key) {
@@ -714,6 +717,7 @@ async function selectGroupConv(id) {
   state.chat.singleId = null;
   state.chat.topic = group.name;
   state.chat.messages = state.groupMessages[`g:${id}`] || [];
+  els.chatInput.value = state.chatDrafts[`g:${id}`] || '';
   state.chat.started = state.chat.messages.length > 0;
   state.activeConv = { kind: 'group', id };
   state.lastChatConv = { kind: 'group', id };
@@ -754,6 +758,7 @@ async function selectSingleConv(id) {
   state.chat.singleId = id;
   state.chat.topic = account.name;
   state.chat.messages = state.groupMessages[`s:${id}`] || [];
+  els.chatInput.value = state.chatDrafts[`s:${id}`] || '';
   state.chat.started = state.chat.messages.length > 0;
   state.activeConv = { kind: 'single', id };
   state.lastChatConv = { kind: 'single', id };
@@ -2037,9 +2042,14 @@ function renderChatMessages() {
       );
     }
     const account = state.data.accounts.find((entry) => entry.id === message.id);
+    const avatarNode = account ? buildAvatar(account) : null;
+    if (avatarNode) {
+      avatarNode.title = `追问 @${account.name}`;
+      avatarNode.addEventListener('click', () => insertMention(account.name));
+    }
     return el('div', { class: 'chat-msg member' },
       el('div', { class: 'chat-msg-head' },
-        account ? buildAvatar(account) : null,
+        avatarNode,
         el('strong', {}, message.name || (account && account.name) || '成员'),
         message.roleLabel ? el('span', { class: 'chat-role-badge' }, message.roleLabel) : null,
         message.estimated ? el('span', {}, '估算') : null,
@@ -2128,6 +2138,15 @@ async function runAutoDiscuss(runId, seedText) {
   }
   if (runId !== state.chat.runId) return;
   const stopped = state.chat.stopped;
+  if (!stopped && members.length) {
+    state.chat.messages.push({ role: 'system', text: '最后由群主汇总结论' });
+    renderChatMessages();
+    await chatTurnFor(runId, members[0], {
+      mode: 'chat',
+      userMessage: '请基于上面的讨论，给出最终结论和下一步行动建议，控制在 300 字以内。',
+    });
+    if (runId !== state.chat.runId) return;
+  }
   state.chat.busy = false;
   state.chat.stopped = false;
   state.chat.messages.push({ role: 'system', text: stopped ? '讨论已停止' : '讨论结束' });
@@ -2193,15 +2212,43 @@ async function sendChatMessage() {
   renderChatRoom();
   // Group sends are directed, not broadcast: @mentioned members answer in
   // mention order; without a mention only the group owner (first member)
-  // reports back. Full-group discussion happens only via auto-discuss.
+  // reports back. Members may hand off mid-thread by @-mentioning a peer in
+  // their reply (bounded chain, max 2 turns per member, 6 handoffs total).
+  // Full-group discussion happens only via auto-discuss.
   let targets = members;
   if (!isSingle) {
     const mentioned = findMentionedMembers(prompt, members);
     targets = mentioned.length ? mentioned : members.slice(0, 1);
   }
-  for (const account of targets) {
+  const queue = [...targets];
+  const turnCounts = new Map();
+  let handoffs = 0;
+  while (queue.length) {
     if (runId !== state.chat.runId || state.chat.stopped) break;
-    await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+    const account = queue.shift();
+    const seen = turnCounts.get(account.id) || 0;
+    if (seen >= 2) continue;
+    turnCounts.set(account.id, seen + 1);
+    let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+    if (!ok && runId === state.chat.runId && !state.chat.stopped) {
+      setChatStatus(`「${account.name}」未回复，正在重试一次…`);
+      ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+    }
+    if (!ok || isSingle) continue;
+    const last = [...state.chat.messages].reverse().find((m) => m.role === 'member' && m.id === account.id);
+    const next = findMentionedMembers(last && last.text, members)
+      .filter((member) => member.id !== account.id);
+    for (const member of next) {
+      if (handoffs >= 6) break;
+      if (queue.some((entry) => entry.id === member.id)) continue;
+      if ((turnCounts.get(member.id) || 0) >= 2) continue;
+      queue.push(member);
+      handoffs += 1;
+    }
+    if (next.length && runId === state.chat.runId && !state.chat.stopped) {
+      state.chat.messages.push({ role: 'system', text: `「${account.name}」请 ${next.map((m) => m.name).join('、')} 补充` });
+      renderChatMessages();
+    }
   }
   if (runId !== state.chat.runId) return;
   const stopped = state.chat.stopped;
@@ -2229,7 +2276,10 @@ function clearChat() {
     ? ((state.data.accounts.find((entry) => entry.id === state.chat.singleId) || {}).name || '')
     : ((currentGroup() && currentGroup().name) || '');
   const convKey = currentConvKey();
-  if (convKey) state.groupMessages[convKey] = [];
+  if (convKey) {
+    state.groupMessages[convKey] = [];
+    delete state.chatDrafts[convKey];
+  }
   els.chatInput.value = '';
   setChatStatus('');
   renderChatMessages();
