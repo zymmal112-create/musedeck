@@ -24,6 +24,8 @@ const DEFAULT_SETTINGS = {
   perAccountDownloads: true,
   fingerprintSpoof: true,
   smartAssign: false,
+  restoreOpenAccounts: true,
+  lastOpenAccountIds: [],
   windowBounds: null,
   proxyPool: {
     enabled: false,
@@ -161,6 +163,18 @@ function normalizeSettings(input) {
   if (typeof raw.perAccountDownloads === 'boolean') settings.perAccountDownloads = raw.perAccountDownloads;
   if (typeof raw.fingerprintSpoof === 'boolean') settings.fingerprintSpoof = raw.fingerprintSpoof;
   if (typeof raw.smartAssign === 'boolean') settings.smartAssign = raw.smartAssign;
+  if (typeof raw.restoreOpenAccounts === 'boolean') settings.restoreOpenAccounts = raw.restoreOpenAccounts;
+  if (Array.isArray(raw.lastOpenAccountIds)) {
+    const seen = new Set();
+    settings.lastOpenAccountIds = [];
+    for (const id of raw.lastOpenAccountIds) {
+      const clean = text(id, 64);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      settings.lastOpenAccountIds.push(clean);
+      if (settings.lastOpenAccountIds.length >= 16) break;
+    }
+  }
   if (raw.windowBounds && typeof raw.windowBounds === 'object' && !Array.isArray(raw.windowBounds)) {
     const clampNum = (value, min, max) => {
       const n = Number(value);

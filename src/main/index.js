@@ -221,6 +221,23 @@ async function start() {
   createDashboard();
   updater.start();
 
+  if (!isSmoke && state.settings.restoreOpenAccounts && state.settings.singleWindow !== false
+    && Array.isArray(state.settings.lastOpenAccountIds) && state.settings.lastOpenAccountIds.length) {
+    const restoreIds = [...state.settings.lastOpenAccountIds];
+    (async () => {
+      for (const id of restoreIds) {
+        if (quitting) break;
+        if (!findAccount(state, id) || windows.isLive(id)) continue;
+        try {
+          await openAccountById(id, '', { activate: false });
+        } catch (err) {
+          logger.warn('启动恢复打开账号失败', { id, error: err.message });
+        }
+        await delay(900);
+      }
+    })().catch(() => {});
+  }
+
   quotaTimer = setInterval(() => {
     if (!state || !windows) return;
     const live = Object.keys(windows.listOpen()).some((id) => windows.isLive(id));
@@ -608,6 +625,18 @@ function handleWindowStatus(payload) {
   }
   if (payload.type === 'opened' || payload.type === 'closed' || payload.type === 'sleeping') {
     refreshTray();
+    if (!quitting && windows) {
+      try {
+        const live = windows.listOpen();
+        state.settings.lastOpenAccountIds = Object.entries(live)
+          .filter(([, entry]) => entry.state === 'running')
+          .map(([id]) => id)
+          .slice(0, 16);
+        store.save(prepareForSave(state));
+      } catch {
+        // best effort
+      }
+    }
   }
   broadcast(`window-${payload.type}`);
 }

@@ -160,6 +160,7 @@ const els = {
   sPerAccountDownloads: $('#s-per-account-downloads'),
   sFingerprintSpoof: $('#s-fingerprint-spoof'),
   sSmartAssign: $('#s-smart-assign'),
+  sRestoreOpen: $('#s-restore-open'),
   sPoolOn: $('#s-pool-on'),
   sPoolHost: $('#s-pool-host'),
   sPoolPort: $('#s-pool-port'),
@@ -2785,6 +2786,7 @@ function openSettings() {
   els.sPerAccountDownloads.checked = settings.perAccountDownloads !== false;
   els.sFingerprintSpoof.checked = settings.fingerprintSpoof !== false;
   els.sSmartAssign.checked = Boolean(settings.smartAssign);
+  els.sRestoreOpen.checked = settings.restoreOpenAccounts !== false;
   const pool = settings.proxyPool || {};
   els.sPoolOn.checked = pool.enabled === true;
   els.sPoolHost.value = pool.host || '';
@@ -2823,6 +2825,7 @@ async function saveSettings(event) {
       perAccountDownloads: els.sPerAccountDownloads.checked,
       fingerprintSpoof: els.sFingerprintSpoof.checked,
       smartAssign: els.sSmartAssign.checked,
+      restoreOpenAccounts: els.sRestoreOpen.checked,
       proxyPool: {
         enabled: els.sPoolOn.checked,
         mode: 'http',

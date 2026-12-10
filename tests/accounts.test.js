@@ -82,3 +82,14 @@ test('智能指派与窗口位置设置被保留并钳制', () => {
   assert.equal(off.settings.smartAssign, false);
   assert.equal(off.settings.windowBounds, null);
 });
+
+test('启动恢复账号列表去重与上限', () => {
+  assert.equal(freshState().settings.restoreOpenAccounts, true);
+  assert.deepEqual(freshState().settings.lastOpenAccountIds, []);
+  const state = normalizeState({
+    accounts: [],
+    settings: { restoreOpenAccounts: false, lastOpenAccountIds: ['a', 'a', 'b', 42, 'c'] },
+  });
+  assert.equal(state.settings.restoreOpenAccounts, false);
+  assert.deepEqual(state.settings.lastOpenAccountIds, ['a', 'b', '42', 'c']);
+});
