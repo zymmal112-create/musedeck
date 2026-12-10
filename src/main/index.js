@@ -848,6 +848,7 @@ async function runSmoke() {
         rows: document.getElementById('ws-list').children.length,
         quickVisible: Boolean(document.getElementById('ws-quick') && document.getElementById('ws-quick').offsetParent),
         quickSkills: document.getElementById('ws-skill') ? document.getElementById('ws-skill').options.length : 0,
+        wsLoadingEl: Boolean(document.getElementById('ws-loading')),
       };
       const slept = await window.musedeck.sleepAccount(id);
       await new Promise((resolve) => setTimeout(resolve, 350));

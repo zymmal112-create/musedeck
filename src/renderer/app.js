@@ -70,6 +70,7 @@ const state = {
     topic: '',
     rounds: 2,
     roles: {},
+    membersSeeded: false,
     runId: 0,
   },
 };
@@ -108,6 +109,7 @@ const els = {
   refreshQuota: $('#btn-refresh-quota'),
 
   workspaceSide: $('#workspace-side'),
+  wsLoading: $('#ws-loading'),
   wsBack: $('#ws-back'),
   wsCurrent: $('#ws-current'),
   wsCount: $('#ws-count'),
@@ -838,6 +840,11 @@ function applyWorkspaceState() {
   const active = Boolean(state.workspace && state.workspace.activeId);
   document.body.classList.toggle('workspace', active);
   els.workspaceSide.hidden = !active;
+  const activeId = active ? state.workspace.activeId : null;
+  const runtime = (state.data && state.data.runtime && activeId) ? state.data.runtime[activeId] : null;
+  const loading = Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
+  document.body.classList.toggle('workspace-loading', loading);
+  if (els.wsLoading) els.wsLoading.hidden = !loading;
   renderWorkspace();
 }
 
@@ -1528,9 +1535,10 @@ function chatMembers() {
 function renderChatMembers() {
   const accounts = state.data.accounts;
   const selected = new Set([...state.chat.members].filter((id) => accounts.some((account) => account.id === id)));
-  if (!selected.size) {
+  if (!state.chat.membersSeeded) {
     const seeds = accounts.slice(0, Math.min(4, MAX_CHAT_MEMBERS));
     for (const account of seeds) selected.add(account.id);
+    state.chat.membersSeeded = true;
   }
   state.chat.members = selected;
   els.chatMembers.replaceChildren(...accounts.map((account) => {
@@ -1654,6 +1662,7 @@ function renderChatMessages() {
       el('div', { class: 'chat-msg-head' },
         account ? buildAvatar(account) : null,
         el('strong', {}, message.name || (account && account.name) || '成员'),
+        message.roleLabel ? el('span', { class: 'chat-role-badge' }, message.roleLabel) : null,
         message.estimated ? el('span', {}, '估算') : null,
       ),
       el('div', { class: 'chat-bubble' }, message.text),
@@ -1707,10 +1716,14 @@ async function chatTurnFor(runId, account, options) {
   if (runId !== state.chat.runId) return false;
   const result = response && response.result;
   if (result && result.ok && result.text) {
+    const roleKey = state.chat.roles[account.id] || '';
+    const roleOption = CHAT_ROLE_OPTIONS.find((option) => option.value === roleKey);
+    const roleLabel = roleKey && roleOption ? roleOption.label : (skillNameById(account.skillId) || '');
     state.chat.messages.push({
       role: 'member',
       id: account.id,
       name: account.name,
+      roleLabel,
       text: result.text,
       estimated: Boolean(result.estimated),
     });

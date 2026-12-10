@@ -14,6 +14,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M20 15v3a2 2 0 0 1-2 2h-3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/></symbol>
@@ -118,7 +119,7 @@
         </div>
         <div class="ws-foot">
           <span>Ctrl+Tab 切换</span>
-          <span id="ws-version">v1.8.1</span>
+          <span id="ws-version">v1.9.0</span>
         </div>
       </div>
 
@@ -147,7 +148,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.8.1</span>
+        <span class="version" id="side-version">v1.9.0</span>
       </div>
     </aside>
 
@@ -229,10 +230,18 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.8.1</span>
+          <span id="status-version">MuseDeck v1.9.0</span>
         </div>
       </footer>
     </main>
+
+    <div class="ws-loading" id="ws-loading" hidden>
+      <div class="ws-loading-card">
+        <span class="ws-spinner" aria-hidden="true"></span>
+        <strong>正在加载账号页面</strong>
+        <small>通过该账号的代理线路连接 muse.ai，慢一点是正常的</small>
+      </div>
+    </div>
   </div>
 
   <!-- 账号编辑 -->
@@ -519,7 +528,7 @@
             <div class="update-panel-head">
               <div>
                 <strong>应用更新</strong>
-                <span id="update-sub">当前版本 v1.8.1</span>
+                <span id="update-sub">当前版本 v1.9.0</span>
               </div>
               <span class="update-chip" id="update-chip" hidden>有新版本</span>
             </div>
@@ -725,37 +734,35 @@
         </button>
       </div>
       <div class="modal-body chat-body">
-        <div class="chat-setup" id="chat-setup">
+        <div class="chat-toolbar">
           <div class="segmented" id="chat-modes" role="group" aria-label="群聊模式">
             <button type="button" data-mode="chat" class="active">群聊</button>
             <button type="button" data-mode="roundtable">圆桌</button>
             <button type="button" data-mode="collab">协作流水线</button>
           </div>
-          <div class="field">
-            <label>参与账号 <i>*</i></label>
-            <div class="chat-members" id="chat-members"></div>
+          <div class="field chat-topic-field">
+            <label for="chat-topic">议题 / 任务主题</label>
+            <input id="chat-topic" maxlength="800" placeholder="例如：短剧前三集怎么留钩子" autocomplete="off">
           </div>
-          <div class="chat-setup-row">
-            <div class="field chat-topic-field">
-              <label for="chat-topic">议题 / 房间主题</label>
-              <input id="chat-topic" maxlength="800" placeholder="例如：短剧前三集怎么留钩子" autocomplete="off">
-            </div>
-            <div class="field chat-rounds-field">
-              <label for="chat-rounds">轮数</label>
-              <select id="chat-rounds">
-                <option value="1">1 轮</option>
-                <option value="2" selected>2 轮</option>
-                <option value="3">3 轮</option>
-                <option value="4">4 轮</option>
-                <option value="5">5 轮</option>
-              </select>
-            </div>
-            <button type="button" class="btn primary" id="btn-chat-start">
-              <svg class="icon"><use href="#i-play"/></svg>开始
-            </button>
+          <div class="field chat-rounds-field">
+            <label for="chat-rounds">轮数</label>
+            <select id="chat-rounds">
+              <option value="1">1 轮</option>
+              <option value="2" selected>2 轮</option>
+              <option value="3">3 轮</option>
+              <option value="4">4 轮</option>
+              <option value="5">5 轮</option>
+            </select>
           </div>
-          <p class="hint" id="chat-cost">选择 2–6 个账号；每个账号的默认技能会作为它的角色。</p>
+          <button type="button" class="btn primary" id="btn-chat-start">
+            <svg class="icon"><use href="#i-play"/></svg>开始
+          </button>
         </div>
+        <div class="field chat-members-field">
+          <label>参与账号 <i>*</i><span class="hint-inline">为每人指定角色，或沿用账号技能</span></label>
+          <div class="chat-members" id="chat-members"></div>
+        </div>
+        <p class="hint chat-cost-line" id="chat-cost">选择 2–6 个账号；每个账号的默认技能会作为它的角色。</p>
         <div class="chat-room">
           <div class="chat-room-head">
             <div class="chat-room-title" id="chat-room-title">还没有开始</div>
@@ -770,8 +777,10 @@
             <p class="hint chat-empty" id="chat-empty">开始后，消息会显示在这里。</p>
           </div>
           <div class="chat-composer" id="chat-composer" hidden>
-            <textarea id="chat-input" rows="2" maxlength="4000" placeholder="作为“我”发一条消息，Ctrl+Enter 发送"></textarea>
-            <button type="button" class="btn primary" id="chat-send">发送</button>
+            <textarea id="chat-input" rows="1" maxlength="4000" placeholder="输入消息，Ctrl+Enter 发送"></textarea>
+            <button type="button" class="btn primary chat-send-btn" id="chat-send" aria-label="发送">
+              <svg class="icon"><use href="#i-send"/></svg>
+            </button>
           </div>
         </div>
       </div>

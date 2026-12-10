@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, session, shell, WebContentsView } = require('electron');
+const { app, BrowserWindow, Menu, nativeTheme, session, shell, WebContentsView } = require('electron');
 const { buildProxyConfig, isRemote } = require('./lib/proxy');
 const { downloadDirFor } = require('./lib/network');
 const { buildFingerprintScript, acceptLanguageFor } = require('./lib/fingerprint');
@@ -241,6 +241,12 @@ class AccountWindows {
     return { partition, ses };
   }
 
+  #themeBackground() {
+    const theme = this.getSettings().theme;
+    const dark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors);
+    return dark ? '#0b0e15' : '#ffffff';
+  }
+
   #applyWebRtcPolicy(proxy, wc) {
     if (!wc || wc.isDestroyed()) return;
     try {
@@ -430,7 +436,7 @@ class AccountWindows {
       },
     });
     try {
-      view.setBackgroundColor('#0b0e15');
+      view.setBackgroundColor(this.#themeBackground());
     } catch {
       // optional on some builds
     }
@@ -443,6 +449,8 @@ class AccountWindows {
       partition,
       accountName: account.name,
       lastUsed: Date.now(),
+      loading: true,
+      loaded: false,
     };
     this.entries.set(account.id, entry);
     view.setVisible(false);
@@ -464,7 +472,7 @@ class AccountWindows {
       minWidth: 900,
       minHeight: 600,
       show: false,
-      backgroundColor: '#0b0e15',
+      backgroundColor: this.#themeBackground(),
       title: `${account.name} — MuseDeck`,
       icon: this.iconPath,
       autoHideMenuBar: true,
@@ -487,6 +495,8 @@ class AccountWindows {
       partition,
       accountName: account.name,
       lastUsed: Date.now(),
+      loading: true,
+      loaded: false,
     };
     this.entries.set(account.id, entry);
 
@@ -536,7 +546,7 @@ class AccountWindows {
             parent: popupParent && !popupParent.isDestroyed?.() ? popupParent : undefined,
             autoHideMenuBar: true,
             title: `${account.name} — 登录`,
-            backgroundColor: '#0b0e15',
+            backgroundColor: this.#themeBackground(),
             webPreferences: {
               partition,
               contextIsolation: true,
@@ -579,14 +589,34 @@ class AccountWindows {
       }
     });
 
+    wc.on('did-start-load', () => {
+      entry.loading = true;
+      entry.loaded = false;
+      if (entry.kind === 'view') this.#applyVisibility();
+      notify('loading', {});
+    });
+
     wc.on('did-finish-load', () => {
       entry.lastUrl = wc.getURL();
+      entry.loading = false;
+      entry.loaded = true;
       this.#applyFingerprint(wc, account);
+      if (entry.kind === 'view') this.#applyVisibility();
       notify('loaded', { url: entry.lastUrl });
+    });
+
+    wc.on('did-stop-loading', () => {
+      if (!entry.loading) return;
+      entry.loading = false;
+      entry.loaded = true;
+      if (entry.kind === 'view') this.#applyVisibility();
     });
 
     wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return;
+      entry.loading = false;
+      entry.loaded = true;
+      if (entry.kind === 'view') this.#applyVisibility();
       this.logger.warn('页面加载失败', { id: account.id, errorCode, errorDescription, validatedURL });
       notify('error', { errorCode, errorDescription });
     });
@@ -728,7 +758,9 @@ class AccountWindows {
   #applyVisibility() {
     for (const entry of this.entries.values()) {
       if (entry.kind !== 'view') continue;
-      const visible = entry.id === this.activeId && !this.overlay;
+      // Stay hidden while (re)loading so the dashboard shows its loading
+      // placeholder instead of a black/empty view flash.
+      const visible = entry.id === this.activeId && !this.overlay && entry.loaded === true;
       try {
         entry.view.setVisible(visible);
       } catch {
@@ -782,6 +814,7 @@ class AccountWindows {
           focused: id === this.activeId,
           state: 'running',
           mode: 'embedded',
+          loading: Boolean(entry.loading),
         };
       } else if (entry.win && !entry.win.isDestroyed()) {
         out[id] = {
@@ -790,6 +823,7 @@ class AccountWindows {
           focused: entry.win.isFocused(),
           state: 'running',
           mode: 'window',
+          loading: Boolean(entry.loading),
         };
       }
     }
