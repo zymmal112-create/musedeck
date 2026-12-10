@@ -517,8 +517,9 @@ function groupAvaEl(group) {
   const box = el('div', { class: 'group-ava' });
   for (const account of members) {
     const cell = el('i', {}, (account.name || '?').trim().charAt(0).toUpperCase());
-    cell.style.background = tintOfColor(account.color || COLORS[0]);
-    cell.style.color = account.color || COLORS[0];
+    const cellColor = resolvedAvatarColor(account);
+    cell.style.background = tintOfColor(cellColor);
+    cell.style.color = cellColor;
     box.append(cell);
   }
   return box;
@@ -619,7 +620,7 @@ function renderConvList() {
     if (query && !`${account.name} ${account.note || ''}`.toLowerCase().includes(query)) continue;
     const preview = lastConvPreview(`s:${account.id}`);
     const selected = state.activeConv && state.activeConv.kind === 'single' && state.activeConv.id === account.id;
-    const sub = preview.text !== '尚未发言' ? preview.text : (skillNameById(account.skillId) || '点开直接聊（未绑定技能）');
+    const sub = preview.text !== '尚未发言' ? preview.text : (skillNameById(account.skillId) || '未挂载技能');
     const row = el('div', { class: `conv-row${selected ? ' selected' : ''}` },
       buildAvatar(account),
       el('div', { class: 'meta' },
@@ -880,13 +881,22 @@ function tintOfColor(hex) {
   const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
   if (!match) return '#eeeeee';
   const value = parseInt(match[1], 16);
-  const mix = (channel) => Math.round(channel + (255 - channel) * 0.84);
+  const mix = (channel) => Math.round(channel + (255 - channel) * 0.78);
   return `rgb(${mix((value >> 16) & 255)},${mix((value >> 8) & 255)},${mix(value & 255)})`;
+}
+
+function resolvedAvatarColor(account) {
+  const fallback = COLORS[0];
+  const raw = (account && account.color) || fallback;
+  if (raw !== fallback || !account) return raw;
+  const seed = String(account.id || account.name || '');
+  if (!seed) return raw;
+  return COLORS[[...seed].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % COLORS.length];
 }
 
 function buildAvatar(account, big = false) {
   const node = el('div', { class: `avatar${big ? ' big' : ''}` });
-  const color = account.color || COLORS[0];
+  const color = resolvedAvatarColor(account);
   node.style.setProperty('--c', color);
   node.style.setProperty('--tint', tintOfColor(color));
   node.style.setProperty('--fg', color);
@@ -1927,13 +1937,33 @@ function renderChatMessages() {
   const messages = state.chat.messages;
   if (!messages.length) {
     const isSingle = Boolean(state.chat.singleId);
-    els.chatMessages.replaceChildren(el('div', { class: 'chat-empty-box' },
-      el('div', { class: 'chat-empty-icon' }, icon(isSingle ? 'message' : 'users')),
-      el('div', { class: 'chat-empty-title' }, isSingle ? '开始单独聊天' : '开始群聊'),
-      el('div', { class: 'chat-empty-sub' }, isSingle
-        ? '在下方输入消息，它会用绑定的技能回复你。'
-        : '在下方发一条消息，成员会依次回复你。'),
-    ));
+    const children = [];
+    if (isSingle) {
+      const account = ((state.data && state.data.accounts) || []).find((entry) => entry.id === state.chat.singleId);
+      if (account) {
+        children.push(buildAvatar(account, true));
+        children.push(el('div', { class: 'chat-empty-title' }, account.name));
+        children.push(el('div', { class: 'chat-empty-sub' },
+          skillNameById(account.skillId) ? `挂载技能：${skillNameById(account.skillId)}` : '尚未挂载技能 — 在账号编辑里挂载'));
+      } else {
+        children.push(el('div', { class: 'chat-empty-icon' }, icon('message')));
+      }
+      children.push(el('div', { class: 'chat-empty-sub' }, '在下方输入消息，它会用绑定的技能回复你。'));
+    } else {
+      children.push(el('div', { class: 'chat-empty-icon' }, icon('users')));
+      children.push(el('div', { class: 'chat-empty-title' }, '开始群聊'));
+      children.push(el('div', { class: 'chat-empty-sub' }, '在下方发一条消息，成员会依次回复你。'));
+      const members = chatMembers();
+      if (members.length) {
+        children.push(el('div', { class: 'chat-empty-members' },
+          ...members.map((account) => el('span', { class: 'chat-empty-member' },
+            buildAvatar(account),
+            el('span', {}, account.name),
+            el('em', {}, skillNameById(account.skillId) || '未挂载'),
+          ))));
+      }
+    }
+    els.chatMessages.replaceChildren(el('div', { class: 'chat-empty-box' }, ...children));
     return;
   }
   const nodes = messages.map((message) => {
