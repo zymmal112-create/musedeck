@@ -840,6 +840,8 @@ async function runSmoke() {
       composerVisible: Boolean(document.getElementById('chat-composer') && !document.getElementById('chat-composer').hidden),
       groupRows: document.querySelectorAll('#conv-list .group-ava').length,
       members: typeof chatMembers === 'function' ? chatMembers().length : -1,
+      mentionTest: typeof findMentionedMembers === 'function' ? findMentionedMembers('@主力号 hello @测速小号 hi @不存在', chatMembers()).map((a) => a.name).join(',') : '',
+      sub: document.getElementById('chat-room-sub') ? document.getElementById('chat-room-sub').textContent : '',
     }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('group-more').click()`, true);
     await delay(500);

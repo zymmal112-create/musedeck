@@ -721,8 +721,11 @@ async function selectGroupConv(id) {
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.infoGroupName.textContent = group.name;
-  els.chatRoomSub.textContent = `${group.memberIds.length} 人`;
-  els.chatInput.placeholder = '发送给群里所有人…';
+  const firstMember = ((state.data && state.data.accounts) || []).find((entry) => entry.id === group.memberIds[0]);
+  els.chatRoomSub.textContent = firstMember
+    ? `${group.memberIds.length} 人 · 群主 ${firstMember.name}`
+    : `${group.memberIds.length} 人`;
+  els.chatInput.placeholder = '输入消息，@成员指定由谁回答…';
   renderMemberGrid();
   renderChatMessages();
   renderChatRoom();
@@ -853,17 +856,32 @@ function renderAccountBlocks() {
   }
 }
 
+function insertMention(name) {
+  const input = els.chatInput;
+  if (!input || !name) return;
+  const separator = input.value && !/\s$/.test(input.value) ? ' ' : '';
+  input.value += `${separator}@${name} `;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 function renderMemberGrid() {
   const group = currentGroup();
   if (!group || !els.memberGrid) return;
   const tiles = group.memberIds
     .map((id) => state.data.accounts.find((account) => account.id === id))
     .filter(Boolean)
-    .map((account) => el('div', { class: 'member-tile' },
-      buildAvatar(account),
-      el('div', { class: 'nm' }, account.name),
-      el('div', { class: 'nm2' }, skillNameById(account.skillId) || '未绑定技能'),
-    ));
+    .map((account) => {
+      const tile = el('div', { class: 'member-tile', title: `在输入框插入 @${account.name}` },
+        buildAvatar(account),
+        el('div', { class: 'nm' }, account.name),
+        el('div', { class: 'nm2' }, skillNameById(account.skillId) || '未挂载技能'),
+      );
+      tile.addEventListener('click', () => {
+        insertMention(account.name);
+      });
+      return tile;
+    });
   const plus = el('div', { class: 'member-tile' },
     el('div', { class: 'plus' }, '+'),
     el('div', { class: 'nm' }, '添加成员'),
@@ -1785,6 +1803,25 @@ async function applyAllMatches() {
 
 /* ---------------- chat ---------------- */
 
+function findMentionedMembers(text, members) {
+  const source = String(text || '');
+  const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
+  const found = [];
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] !== '@') { i += 1; continue; }
+    const rest = source.slice(i + 1);
+    const hit = sorted.find((member) => member.name && rest.startsWith(member.name));
+    if (hit) {
+      if (!found.includes(hit)) found.push(hit);
+      i += 1 + hit.name.length;
+    } else {
+      i += 1;
+    }
+  }
+  return found;
+}
+
 function chatMembers() {
   const accounts = (state.data && state.data.accounts) || [];
   if (state.chat.singleId) {
@@ -1969,7 +2006,7 @@ function renderChatMessages() {
     } else {
       children.push(el('div', { class: 'chat-empty-icon' }, icon('users')));
       children.push(el('div', { class: 'chat-empty-title' }, '开始群聊'));
-      children.push(el('div', { class: 'chat-empty-sub' }, '在下方发一条消息，成员会依次回复你。'));
+      children.push(el('div', { class: 'chat-empty-sub' }, '@指定成员回答，或让群主先汇报；需要讨论时点聊天信息里的「让他们讨论」。'));
       const members = chatMembers();
       if (members.length) {
         children.push(el('div', { class: 'chat-empty-members' },
@@ -2154,7 +2191,15 @@ async function sendChatMessage() {
   setChatStatus('正在发送…');
   renderChatMessages();
   renderChatRoom();
-  for (const account of members) {
+  // Group sends are directed, not broadcast: @mentioned members answer in
+  // mention order; without a mention only the group owner (first member)
+  // reports back. Full-group discussion happens only via auto-discuss.
+  let targets = members;
+  if (!isSingle) {
+    const mentioned = findMentionedMembers(prompt, members);
+    targets = mentioned.length ? mentioned : members.slice(0, 1);
+  }
+  for (const account of targets) {
     if (runId !== state.chat.runId || state.chat.stopped) break;
     await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
   }
