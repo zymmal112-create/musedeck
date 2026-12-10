@@ -1926,7 +1926,14 @@ function renderChatRoom() {
 function renderChatMessages() {
   const messages = state.chat.messages;
   if (!messages.length) {
-    els.chatMessages.replaceChildren(el('p', { class: 'hint chat-empty' }, '开始后，消息会显示在这里。'));
+    const isSingle = Boolean(state.chat.singleId);
+    els.chatMessages.replaceChildren(el('div', { class: 'chat-empty-box' },
+      el('div', { class: 'chat-empty-icon' }, icon(isSingle ? 'message' : 'users')),
+      el('div', { class: 'chat-empty-title' }, isSingle ? '开始单独聊天' : '开始群聊'),
+      el('div', { class: 'chat-empty-sub' }, isSingle
+        ? '在下方输入消息，它会用绑定的技能回复你。'
+        : '在下方发一条消息，成员会依次回复你。'),
+    ));
     return;
   }
   const nodes = messages.map((message) => {
@@ -2351,6 +2358,8 @@ function renderSwatches() {
 function renderAvatarPreview() {
   els.avatarPreview.replaceChildren();
   els.avatarPreview.style.setProperty('--c', state.edit.color);
+  els.avatarPreview.style.setProperty('--tint', tintOfColor(state.edit.color));
+  els.avatarPreview.style.setProperty('--fg', state.edit.color);
   if (state.edit.avatar) {
     const img = new Image();
     img.src = state.edit.avatar;
