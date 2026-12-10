@@ -58,3 +58,12 @@ test('记录最近打开时间', () => {
   touchOpened(state, acc.id, '2026-01-01T00:00:00.000Z');
   assert.equal(findAccount(state, acc.id).lastOpenedAt, '2026-01-01T00:00:00.000Z');
 });
+
+test('群聊12人上限内的成员在归一化后完整保留', () => {
+  const accounts = Array.from({ length: 12 }, (_, i) => ({ name: `号${i + 1}` }));
+  const draft = normalizeState({ accounts });
+  const memberIds = draft.accounts.map((account) => account.id);
+  const state = normalizeState({ accounts: draft.accounts, groups: [{ id: 'g1', name: '大群', memberIds }] });
+  assert.equal(state.groups.length, 1);
+  assert.equal(state.groups[0].memberIds.length, 12);
+});

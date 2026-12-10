@@ -31,7 +31,7 @@ function ensureSelectOption(select, value) {
   }
 }
 const MAX_GROUP_MEMBERS = 8;
-const MAX_CHAT_MEMBERS = 6;
+const MAX_CHAT_MEMBERS = 12;
 
 const state = {
   data: null,
@@ -1817,9 +1817,17 @@ function renderMemberPickerList() {
   const pool = mode === 'add' && group
     ? state.data.accounts.filter((account) => !group.memberIds.includes(account.id))
     : state.data.accounts;
+  const updateHint = () => {
+    const n = els.memberPickerList.querySelectorAll('input[type=checkbox]:checked').length;
+    const base = group ? group.memberIds.length : 0;
+    els.memberPickerSub.textContent = mode === 'create'
+      ? `勾选要拉进群的账号（至少 2 个，已选 ${n}/${MAX_CHAT_MEMBERS}）`
+      : `勾选要加入本群的账号（已有 ${base} 人，已选 ${n}，上限 ${MAX_CHAT_MEMBERS} 人）`;
+  };
   els.memberPickerList.replaceChildren(...pool.map((account) => {
-    const boundSkill = skillNameById(account.skillId) || '未绑定技能';
+    const boundSkill = skillNameById(account.skillId) || '未挂载技能';
     const checkbox = el('input', { type: 'checkbox', value: account.id });
+    checkbox.addEventListener('change', updateHint);
     return el('label', { class: 'group-member' },
       checkbox,
       buildAvatar(account),
@@ -1832,6 +1840,7 @@ function renderMemberPickerList() {
   if (!pool.length) {
     els.memberPickerList.append(el('div', { class: 'list-empty' }, '没有可添加的账号了。'));
   }
+  updateHint();
 }
 
 async function saveMemberPicker() {
@@ -1841,6 +1850,10 @@ async function saveMemberPicker() {
     if (mode === 'create') {
       if (checked.length < 2) {
         toast('error', '至少选择 2 个账号建群');
+        return;
+      }
+      if (checked.length > MAX_CHAT_MEMBERS) {
+        toast('error', `群聊最多 ${MAX_CHAT_MEMBERS} 人`);
         return;
       }
       const group = await api.createChatGroup({ name: els.groupNameInput.value.trim(), memberIds: checked });
@@ -1855,7 +1868,11 @@ async function saveMemberPicker() {
       closeModal(els.memberPickerModal);
       return;
     }
-    const memberIds = [...group.memberIds, ...checked.filter((id) => !group.memberIds.includes(id))].slice(0, 6);
+    if (group.memberIds.length + checked.length > MAX_CHAT_MEMBERS) {
+      toast('error', `群聊最多 ${MAX_CHAT_MEMBERS} 人，该群已有 ${group.memberIds.length} 人`);
+      return;
+    }
+    const memberIds = [...group.memberIds, ...checked.filter((id) => !group.memberIds.includes(id))].slice(0, MAX_CHAT_MEMBERS);
     const updated = await api.updateChatGroup({ id: group.id, memberIds });
     closeModal(els.memberPickerModal);
     await refresh();

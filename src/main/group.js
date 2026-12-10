@@ -1,6 +1,6 @@
 'use strict';
 
-const MAX_MEMBERS = 8;
+const MAX_MEMBERS = 12;
 const MAX_PROMPT = 4000;
 const DEFAULT_TIMEOUT_MS = 150 * 1000;
 const OPEN_TIMEOUT_MS = 30 * 1000;

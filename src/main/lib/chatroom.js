@@ -6,7 +6,7 @@ const MAX_TOPIC = 800;
 const MAX_ROLE = 2800;
 const MAX_USER_MESSAGE = 2000;
 const MAX_MESSAGE_TEXT = 1200;
-const MAX_MEMBERS = 6;
+const MAX_MEMBERS = 12;
 const MAX_ROUNDS = 5;
 
 function clamp(value, max) {

@@ -21,7 +21,7 @@ const {
   MEDIA_SKILL_TEMPLATES,
   buildRepoSearchUrl,
 } = require('./lib/skills');
-const { buildTurnPrompt } = require('./lib/chatroom');
+const { buildTurnPrompt, MAX_MEMBERS } = require('./lib/chatroom');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
@@ -200,7 +200,7 @@ function registerIpc(ctx) {
     if (ctx.state.groups.length >= 24) throw new Error('群聊数量已达上限');
     const name = String((payload && payload.name) || '').trim().slice(0, 40) || '群聊';
     const wanted = Array.isArray(payload && payload.memberIds) ? payload.memberIds : [];
-    const memberIds = [...new Set(wanted.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, 6);
+    const memberIds = [...new Set(wanted.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
     if (memberIds.length < 2) throw new Error('至少选择 2 个账号建群');
     const group = { id: randomUUID(), name, memberIds, createdAt: new Date().toISOString() };
     ctx.state.groups.push(group);
@@ -216,7 +216,7 @@ function registerIpc(ctx) {
       if (nextName) group.name = nextName;
     }
     if (payload && Array.isArray(payload.memberIds)) {
-      const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, 6);
+      const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
       if (memberIds.length < 2) throw new Error('群里至少保留 2 个成员');
       group.memberIds = memberIds;
     }

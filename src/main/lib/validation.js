@@ -159,7 +159,7 @@ function normalizeChatTeams(raw) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
       members.push({ id, skillId: text(member.skillId, 64) });
-      if (members.length >= 6) break;
+      if (members.length >= 12) break;
     }
     if (!members.length) continue;
     out.push({ name, members });
@@ -222,7 +222,7 @@ function normalizeState(raw) {
       if (!id || seen.has(id) || !ids.has(id)) continue;
       seen.add(id);
       memberIds.push(id);
-      if (memberIds.length >= 6) break;
+      if (memberIds.length >= 12) break;
     }
     if (memberIds.length < 2) continue;
     const group = {
