@@ -442,7 +442,9 @@ body.page-accounts #chat-section { display: none; }
 .acct-block-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; font-size: 11.5px; color: var(--faint); align-items: center; }
 .acct-block-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 136px; }
 .acct-block-actions .open-btn { justify-content: center; height: 36px; }
-.acct-block-actions .row2 { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.acct-block-actions .row2 { display: flex; gap: 2px; justify-content: flex-end; flex-wrap: wrap; }
+.quota-inline { display: inline-flex; align-items: center; gap: 6px; }
+.acct-block-meta .quota-bar { width: 64px; margin-right: 0; }
 
 .detail-wrap { flex: 1; overflow-y: auto; min-height: 0; }
 .detail-col { max-width: 640px; margin: 0 auto; padding: 26px 26px 30px; }

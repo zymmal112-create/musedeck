@@ -746,13 +746,13 @@ async function selectSingleConv(id) {
 
 function isolationText(account) {
   const mode = account.proxy && account.proxy.mode;
-  if (mode === 'system') return '跟随系统 · 与全部账号共用出口';
-  if (mode === 'direct') return '直连 · 共用本机出口';
+  if (mode === 'system') return '跟随系统 · 共用出口';
+  if (mode === 'direct') return '直连 · 共用出口';
   const duplicated = state.data.accounts.some((other) => other.id !== account.id
     && other.proxy.host === account.proxy.host
     && other.proxy.port === account.proxy.port
     && other.proxy.username === account.proxy.username);
-  return duplicated ? '独立代理 · 与其它账号共用同一代理' : '独立代理 · 出口独立';
+  return duplicated ? '共用同一代理' : '出口独立';
 }
 
 function accountBlock(account) {
@@ -761,40 +761,37 @@ function accountBlock(account) {
   const isSleeping = Boolean(runtime) && runtime.state === 'sleeping';
   const statusText = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
   const statusCls = isSleeping ? 'sleep' : isOpen ? 'open' : '';
+  const proxyAddr = ['http', 'https', 'socks5'].includes(account.proxy.mode)
+    ? `${account.proxy.host}:${account.proxy.port}`
+    : proxyShortLabel(account.proxy);
   const metaText = [
-    proxyLabel(account.proxy),
+    proxyAddr,
     isolationText(account),
     [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · '),
     skillNameById(account.skillId) ? `技能：${skillNameById(account.skillId)}` : '未绑定技能',
     `上次打开：${timeAgo(account.lastOpenedAt)}`,
   ];
+  const quota = quotaInfo(account.quota);
   const openBtn = el('button', { type: 'button', class: `btn small ${isOpen ? 'ghost' : 'primary'} open-btn` },
     icon(isOpen ? 'focus' : isSleeping ? 'moon' : 'play'), isOpen ? '聚焦会话' : isSleeping ? '唤醒账号' : '打开账号会话');
   openBtn.addEventListener('click', () => openAccount(account));
   const actions = el('div', { class: 'acct-block-actions' }, openBtn);
   if (isOpen) {
-    const row2 = el('div', { class: 'row2' });
-    const relayBtn = el('button', { type: 'button', class: 'btn small ghost', title: '把当前页面接到其它账号' }, '页面接力');
-    relayBtn.addEventListener('click', () => openRelay(account));
-    const refreshBtn = el('button', { type: 'button', class: 'btn small ghost' }, '刷新额度');
-    refreshBtn.addEventListener('click', (event) => refreshQuota(account, event.currentTarget));
-    const sleepBtn = el('button', { type: 'button', class: 'btn small ghost' }, '休眠');
-    sleepBtn.addEventListener('click', async () => {
-      try {
-        const result = await api.sleepAccount(account.id);
-        if (result.slept) toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
-      } catch (err) {
-        toast('error', err.message);
-      }
-    });
-    const relayBestBtn = el('button', { type: 'button', class: 'btn small ghost' }, '择优接力');
-    relayBestBtn.addEventListener('click', () => relayBest(account));
-    row2.append(relayBtn, refreshBtn, sleepBtn, relayBestBtn);
+    const row2 = el('div', { class: 'row2' },
+      iconButton('link', '页面接力', () => openRelay(account)),
+      iconButton('refresh', '刷新额度', (event) => refreshQuota(account, event.currentTarget)),
+      iconButton('moon', '休眠当前', async () => {
+        try {
+          const result = await api.sleepAccount(account.id);
+          if (result.slept) toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
+        } catch (err) {
+          toast('error', err.message);
+        }
+      }),
+      iconButton('forward', '择优接力', () => relayBest(account)),
+    );
     actions.append(row2);
   }
-  const chatBtn = el('button', { type: 'button', class: 'btn small ghost' }, '单独聊天');
-  chatBtn.addEventListener('click', () => selectSingleConv(account.id));
-  actions.append(chatBtn);
   const editBtn = iconButton('edit', '编辑账号', () => openAccountModal(account));
   const deleteBtn = iconButton('trash', '删除账号', () => removeAccount(account), 'danger');
   const editRow = el('div', { class: 'row2' }, editBtn, deleteBtn);
@@ -808,7 +805,11 @@ function accountBlock(account) {
       el('div', { class: 'acct-block-note' }, account.note || '未填写备注'),
       el('div', { class: 'acct-block-meta' },
         ...metaText.map((text) => el('span', {}, text)),
-        quotaMetaRow(account.quota),
+        quota && typeof quota.percent === 'number'
+          ? el('span', { class: 'quota-inline' },
+            el('span', { class: 'quota-bar' }, el('i', { style: `width:${Math.max(0, Math.min(100, 100 - quota.percent))}%` })),
+            el('span', {}, `已用 ${formatPercent(quota.percent)}%`))
+          : (quota ? el('span', {}, quota.text) : null),
       ),
     ),
     actions,
@@ -948,40 +949,6 @@ function quotaInfo(quota) {
 
 function formatPercent(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
-}
-
-function skillMetaRow(account) {
-  const name = skillNameById(account.skillId);
-  if (!name) return null;
-  return el('div', { class: 'meta-row skill' },
-    icon('spark'),
-    el('span', {}, `技能：${name}`),
-  );
-}
-
-function tzMetaRow(account) {
-  const timezone = account.timezone || '';
-  const locale = account.locale || '';
-  if (!timezone && !locale) return null;
-  const text = [timezone, locale].filter(Boolean).join(' · ');
-  return el('div', { class: 'meta-row tz' },
-    icon('clock'),
-    el('span', {}, `时区/语言：${text}`),
-  );
-}
-
-function quotaMetaRow(quota) {  const info = quotaInfo(quota);
-  if (!info) return null;
-  const row = el('div', { class: `meta-row quota-row ${info.tone}` },
-    icon('spark'),
-    el('span', { class: 'quota-text' }, info.text),
-  );
-  if (typeof info.percent === 'number') {
-    row.append(el('span', { class: 'quota-bar' }, el('i', { style: `width:${Math.max(2, Math.min(100, info.percent))}%` })));
-  }
-  const details = [quota.plan, quota.label, quota.checkedAt ? `更新于 ${timeAgo(quota.checkedAt)}` : ''].filter(Boolean);
-  if (details.length) row.title = details.join(' · ');
-  return row;
 }
 
 async function refreshQuota(account, button) {
