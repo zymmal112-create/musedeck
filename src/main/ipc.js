@@ -12,6 +12,7 @@ const {
   serializeSkillMarkdown,
   exampleSkills,
   composeSkillPrompt,
+  renderSkillContent,
   clampPrompt,
   MAX_SKILLS,
   MAX_ONLINE_SKILL_BYTES,
@@ -372,7 +373,15 @@ function registerIpc(ctx) {
     // roleKey is a skill id chosen in the UI; empty means the account's
     // bound default skill. Roles come from the user's own skill library.
     const chosenSkill = payload && payload.roleKey ? skillById(payload.roleKey) : null;
-    const skill = chosenSkill || skillById(account.skillId);
+    const baseSkill = chosenSkill || skillById(account.skillId);
+    const skill = baseSkill ? {
+      ...baseSkill,
+      content: renderSkillContent(baseSkill.content, {
+        topic: payload.topic || payload.userMessage || '',
+        account: account.name,
+        date: new Date().toISOString().slice(0, 10),
+      }),
+    } : null;
     const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
     const prompt = buildTurnPrompt({
       mode: payload.mode,
@@ -541,7 +550,8 @@ function registerIpc(ctx) {
   });
 
   handle('skill:online-import', async (payload) => {
-    if (ctx.state.skills.length >= MAX_SKILLS) throw new Error(`技能数量已达上限（${MAX_SKILLS} 个）`);
+    const previewOnly = Boolean(payload && typeof payload === 'object' && payload.preview === true);
+    if (!previewOnly && ctx.state.skills.length >= MAX_SKILLS) throw new Error(`技能数量已达上限（${MAX_SKILLS} 个）`);
     const target = typeof payload === 'string' ? payload.trim() : String((payload && payload.downloadUrl) || '').trim();
     if (!isAllowedSkillUrl(target)) throw new Error('只允许从 GitHub 导入技能');
     const res = await fetch(target, {
@@ -561,6 +571,23 @@ function registerIpc(ctx) {
     }
     const skill = parseSkillMarkdown(fileName, text);
     if (!skill.content.trim()) throw new Error('文件里没有可用的技能指令');
+    skill.source = target;
+    if (previewOnly) return { preview: skill };
+    const existingIndex = ctx.state.skills.findIndex((entry) => entry.source && entry.source === target);
+    if (existingIndex >= 0) {
+      const current = ctx.state.skills[existingIndex];
+      const updated = normalizeSkill({
+        ...current,
+        name: skill.name,
+        description: skill.description,
+        content: skill.content,
+        source: target,
+        updatedAt: new Date().toISOString(),
+      });
+      ctx.state.skills[existingIndex] = updated;
+      persist('skill-online-updated');
+      return { ...updated, updated: true };
+    }
     if (ctx.state.skills.some((entry) => entry.name === skill.name)) {
       skill.name = `${skill.name} (${ctx.state.skills.length + 1})`.slice(0, 40);
     }

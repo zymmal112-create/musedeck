@@ -56,7 +56,7 @@ test('群聊提示词包含最新消息，超长记录保留尾部', () => {
   assert.ok(prompt.length <= MAX_TURN_PROMPT);
 });
 
-test('协作流水线按位置给出不同指令，角色来自所选技能', () => {
+test('协作流水线使用通用衔接指令，职责由所选技能决定', () => {
   const base = {
     mode: 'collab',
     topic: '写一份产品发布文案',
@@ -64,19 +64,16 @@ test('协作流水线按位置给出不同指令，角色来自所选技能', ()
     skill: { name: '策划技能', content: '你负责制定方案大纲。' },
     transcript: [{ role: 'member', name: '上一位', text: '已完成的大纲要点' }],
   };
-  const first = buildTurnPrompt({ ...base, round: 1, rounds: 4 });
-  assert.ok(first.includes('协作流水线'));
-  assert.ok(first.includes('第 1 / 4 位'));
-  assert.ok(first.includes('策划技能'));
-  assert.ok(first.includes('你负责制定方案大纲'));
-  assert.ok(first.includes('整体方案大纲'));
-  const middle = buildTurnPrompt({ ...base, round: 2, rounds: 4 });
-  assert.ok(middle.includes('完成你负责的这一段'));
-  assert.ok(middle.includes('已完成的大纲要点'));
-  const last = buildTurnPrompt({ ...base, round: 4, rounds: 4, skill: { name: '总结技能', content: '你负责总结定稿。' } });
-  assert.ok(last.includes('最终整合'));
-  assert.ok(last.includes('总结技能'));
-  assert.ok(last.length <= MAX_TURN_PROMPT);
+  for (const round of [1, 2, 4]) {
+    const prompt = buildTurnPrompt({ ...base, round, rounds: 4 });
+    assert.ok(prompt.includes('协作流水线'));
+    assert.ok(prompt.includes('认真衔接并推进任务'));
+    assert.ok(prompt.includes('策划技能'));
+    assert.ok(prompt.includes('你负责制定方案大纲'));
+    assert.ok(prompt.includes('已完成的大纲要点'));
+    assert.ok(!prompt.includes('第 1 / 4 位'));
+    assert.ok(prompt.length <= MAX_TURN_PROMPT);
+  }
 });
 
 test('轮次估算按人数乘以轮数', () => {

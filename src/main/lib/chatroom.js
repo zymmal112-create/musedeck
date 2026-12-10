@@ -49,14 +49,11 @@ function buildTurnPrompt({
   const roleText = clamp(skill && skill.content, MAX_ROLE);
   const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
   const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
-  const posNow = Math.max(1, Math.min(MAX_MEMBERS, Number(round) || 1));
-  const posTotal = Math.max(posNow, Math.min(MAX_MEMBERS, Number(rounds) || 1));
   const header = safeMode === 'collab'
     ? [
-      '你正在参加一个多账号协作流水线，按顺序与其它成员接力完成同一项任务，各司其职、不要重复别人已完成的部分。',
+      '你正在参加一个多账号协作流水线，按顺序与其它成员接力完成同一项任务。',
       `任务主题：${clamp(topic, MAX_TOPIC) || '（未填写）'}`,
-      `你的位置：第 ${posNow} / ${posTotal} 位成员`,
-      `你的身份：${name}${skillName ? `（角色/技能：${skillName}）` : ''}`,
+      `你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`,
     ].join('\n')
     : safeMode === 'roundtable'
       ? [
@@ -67,13 +64,7 @@ function buildTurnPrompt({
       ].join('\n')
       : `你正在参加一个多账号群聊。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`;
   const instruction = safeMode === 'collab'
-    ? (posTotal <= 1
-      ? '请直接完成任务并给出可用成果，控制在 400 字以内。'
-      : posNow <= 1
-        ? '请先给出整体方案大纲：目标、结构和后续成员要完成的部分，控制在 400 字以内，不要直接写完全部细节。'
-        : posNow >= posTotal
-          ? '请阅读前面成员的全部成果，做最终整合：修正矛盾、补上缺口，给出可直接使用的定稿要点，控制在 400 字以内。'
-          : '请基于前面成员的成果，完成你负责的这一段具体内容，与已有部分衔接但不要重复，控制在 400 字以内。')
+    ? '请阅读前面成员已完成的内容，认真衔接并推进任务：不要重复已有部分，缺口处补上自己的判断，按你的技能职责完成本次内容，控制在 400 字以内。'
     : safeMode === 'roundtable'
       ? (roundNow <= 1
         ? '请直接给出你的观点，控制在 300 字以内，不要复述议题。'

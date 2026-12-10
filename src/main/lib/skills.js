@@ -69,6 +69,7 @@ function normalizeSkill(input, { now = new Date().toISOString(), fallbackName = 
     name: clampText(raw.name, MAX_SKILL_NAME) || fallbackName,
     description: clampText(raw.description, MAX_SKILL_DESC),
     content: normalizeContent(raw.content),
+    source: typeof raw.source === 'string' ? raw.source.trim().slice(0, 512) : '',
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt.slice(0, 40) : now,
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt.slice(0, 40) : now,
   };

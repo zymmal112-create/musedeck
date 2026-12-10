@@ -1334,8 +1334,8 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 .group-member {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
+  gap: 6px;
+  padding: 7px 8px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--input);
@@ -1771,14 +1771,40 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 }
 .chat-members .group-member { width: 100%; }
 .chat-role-select {
-  width: 104px;
+  width: 82px;
   flex-shrink: 0;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 4px;
   border-radius: 8px;
   font-size: 10.5px;
 }
 .chat-cost-line { margin: 0; }
+.chat-teams { display: flex; flex-direction: column; gap: 8px; }
+.chat-teams .field { margin-bottom: 0; }
+.chat-teams-row { display: flex; gap: 6px; align-items: center; }
+.chat-teams-row input { flex: 1; min-width: 0; height: 32px; }
+.chat-order-badge {
+  min-width: 14px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.chat-reorder { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+.chat-reorder button {
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-reorder button:disabled { opacity: 0.35; cursor: default; }
 .chat-room { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 16px 18px; }
 .chat-room-head {
   display: flex;
@@ -1925,6 +1951,20 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
   border-top: 1px solid var(--line);
 }
 .skill-online-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.skill-search { height: 32px; margin-bottom: 8px; }
+.skill-online-preview {
+  margin: 0;
+  max-height: 190px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 10.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .skill-online .field { margin-bottom: 0; }
 .skill-online .field input { height: 30px; font-size: 11px; }
 .skill-online #btn-skill-online-list { align-self: flex-start; }

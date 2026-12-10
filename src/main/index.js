@@ -764,6 +764,7 @@ async function runSmoke() {
         onlineSource: document.getElementById('skill-online-source') ? document.getElementById('skill-online-source').value : '',
         onlineButton: Boolean(document.getElementById('btn-skill-online-list')),
         onlinePresets: document.querySelectorAll('[data-online-preset]').length,
+        hasSearch: Boolean(document.getElementById('skill-search')),
       };
     })()`, true);
     const skillImage = await win.webContents.capturePage();
@@ -810,6 +811,8 @@ async function runSmoke() {
         selected: Array.from(members).filter((input) => input.checked).length,
         modes: document.querySelectorAll('#chat-modes button').length,
         roleSelects: document.querySelectorAll('#chat-members .chat-role-select').length,
+        teamSelect: Boolean(document.getElementById('chat-team-select')),
+        orderBadges: document.querySelectorAll('#chat-members .chat-order-badge').length,
         cost: cost ? cost.textContent : '',
       };
     })()`, true);

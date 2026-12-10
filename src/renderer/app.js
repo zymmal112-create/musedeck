@@ -55,6 +55,7 @@ const state = {
   groupProgress: {},
   skillEditingId: null,
   skillBusy: false,
+  skillQuery: '',
   networkAudit: null,
   networkBusy: false,
   networkMatchBusy: false,
@@ -244,6 +245,12 @@ const els = {
   skillOnlineStatus: $('#skill-online-status'),
   skillOnlineList: $('#skill-online-list'),
   skillOnlineBtn: $('#btn-skill-online-list'),
+  skillOnlinePreview: $('#skill-online-preview'),
+  skillSearch: $('#skill-search'),
+  chatTeamSelect: $('#chat-team-select'),
+  chatTeamName: $('#chat-team-name'),
+  chatTeamSave: $('#btn-chat-team-save'),
+  chatTeamDelete: $('#btn-chat-team-delete'),
 
   networkModal: $('#network-modal'),
   networkAuditBtn: $('#btn-network-audit'),
@@ -1000,11 +1007,16 @@ function openSkillModal() {
 }
 
 function renderSkillList() {
-  const skills = (state.data && state.data.skills) || [];
-  els.skillCount.textContent = String(skills.length);
-  els.navSkillCount.textContent = String(skills.length);
+  const allSkills = (state.data && state.data.skills) || [];
+  els.skillCount.textContent = String(allSkills.length);
+  els.navSkillCount.textContent = String(allSkills.length);
+  const query = String(state.skillQuery || '').trim().toLowerCase();
+  const skills = query
+    ? allSkills.filter((skill) => `${skill.name} ${skill.description || ''}`.toLowerCase().includes(query))
+    : allSkills;
   if (!skills.length) {
-    els.skillList.replaceChildren(el('div', { class: 'skill-empty' }, '还没有技能，点“载入示例”快速开始。'));
+    els.skillList.replaceChildren(el('div', { class: 'skill-empty' },
+      query ? `没有匹配「${state.skillQuery}」的技能。` : '还没有技能，点“载入示例”快速开始。'));
     return;
   }
   const items = skills.map((skill) => {
@@ -1190,6 +1202,22 @@ function renderOnlineSkills() {
         enterBtn,
       );
     }
+    const previewBtn = el('button', { type: 'button', class: 'btn small text' }, '预览');
+    previewBtn.addEventListener('click', async () => {
+      previewBtn.disabled = true;
+      try {
+        const res = await api.importOnlineSkill({ downloadUrl: item.downloadUrl, preview: true });
+        const sk = res && res.preview;
+        if (sk) {
+          els.skillOnlinePreview.hidden = false;
+          els.skillOnlinePreview.textContent = [sk.name, sk.description, '', sk.content].filter(Boolean).join('\n').slice(0, 4000);
+        }
+      } catch (err) {
+        toast('error', err.message);
+      } finally {
+        previewBtn.disabled = false;
+      }
+    });
     const importBtn = el('button', { type: 'button', class: 'btn small ghost' }, '导入');
     importBtn.addEventListener('click', async () => {
       importBtn.disabled = true;
@@ -1203,7 +1231,7 @@ function renderOnlineSkills() {
           renderSkillList();
           fillSkillEditor(found || skill);
         }
-        toast('success', `已导入技能「${skill.name}」`);
+        toast('success', skill.updated ? `已更新技能「${skill.name}」` : `已导入技能「${skill.name}」`);
       } catch (err) {
         toast('error', err.message);
         importBtn.disabled = false;
@@ -1215,6 +1243,7 @@ function renderOnlineSkills() {
         el('strong', {}, item.name || item.path),
         el('span', {}, item.path || ''),
       ),
+      previewBtn,
       importBtn,
     );
   });
@@ -1547,6 +1576,89 @@ function chatMembers() {
     .filter(Boolean);
 }
 
+function moveChatMember(id, dir) {
+  const arr = [...state.chat.members];
+  const index = arr.indexOf(id);
+  const target = index + dir;
+  if (index < 0 || target < 0 || target >= arr.length) return;
+  [arr[index], arr[target]] = [arr[target], arr[index]];
+  state.chat.members = new Set(arr);
+  renderChatMembers();
+}
+
+function chatTeams() {
+  return (state.data && state.data.settings && state.data.settings.chatTeams) || [];
+}
+
+function renderChatTeams() {
+  if (!els.chatTeamSelect) return;
+  const teams = chatTeams();
+  const current = els.chatTeamSelect.value;
+  els.chatTeamSelect.replaceChildren(
+    el('option', { value: '' }, '不使用小组'),
+    ...teams.map((team) => el('option', { value: team.name }, team.name)),
+  );
+  els.chatTeamSelect.value = teams.some((team) => team.name === current) ? current : '';
+  els.chatTeamDelete.hidden = !els.chatTeamSelect.value;
+}
+
+function applyChatTeam(name) {
+  const team = chatTeams().find((entry) => entry.name === name);
+  if (!team) return;
+  const ids = team.members
+    .map((member) => member.id)
+    .filter((id) => state.data.accounts.some((account) => account.id === id));
+  if (ids.length < 2) {
+    toast('error', '该小组成员不足，账号可能已被删除');
+    return;
+  }
+  state.chat.members = new Set(ids);
+  state.chat.roles = {};
+  for (const member of team.members) {
+    if (member.skillId) state.chat.roles[member.id] = member.skillId;
+  }
+  state.chat.membersSeeded = true;
+  renderChatMembers();
+}
+
+async function saveChatTeam() {
+  const members = chatMembers();
+  if (members.length < 2) {
+    toast('error', '至少选择 2 个账号再保存小组');
+    return;
+  }
+  const name = els.chatTeamName.value.trim() || `小组${chatTeams().length + 1}`;
+  const team = {
+    name,
+    members: members.map((account) => ({ id: account.id, skillId: state.chat.roles[account.id] || '' })),
+  };
+  const teams = [...chatTeams().filter((entry) => entry.name !== name), team].slice(0, 12);
+  try {
+    await api.updateSettings({ chatTeams: teams });
+    await refresh();
+    els.chatTeamName.value = '';
+    renderChatTeams();
+    els.chatTeamSelect.value = name;
+    els.chatTeamDelete.hidden = false;
+    toast('success', `已保存小组「${name}」，下次一键套用`);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function deleteChatTeam() {
+  const name = els.chatTeamSelect.value;
+  if (!name) return;
+  try {
+    await api.updateSettings({ chatTeams: chatTeams().filter((entry) => entry.name !== name) });
+    await refresh();
+    renderChatTeams();
+    toast('success', `已删除小组「${name}」`);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
 function renderChatMembers() {
   const accounts = state.data.accounts;
   const selected = new Set([...state.chat.members].filter((id) => accounts.some((account) => account.id === id)));
@@ -1556,11 +1668,15 @@ function renderChatMembers() {
     state.chat.membersSeeded = true;
   }
   state.chat.members = selected;
+  const orderedIds = [...selected];
   els.chatMembers.replaceChildren(...accounts.map((account) => {
     const status = workspaceAccount(account);
-    const role = skillNameById(account.skillId);
+    const effectiveSkillId = state.chat.roles[account.id] || account.skillId;
+    const effectiveName = skillNameById(effectiveSkillId) || '';
+    const orderIndex = orderedIds.indexOf(account.id);
+    const isSelected = orderIndex >= 0;
     const checkbox = el('input', { type: 'checkbox', value: account.id });
-    checkbox.checked = selected.has(account.id);
+    checkbox.checked = isSelected;
     checkbox.disabled = state.chat.busy;
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) {
@@ -1573,7 +1689,7 @@ function renderChatMembers() {
       } else {
         selected.delete(account.id);
       }
-      updateChatCost();
+      renderChatMembers();
     });
     const roleSelect = el('select', { class: 'chat-role-select', 'aria-label': '协作角色（技能）' },
       ...chatRoleOptions().map((option) => el('option', { value: option.value }, option.label)),
@@ -1582,15 +1698,29 @@ function renderChatMembers() {
     roleSelect.disabled = state.chat.busy;
     roleSelect.addEventListener('change', () => {
       state.chat.roles[account.id] = roleSelect.value;
+      renderChatMembers();
     });
+    const upBtn = el('button', { type: 'button', title: '提前一位', 'aria-label': '提前一位' }, '↑');
+    const downBtn = el('button', { type: 'button', title: '延后一位', 'aria-label': '延后一位' }, '↓');
+    upBtn.disabled = state.chat.busy || !isSelected || orderIndex <= 0;
+    downBtn.disabled = state.chat.busy || !isSelected || orderIndex >= orderedIds.length - 1;
+    const move = (dir) => (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      moveChatMember(account.id, dir);
+    };
+    upBtn.addEventListener('click', move(-1));
+    downBtn.addEventListener('click', move(1));
     return el('label', { class: 'group-member' },
       checkbox,
+      el('span', { class: 'chat-order-badge' }, isSelected ? String(orderIndex + 1) : ''),
       buildAvatar(account),
       el('span', { class: 'group-member-copy' },
         el('strong', {}, account.name),
-        el('small', { class: status.cls }, `${status.text}${role ? ` · ${role}` : ''}`),
+        el('small', { class: status.cls }, `${status.text}${effectiveName ? ` · ${effectiveName}` : ''}`),
       ),
       roleSelect,
+      el('span', { class: 'chat-reorder' }, upBtn, downBtn),
     );
   }));
   updateChatCost();
@@ -1693,6 +1823,7 @@ function openChatModal() {
     return;
   }
   renderChatMembers();
+  renderChatTeams();
   setChatMode(state.chat.mode);
   renderChatMessages();
   renderChatRoom();
@@ -2681,6 +2812,16 @@ function bindEvents() {
   });
   els.chatRounds.addEventListener('change', updateChatCost);
   els.chatStart.addEventListener('click', startChat);
+  els.chatTeamSelect.addEventListener('change', () => {
+    els.chatTeamDelete.hidden = !els.chatTeamSelect.value;
+    if (els.chatTeamSelect.value) applyChatTeam(els.chatTeamSelect.value);
+  });
+  els.chatTeamSave.addEventListener('click', saveChatTeam);
+  els.chatTeamDelete.addEventListener('click', deleteChatTeam);
+  els.skillSearch.addEventListener('input', () => {
+    state.skillQuery = els.skillSearch.value;
+    renderSkillList();
+  });
   els.chatStop.addEventListener('click', stopChat);
   els.chatSend.addEventListener('click', sendChatMessage);
   els.chatCopy.addEventListener('click', copyChat);

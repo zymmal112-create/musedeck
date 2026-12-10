@@ -29,6 +29,14 @@ test('技能会去掉控制字符并限制长度', () => {
   assert.ok(skill.id);
 });
 
+test('技能来源字段会被保留并截断', () => {
+  const source = `https://raw.githubusercontent.com/o/r/main/${'a'.repeat(600)}.md`;
+  const skill = normalizeSkill({ name: 'A', content: 'x', source });
+  assert.equal(skill.source.length, 512);
+  assert.ok(skill.source.startsWith('https://raw.githubusercontent.com/'));
+  assert.equal(normalizeSkill({ name: 'B', content: 'y' }).source, '');
+});
+
 test('技能变量会被替换，未知变量保持原样', () => {
   const text = renderSkillContent('主题：{{topic}} / {{ account }} / {{date}} / {{unknown}}', {
     topic: '开场钩子',
