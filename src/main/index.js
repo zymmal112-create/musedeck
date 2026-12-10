@@ -244,19 +244,22 @@ function normalizeWithSecrets(raw) {
     if (!proxy || !proxy.passwordEnc) continue;
     try {
       proxy.password = safeStorage.decryptString(Buffer.from(String(proxy.passwordEnc), 'base64'));
+      delete proxy.passwordEnc;
     } catch (err) {
+      // Keep passwordEnc: deleting it would make the next save destroy the
+      // only copy of the ciphertext when decryption fails (e.g. the value
+      // was encrypted under a different app key).
       if (logger) logger.warn('代理密码解密失败，需要重新填写', { error: err.message });
     }
-    delete proxy.passwordEnc;
   }
   const pool = input.settings && input.settings.proxyPool;
   if (pool && pool.passwordEnc) {
     try {
       pool.password = safeStorage.decryptString(Buffer.from(String(pool.passwordEnc), 'base64'));
+      delete pool.passwordEnc;
     } catch (err) {
       if (logger) logger.warn('代理池密码解密失败，需要重新填写', { error: err.message });
     }
-    delete pool.passwordEnc;
   }
   return normalizeState(input);
 }
