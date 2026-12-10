@@ -724,7 +724,12 @@ async function selectSingleConv(id) {
   }
   saveCurrentConvMessages();
   state.singleStarted[id] = true;
-  if (state.chat.singleId === id && state.activeConv && state.activeConv.kind === 'single') return;
+  if (state.chat.singleId === id && state.activeConv && state.activeConv.kind === 'single') {
+    showPane('single');
+    setUiPage('chats');
+    renderChatRoom();
+    return;
+  }
   state.chat.runId += 1;
   state.chat.busy = false;
   state.chat.stopped = false;
@@ -1561,10 +1566,15 @@ async function applyAllMatches() {
 /* ---------------- chat ---------------- */
 
 function chatMembers() {
+  const accounts = (state.data && state.data.accounts) || [];
+  if (state.chat.singleId) {
+    const account = accounts.find((entry) => entry.id === state.chat.singleId);
+    return account ? [account] : [];
+  }
   const group = currentGroup();
   if (!group) return [];
   return group.memberIds
-    .map((id) => state.data.accounts.find((account) => account.id === id))
+    .map((id) => accounts.find((account) => account.id === id))
     .filter(Boolean);
 }
 
@@ -1683,7 +1693,7 @@ function renderChatRoom() {
   els.chatInput.disabled = chat.busy;
   els.chatCopy.disabled = !chat.messages.some((message) => message.role === 'user' || message.role === 'member');
   els.chatClear.disabled = chat.busy;
-  els.chatRoomTitle.textContent = chat.topic || '群聊';
+  els.chatRoomTitle.textContent = chat.topic || (state.chat.singleId ? '单独会话' : '群聊');
   els.chatStatus.textContent = chat.status || '';
   updateChatCost();
 }
@@ -1913,7 +1923,7 @@ async function copyChat() {
   if (!text) return;
   try {
     await api.copyText(text);
-    toast('success', '已复制群聊记录');
+    toast('success', '已复制聊天记录');
   } catch (err) {
     toast('error', err.message);
   }

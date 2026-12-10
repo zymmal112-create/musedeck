@@ -820,6 +820,7 @@ async function runSmoke() {
       title: document.getElementById('chat-room-title') ? document.getElementById('chat-room-title').textContent : '',
       composerVisible: Boolean(document.getElementById('chat-composer') && !document.getElementById('chat-composer').hidden),
       groupRows: document.querySelectorAll('#conv-list .group-ava').length,
+      members: typeof chatMembers === 'function' ? chatMembers().length : -1,
     }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('group-more').click()`, true);
     await delay(500);
@@ -837,6 +838,8 @@ async function runSmoke() {
       visible: Boolean(document.getElementById('pane-group') && document.getElementById('pane-group').offsetParent),
       title: document.getElementById('chat-room-title') ? document.getElementById('chat-room-title').textContent : '',
       placeholder: document.getElementById('chat-input').placeholder,
+      members: typeof chatMembers === 'function' ? chatMembers().length : -1,
+      memberNames: typeof chatMembers === 'function' ? chatMembers().map((account) => account.name).join(',') : '',
     }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('info-close').click()`, true);
     await delay(240);
