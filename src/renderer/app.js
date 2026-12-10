@@ -61,6 +61,7 @@ const state = {
   networkMatchBusy: false,
   activeConv: null,
   groupMessages: {},
+  singleStarted: {},
   detailId: null,
   picker: null,
   chat: {
@@ -613,6 +614,7 @@ function renderConvList() {
     chatRows.push(row);
   }
   for (const account of state.data.accounts) {
+    if (!state.singleStarted[account.id]) continue;
     if (query && !`${account.name} ${account.note || ''}`.toLowerCase().includes(query)) continue;
     const preview = lastConvPreview(`s:${account.id}`);
     const selected = state.activeConv && state.activeConv.kind === 'single' && state.activeConv.id === account.id;
@@ -630,7 +632,7 @@ function renderConvList() {
   }
   els.convList.replaceChildren(...(chatRows.length
     ? chatRows
-    : [el('div', { class: 'list-empty' }, '还没有聊天。点「+」新建群聊，或点上方账号开始单独会话。')]));
+    : [el('div', { class: 'list-empty' }, '还没有聊天。点「+」新建群聊，或在账号块里点「单独聊天」。')]));
 }
 
 function showPane(kind) {
@@ -697,7 +699,7 @@ function selectGroupConv(id) {
   showPane('group');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.infoGroupName.textContent = group.name;
-  els.chatRoomSub.textContent = `${group.memberIds.length} 人 · 每人用自己绑定的技能`;
+  els.chatRoomSub.textContent = `${group.memberIds.length} 人`;
   els.chatInput.placeholder = '发送给群里所有人…';
   renderMemberGrid();
   renderChatMessages();
@@ -705,10 +707,14 @@ function selectGroupConv(id) {
   renderConvList();
 }
 
-function selectSingleConv(id) {
+async function selectSingleConv(id) {
   const account = state.data.accounts.find((entry) => entry.id === id);
   if (!account) return;
+  if (state.workspace && state.workspace.activeId) {
+    await backToDashboard();
+  }
   saveCurrentConvMessages();
+  state.singleStarted[id] = true;
   if (state.chat.singleId === id && state.activeConv && state.activeConv.kind === 'single') return;
   state.chat.runId += 1;
   state.chat.busy = false;
@@ -721,7 +727,7 @@ function selectSingleConv(id) {
   state.activeConv = { kind: 'single', id };
   showPane('single');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
-  els.chatRoomSub.textContent = `${skillNameById(account.skillId) || '未绑定技能'} · ${proxyLabel(account.proxy)}`;
+  els.chatRoomSub.textContent = skillNameById(account.skillId) || '未绑定技能';
   els.chatInput.placeholder = '发送消息…';
   renderChatMessages();
   renderChatRoom();
@@ -776,6 +782,9 @@ function accountBlock(account) {
     row2.append(relayBtn, refreshBtn, sleepBtn, relayBestBtn);
     actions.append(row2);
   }
+  const chatBtn = el('button', { type: 'button', class: 'btn small ghost' }, '单独聊天');
+  chatBtn.addEventListener('click', () => selectSingleConv(account.id));
+  actions.append(chatBtn);
   const editBtn = iconButton('edit', '编辑账号', () => openAccountModal(account));
   const deleteBtn = iconButton('trash', '删除账号', () => removeAccount(account), 'danger');
   const editRow = el('div', { class: 'row2' }, editBtn, deleteBtn);
@@ -1604,15 +1613,14 @@ function renderMemberPickerList() {
     ? state.data.accounts.filter((account) => !group.memberIds.includes(account.id))
     : state.data.accounts;
   els.memberPickerList.replaceChildren(...pool.map((account) => {
-    const status = workspaceAccount(account);
-    const boundSkill = skillNameById(account.skillId) || '';
+    const boundSkill = skillNameById(account.skillId) || '未绑定技能';
     const checkbox = el('input', { type: 'checkbox', value: account.id });
     return el('label', { class: 'group-member' },
       checkbox,
       buildAvatar(account),
       el('span', { class: 'group-member-copy' },
         el('strong', {}, account.name),
-        el('small', { class: status.cls }, `${status.text}${boundSkill ? ` · ${boundSkill}` : ''}`),
+        el('small', {}, boundSkill),
       ),
     );
   }));

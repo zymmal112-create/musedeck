@@ -73,7 +73,7 @@
           </label>
           <button type="button" class="plus-btn" id="btn-new-group" title="新建群聊">+</button>
         </div>
-        <div class="list-section-head"><span>账号</span><span id="sec-acct-count"></span></div>
+        <div class="list-section-head"><span>账号 <span id="sec-acct-count"></span></span><button type="button" class="plus-btn" id="btn-add" title="添加账号">+</button></div>
         <div class="chips" id="filters">
           <button type="button" class="chip active" data-filter="all">全部 <em id="count-all">0</em></button>
           <button type="button" class="chip" data-filter="open">运行中 <em id="count-open">0</em></button>
@@ -85,9 +85,6 @@
         <div class="list-section-head"><span>聊天</span></div>
         <div class="conv-list" id="conv-list" aria-live="polite"></div>
         <div class="list-foot">
-          <button type="button" class="btn primary list-add-btn" id="btn-add">
-            <svg class="icon"><use href="#i-plus"/></svg>添加账号
-          </button>
           <div class="list-foot-row">
             <span class="list-foot-stats" id="list-foot-stats"></span>
             <span class="list-foot-actions">
