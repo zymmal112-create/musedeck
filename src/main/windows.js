@@ -1073,7 +1073,28 @@ class AccountWindows {
     return null;
   }
 
+  #flushSessionStorage(ses) {
+    if (!ses) return;
+    try {
+      if (typeof ses.flushStorageData === 'function') {
+        const result = ses.flushStorageData();
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      }
+    } catch {
+      // older Electron builds may not expose this
+    }
+    try {
+      if (ses.cookies && typeof ses.cookies.flush === 'function') {
+        const result = ses.cookies.flush();
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      }
+    } catch {
+      // best effort
+    }
+  }
+
   #destroyView(entry) {
+    this.#flushSessionStorage(entry.session);
     try {
       if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(entry.view);
     } catch {
@@ -1100,6 +1121,7 @@ class AccountWindows {
       if (entry.kind === 'view') {
         this.#destroyView(entry);
       } else if (entry.win && !entry.win.isDestroyed()) {
+        this.#flushSessionStorage(entry.session);
         entry.win.destroy();
       }
     }
