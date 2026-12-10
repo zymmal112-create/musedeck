@@ -76,6 +76,7 @@
           </label>
           <button type="button" class="plus-btn" id="btn-new-group" title="新建群聊">+</button>
         </div>
+        <div class="list-section-head"><span>账号</span><span id="sec-acct-count"></span></div>
         <div class="chips" id="filters">
           <button type="button" class="chip active" data-filter="all">全部 <em id="count-all">0</em></button>
           <button type="button" class="chip" data-filter="open">运行中 <em id="count-open">0</em></button>
@@ -83,6 +84,8 @@
           <button type="button" class="chip" data-filter="sleep" id="chip-sleep" hidden>休眠 <em id="count-sleep">0</em></button>
           <button type="button" class="chip" data-filter="proxy">独立代理 <em id="count-proxy">0</em></button>
         </div>
+        <div class="acct-list" id="acct-list"></div>
+        <div class="list-section-head"><span>聊天</span></div>
         <div class="conv-list" id="conv-list" aria-live="polite"></div>
         <div class="list-foot">
           <button type="button" class="btn primary list-add-btn" id="btn-add">

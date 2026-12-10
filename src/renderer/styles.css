@@ -213,6 +213,13 @@ body {
 .plus-btn:hover { color: var(--text); background: var(--panel-3); }
 .list-pane .chips { flex-wrap: wrap; padding: 2px 12px 10px; }
 .list-pane .chip { height: 24px; padding: 0 8px; font-size: 10.5px; flex-shrink: 0; }
+.list-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px 4px; font-size: 11px; font-weight: 650; color: var(--muted);
+  letter-spacing: 0.04em; flex-shrink: 0;
+}
+.list-section-head span:last-child { color: var(--faint); font-weight: 400; }
+.acct-list { flex: 0 1 auto; max-height: 42%; overflow-y: auto; min-height: 0; border-bottom: 1px solid var(--line); }
 .conv-list { flex: 1; overflow-y: auto; min-height: 0; }
 .conv-row {
   display: flex;
@@ -462,7 +469,7 @@ body {
 }
 .info-row .v { color: var(--muted); font-size: 12.5px; }
 .info-auto { display: flex; align-items: center; gap: 8px; }
-.info-auto select { height: 28px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--input); color: var(--text); font-size: 12px; padding: 0 6px; }
+.info-auto select { width: 72px; height: 28px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--input); color: var(--text); font-size: 12px; padding: 0 6px; flex-shrink: 0; }
 .info-auto button {
   border: 0; border-radius: 4px; padding: 6px 12px; background: var(--accent); color: #fff;
   font-size: 12.5px; cursor: pointer; font-family: inherit; white-space: nowrap; flex-shrink: 0;
