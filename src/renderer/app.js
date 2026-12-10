@@ -1127,7 +1127,11 @@ function renderSkillList() {
     return;
   }
   const packBtn = $('#btn-skill-media-pack');
-  if (packBtn) packBtn.hidden = allSkills.some((skill) => skill.group === '自媒体');
+  if (packBtn) {
+    const packNames = new Set(allSkills.map((skill) => skill.name));
+    packBtn.hidden = ['选题侦察', '爆款拆解', '标题钩子', '脚本创作', '剪辑', '文案润色', '发布运营', '复盘迭代']
+      .every((name) => packNames.has(name));
+  }
   const accounts = (state.data && state.data.accounts) || [];
   const showHeads = !state.skillGroupFilter
     && new Set(skills.map((skill) => skill.group || '')).size > 1;

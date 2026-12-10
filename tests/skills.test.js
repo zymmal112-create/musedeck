@@ -91,8 +91,8 @@ test('技能分组会保留，缺失时为空', () => {
 });
 
 test('自媒体技能包模板完整且可规范化', () => {
-  assert.equal(MEDIA_SKILL_TEMPLATES.length, 7);
-  assert.equal(new Set(MEDIA_SKILL_TEMPLATES.map((item) => item.name)).size, 7);
+  assert.equal(MEDIA_SKILL_TEMPLATES.length, 8);
+  assert.equal(new Set(MEDIA_SKILL_TEMPLATES.map((item) => item.name)).size, 8);
   for (const template of MEDIA_SKILL_TEMPLATES) {
     const skill = normalizeSkill(template);
     assert.equal(skill.group, '自媒体');
