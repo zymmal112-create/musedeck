@@ -11,9 +11,7 @@ const {
   normalizeSkill,
   parseSkillMarkdown,
   serializeSkillMarkdown,
-  composeSkillPrompt,
   renderSkillContent,
-  clampPrompt,
   MAX_SKILLS,
   MAX_ONLINE_SKILL_BYTES,
   parseGitHubSource,
@@ -121,12 +119,6 @@ function registerIpc(ctx) {
   function skillById(id) {
     if (!id) return null;
     return ctx.state.skills.find((skill) => skill.id === id) || null;
-  }
-
-  function resolveSkill(requested, account) {
-    if (requested === 'none') return null;
-    const id = !requested || requested === '__account__' ? account && account.skillId : requested;
-    return skillById(id);
   }
 
   handle('state:get', () => publicState(ctx.state, windows.listOpen()));
@@ -377,19 +369,6 @@ function registerIpc(ctx) {
       source: { id: source.id, name: source.name },
       url: isMuseUrl(url) ? url : '',
     };
-  });
-
-  handle('group:send', async (payload) => {
-    if (!ctx.group) throw new Error('发送模块尚未就绪');
-    const account = requireAccount(payload && payload.id);
-    const skill = resolveSkill(payload.skillId, account);
-    const prompt = composeSkillPrompt({
-      skill,
-      prompt: payload && payload.prompt,
-      accountName: account.name,
-    });
-    if (!prompt) throw new Error('请输入要发送的内容');
-    return ctx.group.send({ id: account.id, prompt });
   });
 
   handle('chat:turn', async (payload) => {

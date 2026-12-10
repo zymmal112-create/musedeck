@@ -6,7 +6,6 @@ const {
   normalizeSkill,
   normalizeSkills,
   renderSkillContent,
-  composeSkillPrompt,
   parseSkillMarkdown,
   serializeSkillMarkdown,
   parseGitHubSource,
@@ -45,24 +44,6 @@ test('技能变量会被替换，未知变量保持原样', () => {
     date: '2026-12-09',
   });
   assert.equal(text, '主题：开场钩子 / 主力号 / 2026-12-09 / {{unknown}}');
-});
-
-test('组合提示词把技能放在问题前面，并限制在 4000 字内', () => {
-  const prompt = '请给出三个标题';
-  const combined = composeSkillPrompt({
-    skill: { content: '你是一位编剧顾问。' },
-    prompt,
-    accountName: '主力号',
-  });
-  assert.ok(combined.startsWith('你是一位编剧顾问。'));
-  assert.ok(combined.endsWith(prompt));
-
-  const huge = composeSkillPrompt({
-    skill: { content: '技'.repeat(5000) },
-    prompt: '问'.repeat(3990),
-  });
-  assert.ok(huge.length <= MAX_PROMPT);
-  assert.ok(huge.endsWith('问'.repeat(3990)));
 });
 
 test('Markdown 技能可以解析、序列化并往返', () => {

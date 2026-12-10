@@ -573,32 +573,6 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     };
   }
 
-  async function send({ id, prompt } = {}) {
-    return enqueueAccountTask(id, async () => {
-    const { account, error } = await prepareAccount(id);
-    if (error) return { id, name: account.name, ok: false, error };
-    const cleanPrompt = clampPrompt(prompt);
-    if (!cleanPrompt) return { id, name: account.name, ok: false, error: '没有可发送的内容' };
-    const probe = await waitForComposer(id);
-    if (!probe) {
-      return { id, name: account.name, ok: false, error: '没有找到输入框，请确认已登录且停留在 muse.ai 对话页' };
-    }
-    const wc = windows.getWebContents(id);
-    if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号页面已关闭' };
-    let sent = null;
-    try {
-      sent = await sendPromptViaAnyPath(wc, cleanPrompt);
-    } catch (err) {
-      return { id, name: account.name, ok: false, error: `发送失败：${err.message}` };
-    }
-    if (!sent || !sent.ok) {
-      return { id, name: account.name, ok: false, error: '无法把内容写入输入框' };
-    }
-    progress({ phase: 'sent', id, name: account.name });
-    return { id, name: account.name, ok: true, clicked: Boolean(sent.clicked) };
-    });
-  }
-
   async function turn({ id, prompt, timeoutMs } = {}) {
     return enqueueAccountTask(id, async () => {
       const { account, error } = await prepareAccount(id);
@@ -610,7 +584,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     });
   }
 
-  return { send, turn };
+  return { turn };
 }
 
 module.exports = {

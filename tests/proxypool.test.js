@@ -62,23 +62,6 @@ test('只有跟随系统或直连的账号才自动分配', () => {
   assert.equal(poolAppliesTo(null), true);
 });
 
-test('小组模板规范化去重并限制成员数', () => {
-  const settings = normalizeSettings({
-    chatTeams: [
-      { name: '文案组', members: [{ id: 'a', skillId: 's1' }, { id: 'a', skillId: 's2' }, { id: 'b' }, null, { skillId: 'x' }] },
-      { name: '', members: [{ id: 'c' }] },
-      { name: '空组', members: [] },
-    ],
-  });
-  assert.equal(settings.chatTeams.length, 1);
-  assert.equal(settings.chatTeams[0].name, '文案组');
-  assert.deepEqual(settings.chatTeams[0].members, [
-    { id: 'a', skillId: 's1' },
-    { id: 'b', skillId: '' },
-  ]);
-  assert.deepEqual(normalizeSettings({}).chatTeams, []);
-});
-
 test('群组规范化过滤不存在的成员并要求至少两人', () => {
   const state = normalizeState({
     accounts: [

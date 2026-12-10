@@ -66,27 +66,6 @@ function renderSkillContent(content, { topic = '', account = '', date = '' } = {
   return content.replace(VARIABLE_RE, (_match, key) => values[key.toLowerCase()] || '');
 }
 
-function clampPrompt(value) {
-  if (typeof value !== 'string') return '';
-  return value.replace(/\u0000/g, '').trim().slice(0, MAX_PROMPT);
-}
-
-function composeSkillPrompt({ skill, prompt, accountName = '', date = '' } = {}) {
-  const cleanPrompt = clampPrompt(prompt);
-  if (!cleanPrompt) return '';
-  if (!skill || !skill.content) return cleanPrompt;
-  const rendered = renderSkillContent(skill.content, {
-    topic: cleanPrompt,
-    account: accountName,
-    date: date || new Date().toISOString().slice(0, 10),
-  }).trim();
-  if (!rendered) return cleanPrompt;
-  const budget = Math.max(0, MAX_PROMPT - cleanPrompt.length - 2);
-  const body = rendered.slice(0, budget).trim();
-  if (!body) return cleanPrompt;
-  return `${body}\n\n${cleanPrompt}`;
-}
-
 function parseSkillMarkdown(filename, content) {
   const raw = typeof content === 'string' ? content : '';
   const base = String(filename || '未命名技能').replace(/\.[^.]+$/, '');
@@ -322,8 +301,7 @@ module.exports = {
   normalizeSkill,
   normalizeSkills,
   renderSkillContent,
-  composeSkillPrompt,
-  clampPrompt,
+
   parseSkillMarkdown,
   serializeSkillMarkdown,
   MEDIA_SKILL_TEMPLATES,

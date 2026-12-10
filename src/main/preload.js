@@ -45,7 +45,6 @@ contextBridge.exposeInMainWorld('musedeck', {
   refreshAllQuotas: () => call('quota:refresh-all'),
   relayBestQuota: (id) => call('quota:relay', id),
 
-  sendToAccount: (payload) => call('group:send', payload),
   chatTurn: (payload) => call('chat:turn', payload),
   getChatHistory: () => call('chat-history:get'),
   saveChatHistory: (payload) => call('chat-history:save', payload),

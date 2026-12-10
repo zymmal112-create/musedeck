@@ -146,30 +146,6 @@ function normalizeProxyPool(raw) {
   };
 }
 
-function normalizeChatTeams(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const name = text(item.name, 40);
-    if (!name) continue;
-    const members = [];
-    const seen = new Set();
-    for (const member of Array.isArray(item.members) ? item.members : []) {
-      if (!member || typeof member !== 'object') continue;
-      const id = text(member.id, 64);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      members.push({ id, skillId: text(member.skillId, 64) });
-      if (members.length >= 12) break;
-    }
-    if (!members.length) continue;
-    out.push({ name, members });
-    if (out.length >= 12) break;
-  }
-  return out;
-}
-
 function normalizeSettings(input) {
   const raw = input && typeof input === 'object' ? input : {};
   const settings = { ...DEFAULT_SETTINGS };
@@ -203,7 +179,6 @@ function normalizeSettings(input) {
   settings.proxyPool = normalizeProxyPool(raw.proxyPool && typeof raw.proxyPool === 'object'
     ? raw.proxyPool
     : DEFAULT_SETTINGS.proxyPool);
-  settings.chatTeams = normalizeChatTeams(raw.chatTeams);
   const sleep = Number.parseInt(raw.sleepAfterMinutes, 10);
   if (Number.isInteger(sleep)) settings.sleepAfterMinutes = Math.min(240, Math.max(0, sleep));
   return settings;

@@ -30,7 +30,6 @@ function ensureSelectOption(select, value) {
     select.append(el('option', { value }, value));
   }
 }
-const MAX_GROUP_MEMBERS = 8;
 const MAX_CHAT_MEMBERS = 12;
 
 const state = {
