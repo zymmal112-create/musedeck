@@ -588,8 +588,8 @@ function renderConvList() {
       await reorderAccount(source, account.id);
     });
     row.addEventListener('click', () => {
-      if (selected) openAccount(account);
-      else selectAccountConv(account.id);
+      state.detailId = account.id;
+      openAccount(account);
     });
     acctRows.push(row);
   }
@@ -772,12 +772,10 @@ function accountBlock(account) {
     `上次打开：${timeAgo(account.lastOpenedAt)}`,
   ];
   const quota = quotaInfo(account.quota);
-  const openBtn = el('button', { type: 'button', class: `btn small ${isOpen ? 'ghost' : 'primary'} open-btn` },
-    icon(isOpen ? 'focus' : isSleeping ? 'moon' : 'play'), isOpen ? '聚焦会话' : isSleeping ? '唤醒账号' : '打开账号会话');
-  openBtn.addEventListener('click', () => openAccount(account));
-  const actions = el('div', { class: 'acct-block-actions' }, openBtn);
+  const actions = el('div', { class: 'acct-block-actions' });
+  const row2 = el('div', { class: 'row2' });
   if (isOpen) {
-    const row2 = el('div', { class: 'row2' },
+    row2.append(
       iconButton('link', '页面接力', () => openRelay(account)),
       iconButton('refresh', '刷新额度', (event) => refreshQuota(account, event.currentTarget)),
       iconButton('moon', '休眠当前', async () => {
@@ -790,12 +788,12 @@ function accountBlock(account) {
       }),
       iconButton('forward', '择优接力', () => relayBest(account)),
     );
-    actions.append(row2);
   }
-  const editBtn = iconButton('edit', '编辑账号', () => openAccountModal(account));
-  const deleteBtn = iconButton('trash', '删除账号', () => removeAccount(account), 'danger');
-  const editRow = el('div', { class: 'row2' }, editBtn, deleteBtn);
-  actions.append(editRow);
+  row2.append(
+    iconButton('edit', '编辑账号', () => openAccountModal(account)),
+    iconButton('trash', '删除账号', () => removeAccount(account), 'danger'),
+  );
+  actions.append(row2);
 
   const block = el('div', { class: `acct-block${state.detailId === account.id ? ' selected' : ''}`, 'data-id': account.id },
     buildAvatar(account),
@@ -817,8 +815,7 @@ function accountBlock(account) {
   block.addEventListener('click', (event) => {
     if (event.target.closest('button')) return;
     state.detailId = account.id;
-    renderAccountBlocks();
-    if (state.workspace && state.workspace.activeId) openAccount(account);
+    openAccount(account);
   });
   return block;
 }
