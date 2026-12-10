@@ -831,6 +831,13 @@ async function runSmoke() {
     const chatFile = path.join(outDir, 'smoke-chat.png');
     fs.writeFileSync(chatFile, chatImage.toPNG());
     result.chatScreenshot = chatFile;
+    await win.webContents.executeJavaScript(`document.querySelectorAll('#conv-list .conv-row')[1].click()`, true);
+    await delay(400);
+    result.singlePane = await win.webContents.executeJavaScript(`(() => ({
+      visible: Boolean(document.getElementById('pane-group') && document.getElementById('pane-group').offsetParent),
+      title: document.getElementById('chat-room-title') ? document.getElementById('chat-room-title').textContent : '',
+      placeholder: document.getElementById('chat-input').placeholder,
+    }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('info-close').click()`, true);
     await delay(240);
   } catch (err) {

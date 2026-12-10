@@ -614,7 +614,6 @@ function renderConvList() {
     chatRows.push(row);
   }
   for (const account of state.data.accounts) {
-    if (!state.singleStarted[account.id]) continue;
     if (query && !`${account.name} ${account.note || ''}`.toLowerCase().includes(query)) continue;
     const preview = lastConvPreview(`s:${account.id}`);
     const selected = state.activeConv && state.activeConv.kind === 'single' && state.activeConv.id === account.id;
@@ -739,7 +738,7 @@ async function selectSingleConv(id) {
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.chatRoomSub.textContent = skillNameById(account.skillId) || '未绑定技能';
-  els.chatInput.placeholder = '发送消息…';
+  els.chatInput.placeholder = `发送给「${account.name}」…`;
   renderChatMessages();
   renderChatRoom();
   renderConvList();
