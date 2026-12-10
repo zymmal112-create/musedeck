@@ -1746,7 +1746,9 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 }
 .skill-editor { display: flex; flex-direction: column; min-height: 0; }
 .skill-content-field { flex: 0 0 auto; }
-.skill-content-field textarea { min-height: 150px; resize: vertical; }
+.skill-content-field textarea { min-height: 190px; resize: vertical; }
+.skill-group-head { padding: 8px 9px 2px; color: var(--faint); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; }
+.skill-online-toggle-row { margin: 0 20px 12px; }
 
 /* ---------------- quick send ---------------- */
 

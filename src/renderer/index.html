@@ -554,21 +554,20 @@
             <input id="skill-name" maxlength="40" placeholder="例如：翻译助手" autocomplete="off">
           </div>
           <div class="field">
-            <label for="skill-desc">备注（只给你看，不发给账号）</label>
-            <input id="skill-desc" maxlength="160" placeholder="例如：写短剧时用" autocomplete="off">
-          </div>
-          <div class="field">
             <label for="skill-group">分组</label>
             <input id="skill-group" maxlength="40" placeholder="例如：自媒体" autocomplete="off">
           </div>
           <div class="field skill-content-field">
             <label for="skill-content">技能指令</label>
-            <textarea id="skill-content" maxlength="8000" rows="5" placeholder="写给账号的规则，例如：回答前先说结论，再给理由。直接写正文即可，不用加格式。"></textarea>
+            <textarea id="skill-content" maxlength="8000" rows="9" placeholder="写给账号的规则，例如：回答前先说结论，再给理由。直接写正文即可，不用加格式。"></textarea>
             <span class="hint">变量：<code>{{topic}}</code> 本次提问、<code>{{account}}</code> 账号名、<code>{{date}}</code> 日期</span>
           </div>
         </form>
       </div>
-      <div class="skill-online">
+      <div class="skill-online-toggle-row">
+        <button type="button" class="btn small ghost" id="btn-skill-online-toggle">从 GitHub 导入技能</button>
+      </div>
+      <div class="skill-online" id="skill-online-wrap" hidden>
         <div class="skill-side-head"><span>从 GitHub 导入</span><em>公开仓库</em></div>
         <div class="skill-online-fields">
           <div class="field field-grow">

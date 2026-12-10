@@ -775,6 +775,8 @@ async function runSmoke() {
         hasGroupField: Boolean(document.getElementById('skill-group')),
         hasGroupFilter: Boolean(document.getElementById('skill-group-filter')),
         hasUpdateBtn: Boolean(document.getElementById('btn-skill-update')),
+        onlineCollapsed: document.getElementById('skill-online-wrap') ? document.getElementById('skill-online-wrap').hidden : null,
+        hasDescField: Boolean(document.getElementById('skill-desc')),
       };
     })()`, true);
     const skillImage = await win.webContents.capturePage();

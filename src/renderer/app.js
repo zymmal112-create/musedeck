@@ -201,7 +201,6 @@ const els = {
   skillCount: $('#skill-count'),
   skillForm: $('#skill-form'),
   skillName: $('#skill-name'),
-  skillDesc: $('#skill-desc'),
   skillGroup: $('#skill-group'),
   skillGroupFilter: $('#skill-group-filter'),
   skillContent: $('#skill-content'),
@@ -1127,11 +1126,24 @@ function renderSkillList() {
       allSkills.length ? '没有匹配的技能。' : '还没有技能。点「新建技能」自己写一个，或在下方从 GitHub 导入。'));
     return;
   }
+  const packBtn = $('#btn-skill-media-pack');
+  if (packBtn) packBtn.hidden = allSkills.some((skill) => skill.group === '自媒体');
   const accounts = (state.data && state.data.accounts) || [];
-  const items = skills.map((skill) => {
+  const showHeads = !state.skillGroupFilter
+    && new Set(skills.map((skill) => skill.group || '')).size > 1;
+  const displaySkills = showHeads
+    ? [...skills].sort((a, b) => String(a.group || '').localeCompare(String(b.group || ''), 'zh-CN'))
+    : skills;
+  const nodes = [];
+  let lastGroup = null;
+  for (const skill of displaySkills) {
+    const groupKey = skill.group || '';
+    if (showHeads && groupKey !== lastGroup) {
+      nodes.push(el('div', { class: 'skill-group-head' }, groupKey || '未分组'));
+      lastGroup = groupKey;
+    }
     const boundCount = accounts.filter((account) => account.skillId === skill.id).length;
     const meta = [
-      skill.group || '',
       skill.description || '',
       boundCount ? `已绑定 ${boundCount} 个账号` : '未绑定账号',
       skill.source ? 'GitHub' : '',
@@ -1148,14 +1160,13 @@ function renderSkillList() {
       fillSkillEditor(skill);
       renderSkillList();
     });
-    return button;
-  });
-  els.skillList.replaceChildren(...items);
+    nodes.push(button);
+  }
+  els.skillList.replaceChildren(...nodes);
 }
 
 function fillSkillEditor(skill) {
   els.skillName.value = skill ? skill.name : '';
-  els.skillDesc.value = skill ? skill.description : '';
   els.skillGroup.value = skill ? skill.group || '' : '';
   els.skillContent.value = skill ? skill.content : '';
   els.skillDelete.hidden = !skill;
@@ -1199,7 +1210,6 @@ async function saveSkill(event) {
   }
   const payload = {
     name,
-    description: els.skillDesc.value.trim(),
     group: els.skillGroup.value.trim(),
     content,
   };
@@ -2713,6 +2723,11 @@ function bindEvents() {
   $('#btn-skill-media-pack').addEventListener('click', createMediaSkillPack);
   els.skillUpdate.addEventListener('click', updateSkillFromSource);
   els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
+  $('#btn-skill-online-toggle').addEventListener('click', (event) => {
+    const wrap = $('#skill-online-wrap');
+    wrap.hidden = !wrap.hidden;
+    event.currentTarget.textContent = wrap.hidden ? '从 GitHub 导入技能' : '收起导入';
+  });
   els.skillRepoSearchBtn.addEventListener('click', searchOnlineRepos);
   els.skillRepoSearch.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
