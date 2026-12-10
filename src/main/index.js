@@ -845,10 +845,9 @@ async function runSmoke() {
       const openState = await window.musedeck.workspaceState();
       const openUi = {
         bodyClass: document.body.className,
-        sideHidden: document.getElementById('workspace-side').hidden,
-        rows: document.getElementById('ws-list').children.length,
-        quickVisible: Boolean(document.getElementById('ws-quick') && document.getElementById('ws-quick').offsetParent),
-        quickSkills: document.getElementById('ws-skill') ? document.getElementById('ws-skill').options.length : 0,
+        convVisible: Boolean(document.getElementById('acct-list') && document.getElementById('acct-list').offsetParent),
+        rows: document.getElementById('acct-list').children.length,
+        quickGone: !document.getElementById('ws-quick'),
         wsLoadingEl: Boolean(document.getElementById('ws-loading')),
       };
       const slept = await window.musedeck.sleepAccount(id);
@@ -867,7 +866,7 @@ async function runSmoke() {
       const backState = await window.musedeck.workspaceState();
       const backUi = {
         bodyClass: document.body.className,
-        sideHidden: document.getElementById('workspace-side').hidden,
+        convVisible: Boolean(document.getElementById('acct-list') && document.getElementById('acct-list').offsetParent),
       };
       await window.musedeck.closeAccount(id);
       return { opened, openState, openUi, slept, sleepState, sleepUi, woke, wakeState, backState, backUi };

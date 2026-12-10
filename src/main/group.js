@@ -556,57 +556,6 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     };
   }
 
-  async function broadcast({ ids, prompt, prompts, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-    const cleanPrompt = clampPrompt(prompt);
-    if (!cleanPrompt) throw new Error('请输入要广播的问题');
-    const members = Array.from(new Set(Array.isArray(ids) ? ids : []))
-      .map((id) => getAccount(id))
-      .filter(Boolean)
-      .slice(0, MAX_MEMBERS);
-    if (!members.length) throw new Error('请至少选择一个账号');
-    const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-    const promptFor = (account) => clampPrompt((prompts && prompts[account.id]) || cleanPrompt);
-
-    progress({ phase: 'start', total: members.length, prompt: cleanPrompt });
-    const prepared = await Promise.all(members.map(async (account) => {
-      progress({ phase: 'opening', id: account.id, name: account.name });
-      try {
-        if (!windows.isLive(account.id)) await ensureOpen(account.id);
-        return { account };
-      } catch (err) {
-        progress({ phase: 'error', id: account.id, name: account.name, error: err.message });
-        return { account, error: err.message };
-      }
-    }));
-
-    const opened = await Promise.all(prepared.map(async (item) => {
-      if (item.error) return item;
-      const ready = await waitForOpen(item.account.id);
-      if (!ready) {
-        const error = '页面没有加载到 muse.ai，请检查网络或代理';
-        progress({ phase: 'error', id: item.account.id, name: item.account.name, error });
-        return { account: item.account, error };
-      }
-      return item;
-    }));
-
-    progress({ phase: 'sending', total: opened.length });
-    const results = await Promise.all(opened.map(async ({ account, error }, index) => {
-      if (error) return { id: account.id, name: account.name, ok: false, error };
-      // Stagger member starts so accounts do not act in lockstep from the
-      // same machine (borrowed from wake-task scheduling in multi-account
-      // managers); members still run in parallel once started.
-      const staggerMs = index === 0 ? 0 : Math.min(15000, index * 900 + Math.random() * 900);
-      if (staggerMs > 0) await new Promise((resolve) => setTimeout(resolve, staggerMs));
-      const result = await runMember(account, promptFor(account), wait);
-      progress({ phase: result.ok ? 'done' : 'error', id: account.id, name: account.name, error: result.error || '' });
-      return result;
-    }));
-
-    progress({ phase: 'finished', total: results.length });
-    return { prompt: cleanPrompt, results };
-  }
-
   async function send({ id, prompt } = {}) {
     const { account, error } = await prepareAccount(id);
     if (error) return { id, name: account.name, ok: false, error };
@@ -640,7 +589,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return runMember(account, cleanPrompt, wait);
   }
 
-  return { broadcast, send, turn };
+  return { send, turn };
 }
 
 module.exports = {

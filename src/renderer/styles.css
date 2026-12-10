@@ -1319,10 +1319,7 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 
 /* ---------------- workspace mode ---------------- */
 
-body.workspace #conv-pane { display: none; }
 body.workspace .pane-view { display: none !important; }
-body.workspace .list-pane .workspace-side { display: flex; }
-.list-pane .workspace-side { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 12px; flex-direction: column; gap: 11px; }
 body.workspace .toasts {
   right: auto;
   left: 14px;

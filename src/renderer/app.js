@@ -107,33 +107,7 @@ const els = {
   add: $('#btn-add'),
   refreshQuota: $('#btn-refresh-quota'),
 
-  workspaceSide: $('#workspace-side'),
   wsLoading: $('#ws-loading'),
-  wsBack: $('#ws-back'),
-  wsCurrent: $('#ws-current'),
-  wsCount: $('#ws-count'),
-  wsList: $('#ws-list'),
-  wsRefreshQuota: $('#ws-refresh-quota'),
-  wsRelay: $('#ws-relay'),
-  wsGroup: $('#ws-group'),
-  wsSleep: $('#ws-sleep'),
-  wsSettings: $('#ws-settings'),
-  wsVersion: $('#ws-version'),
-  wsQuick: $('#ws-quick'),
-  wsSkillLabel: $('#ws-skill-label'),
-  wsQuickPrompt: $('#ws-quick-prompt'),
-  wsQuickSend: $('#ws-quick-send'),
-  wsQuickStatus: $('#ws-quick-status'),
-
-  groupModal: $('#group-modal'),
-  groupMembers: $('#group-members'),
-  groupPrompt: $('#group-prompt'),
-  groupTimeout: $('#group-timeout'),
-  groupRun: $('#btn-group-run'),
-  groupStatus: $('#group-status'),
-  groupResults: $('#group-results'),
-  groupFoot: $('#group-foot'),
-  groupCopy: $('#btn-group-copy'),
 
   updateBanner: $('#update-banner'),
   updateBannerTitle: $('#update-banner-title'),
@@ -270,6 +244,8 @@ const els = {
   dOpen: $('#d-open'),
   dRelay: $('#d-relay'),
   dRefresh: $('#d-refresh'),
+  dSleep: $('#d-sleep'),
+  dRelayBest: $('#d-relaybest'),
   dIso: $('#d-iso'),
   dEdit: $('#d-edit'),
   dDelete: $('#d-delete'),
@@ -343,7 +319,6 @@ async function init() {
       state.data = payload;
       state.savedSettingsTheme = payload.settings.theme;
       render();
-      renderWorkspace();
     });
     api.onNotice((notice) => {
       if (notice && notice.message) toast(notice.kind || 'info', notice.message);
@@ -368,7 +343,6 @@ async function init() {
 function applyInfo() {
   if (!state.info) return;
   const version = `v${state.info.version}`;
-  els.wsVersion.textContent = version;
   els.statusVersion.textContent = `MuseDeck ${version}`;
   els.statusData.textContent = shortPath(state.info.dataDir);
   els.statusData.title = state.info.dataDir;
@@ -516,7 +490,6 @@ function render() {
   els.openAll.disabled = !accounts.some((account) => !runtime[account.id] || runtime[account.id].state === 'sleeping');
   els.closeAll.disabled = runtimeEntries.length === 0;
   els.refreshQuota.disabled = !accounts.some((account) => runtime[account.id] && runtime[account.id].state !== 'sleeping');
-  renderWorkspace();
 }
 
 function filteredAccounts() {
@@ -799,6 +772,8 @@ function renderAccountDetail(account) {
   els.dIso.textContent = isolationText(account);
   els.dRelay.hidden = !isOpen;
   els.dRefresh.hidden = !isOpen;
+  els.dSleep.hidden = !isOpen;
+  els.dRelayBest.hidden = !isOpen;
   els.dTz.textContent = [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · ');
   els.dSkill.textContent = skillNameById(account.skillId) || '未绑定技能';
   const quota = quotaInfo(account.quota);
@@ -984,7 +959,6 @@ async function refreshAllQuotas() {
     return;
   }
   els.refreshQuota.disabled = true;
-  els.wsRefreshQuota.disabled = true;
   try {
     const results = await api.refreshAllQuotas();
     const ok = results.filter((item) => item.ok).length;
@@ -1001,7 +975,6 @@ async function refreshAllQuotas() {
     toast('error', err.message);
   } finally {
     els.refreshQuota.disabled = false;
-    els.wsRefreshQuota.disabled = false;
   }
 }
 
@@ -1034,13 +1007,11 @@ function observeSidebar() {
 function applyWorkspaceState() {
   const active = Boolean(state.workspace && state.workspace.activeId);
   document.body.classList.toggle('workspace', active);
-  els.workspaceSide.hidden = !active;
   const activeId = active ? state.workspace.activeId : null;
   const runtime = (state.data && state.data.runtime && activeId) ? state.data.runtime[activeId] : null;
   const loading = Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
   document.body.classList.toggle('workspace-loading', loading);
   if (els.wsLoading) els.wsLoading.hidden = !loading;
-  renderWorkspace();
 }
 
 function workspaceAccount(account) {
@@ -1050,92 +1021,10 @@ function workspaceAccount(account) {
   return { text: '运行中', cls: 'live' };
 }
 
-function renderWorkspace() {
-  if (!state.data) return;
-  const activeId = state.workspace && state.workspace.activeId;
-  document.body.classList.toggle('workspace', Boolean(activeId));
-  els.workspaceSide.hidden = !activeId;
-  if (!activeId) return;
-
-  const active = state.data.accounts.find((account) => account.id === activeId);
-  if (!active) return;
-  const activeStatus = workspaceAccount(active);
-  const activeQuota = quotaInfo(active.quota);
-  els.wsCurrent.replaceChildren(
-    buildAvatar(active),
-    el('div', { class: 'ws-current-copy' },
-      el('strong', {}, active.name),
-      el('span', { class: `ws-state ${activeStatus.cls}` }, el('i'), activeStatus.text),
-      activeQuota ? el('span', { class: `ws-current-quota ${activeQuota.tone}` }, activeQuota.text) : null,
-    ),
-  );
-  els.wsCount.textContent = String(state.data.accounts.length);
-  renderQuickSend(active);
-
-  const rows = state.data.accounts.map((account) => {
-    const status = workspaceAccount(account);
-    const info = quotaInfo(account.quota);
-    const row = el('div', {
-      class: `ws-row${account.id === activeId ? ' active' : ''}${status.cls === 'sleep' ? ' sleeping' : ''}`,
-      role: 'button',
-      tabindex: '0',
-      title: account.name,
-    },
-      buildAvatar(account),
-      el('div', { class: 'ws-row-copy' },
-        el('strong', {}, account.name),
-        el('span', { class: `ws-row-status ${status.cls}` }, el('i'), status.text),
-      ),
-      info ? el('em', { class: `ws-quota ${info.tone}` }, info.percent !== null && info.percent !== undefined ? `剩 ${formatPercent(Math.max(0, 100 - Math.min(100, info.percent)))}%` : info.text) : null,
-    );
-    if (account.id === activeId || status.cls === 'live' || status.cls === 'sleep') {
-      const close = el('button', { type: 'button', class: 'ws-row-close', title: '关闭这个账号', 'aria-label': '关闭这个账号' }, icon('x'));
-      close.addEventListener('click', async (event) => {
-        event.stopPropagation();
-        try {
-          await api.closeAccount(account.id);
-        } catch (err) {
-          toast('error', err.message);
-        }
-      });
-      row.append(close);
-    }
-    const activate = async () => {
-      if (account.id === activeId && status.cls === 'live') return;
-      await openAccount(account);
-    };
-    row.addEventListener('click', activate);
-    row.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        activate();
-      }
-    });
-    return row;
-  });
-  els.wsList.replaceChildren(...rows);
-  const activeRow = els.wsList.querySelector('.ws-row.active');
-  if (activeRow) activeRow.scrollIntoView({ block: 'nearest' });
-}
-
 async function backToDashboard() {
   try {
     state.workspace = await api.backToDashboard();
     applyWorkspaceState();
-  } catch (err) {
-    toast('error', err.message);
-  }
-}
-
-async function sleepCurrent() {
-  const id = state.workspace && state.workspace.activeId;
-  if (!id) return;
-  try {
-    const result = await api.sleepAccount(id);
-    if (result.slept) {
-      setStatus('当前账号已休眠，登录状态已保留');
-      toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
-    }
   } catch (err) {
     toast('error', err.message);
   }
@@ -1416,48 +1305,6 @@ async function exportSkill() {
     if (result) toast('success', `已导出到 ${result.filePath}`);
   } catch (err) {
     toast('error', err.message);
-  }
-}
-
-/* ---------------- quick send ---------------- */
-
-function renderQuickSend(active) {
-  const bound = active ? skillNameById(active.skillId) : '';
-  els.wsSkillLabel.textContent = bound || '未绑定技能';
-}
-
-async function sendQuick() {
-  const id = state.workspace && state.workspace.activeId;
-  if (!id) {
-    toast('info', '先打开一个账号再使用快捷发送');
-    return;
-  }
-  const account = state.data.accounts.find((item) => item.id === id);
-  const prompt = els.wsQuickPrompt.value.trim();
-  if (!prompt) {
-    els.wsQuickPrompt.focus();
-    return;
-  }
-  els.wsQuickSend.disabled = true;
-  els.wsQuickStatus.textContent = '发送中…';
-  try {
-    const result = await api.sendToAccount({
-      id,
-      prompt,
-      skillId: '__account__',
-    });
-    if (!result || !result.ok) throw new Error((result && result.error) || '发送失败');
-    els.wsQuickPrompt.value = '';
-    els.wsQuickStatus.textContent = '已发送';
-    toast('success', `已发送到「${result.name || (account && account.name) || '当前账号'}」`);
-    setTimeout(() => {
-      if (els.wsQuickStatus.textContent === '已发送') els.wsQuickStatus.textContent = '';
-    }, 4000);
-  } catch (err) {
-    els.wsQuickStatus.textContent = '发送失败';
-    toast('error', err.message);
-  } finally {
-    els.wsQuickSend.disabled = false;
   }
 }
 
@@ -2050,172 +1897,6 @@ async function copyChat() {
   }
 }
 
-/* ---------------- group ---------------- */
-
-function openGroupModal() {
-  if (!state.data.accounts.length) {
-    toast('info', '先添加账号才能使用联合工作组');
-    return;
-  }
-  renderGroupMembers();
-  showModal(els.groupModal);
-}
-
-function renderGroupMembers() {
-  const running = state.data.accounts.filter((account) => {
-    const runtime = state.data.runtime[account.id];
-    return runtime && runtime.state !== 'sleeping';
-  });
-  if (!state.groupSelected) {
-    const seeds = (running.length ? running : state.data.accounts).slice(0, Math.min(4, MAX_GROUP_MEMBERS));
-    state.groupSelected = new Set(seeds.map((account) => account.id));
-  }
-  const selected = new Set([...state.groupSelected].filter((id) => state.data.accounts.some((account) => account.id === id)));
-  state.groupSelected = selected;
-  els.groupMembers.replaceChildren(...state.data.accounts.map((account) => {
-    const status = workspaceAccount(account);
-    const checkbox = el('input', { type: 'checkbox', value: account.id });
-    checkbox.checked = selected.has(account.id);
-    checkbox.addEventListener('change', () => {
-      if (checkbox.checked) {
-        if (selected.size >= MAX_GROUP_MEMBERS) {
-          checkbox.checked = false;
-          toast('info', `最多同时选择 ${MAX_GROUP_MEMBERS} 个账号`);
-          return;
-        }
-        selected.add(account.id);
-      } else {
-        selected.delete(account.id);
-      }
-    });
-    return el('label', { class: 'group-member' },
-      checkbox,
-      buildAvatar(account),
-      el('span', { class: 'group-member-copy' },
-        el('strong', {}, account.name),
-        el('small', { class: status.cls }, status.text),
-      ),
-    );
-  }));
-}
-
-function setGroupBusy(busy) {
-  state.groupBusy = busy;
-  els.groupRun.disabled = busy;
-  els.groupPrompt.disabled = busy;
-  els.groupTimeout.disabled = busy;
-  els.groupRun.innerHTML = '';
-  els.groupRun.append(icon(busy ? 'clock' : 'forward'), busy ? '广播中…' : '广播提问');
-}
-
-async function runGroupBroadcast() {
-  if (state.groupBusy) return;
-  const ids = [...(state.groupSelected || [])];
-  const prompt = els.groupPrompt.value.trim();
-  if (!ids.length) {
-    toast('error', '请至少选择一个账号');
-    return;
-  }
-  if (!prompt) {
-    toast('error', '请输入要广播的问题');
-    els.groupPrompt.focus();
-    return;
-  }
-  state.groupProgress = {};
-  state.groupResults = null;
-  els.groupResults.replaceChildren();
-  els.groupCopy.disabled = true;
-  els.groupFoot.textContent = '正在准备…';
-  setGroupBusy(true);
-  try {
-    const result = await api.broadcastGroup({
-      ids,
-      prompt,
-      skillId: '__account__',
-      timeoutMs: Number(els.groupTimeout.value) || 120000,
-    });
-    state.groupResults = result;
-    renderGroupResults();
-    const ok = result.results.filter((item) => item.ok).length;
-    toast(ok ? `收到 ${ok} 个账号的回答` : '所有账号都没有返回回答', ok ? 'success' : 'error');
-  } catch (err) {
-    toast('error', err.message);
-    els.groupFoot.textContent = '广播失败';
-  } finally {
-    setGroupBusy(false);
-  }
-}
-
-function handleGroupProgress(payload) {
-  if (!payload) return;
-  state.groupProgress[payload.id || 'global'] = payload;
-  const members = Object.values(state.groupProgress).filter((item) => item.id);
-  if (payload.phase === 'start') {
-    els.groupStatus.textContent = `准备发送到 ${payload.total} 个账号…`;
-  } else if (payload.phase === 'opening') {
-    els.groupStatus.textContent = `正在打开「${payload.name}」…`;
-  } else if (payload.phase === 'sending') {
-    els.groupStatus.textContent = '正在写入问题并发送…';
-  } else if (payload.phase === 'streaming') {
-    els.groupStatus.textContent = `「${payload.name}」正在回复（${payload.chars || 0} 字）…`;
-  } else if (payload.phase === 'done') {
-    els.groupStatus.textContent = `「${payload.name}」已回复`;
-  } else if (payload.phase === 'error') {
-    els.groupStatus.textContent = `「${payload.name}」${payload.error || '失败'}`;
-  } else if (payload.phase === 'finished') {
-    els.groupStatus.textContent = '整理结果…';
-  }
-  const done = members.filter((item) => item.phase === 'done' || item.phase === 'error').length;
-  if (members.length) {
-    els.groupFoot.textContent = `进度 ${done}/${members.length}`;
-  }
-}
-
-function renderGroupResults() {
-  const result = state.groupResults;
-  if (!result) return;
-  const cards = result.results.map((item) => {
-    const account = state.data.accounts.find((entry) => entry.id === item.id);
-    const card = el('div', { class: `group-result ${item.ok ? 'ok' : 'fail'}` },
-      el('div', { class: 'group-result-head' },
-        account ? buildAvatar(account) : null,
-        el('strong', {}, item.name),
-        el('span', { class: 'group-result-tag' }, item.ok ? (item.estimated ? '已回复（估算）' : '已回复') : '失败'),
-        item.ok ? null : el('span', { class: 'group-result-error' }, item.error || ''),
-      ),
-    );
-    if (item.ok && item.text) {
-      card.append(el('div', { class: 'group-result-text' }, item.text));
-      const copy = el('button', { type: 'button', class: 'btn small text' }, '复制这段回答');
-      copy.addEventListener('click', () => api.copyText(item.text).then(() => toast('success', '已复制')).catch((err) => toast('error', err.message)));
-      card.append(el('div', { class: 'group-result-actions' }, copy));
-    }
-    return card;
-  });
-  if (!cards.length) cards.push(el('p', { class: 'hint' }, '没有收到任何回答。'));
-  els.groupResults.replaceChildren(...cards);
-  const ok = result.results.filter((item) => item.ok);
-  els.groupCopy.disabled = ok.length === 0;
-  els.groupFoot.textContent = `收到 ${ok.length} / ${result.results.length} 个回答`;
-}
-
-async function copyGroupResults() {
-  if (!state.groupResults) return;
-  const parts = [`问题：${state.groupResults.prompt}`, ''];
-  for (const item of state.groupResults.results) {
-    if (!item.ok || !item.text) continue;
-    parts.push(`【${item.name}】`, item.text, '');
-  }
-  const text = parts.join('\n').trim();
-  if (!text) return;
-  try {
-    await api.copyText(text);
-    toast('success', '已复制全部回答');
-  } catch (err) {
-    toast('error', err.message);
-  }
-}
-
 /* ---------------- actions ---------------- */
 
 async function openAccount(account, card) {
@@ -2705,7 +2386,6 @@ const modalKeys = {
   settings: () => els.settingsModal,
   password: () => els.passwordModal,
   relay: () => els.relayModal,
-  group: () => els.groupModal,
   skill: () => els.skillModal,
   network: () => els.networkModal,
   'member-picker': () => els.memberPickerModal,
@@ -2751,7 +2431,6 @@ function bindEvents() {
   els.add.addEventListener('click', () => openAccountModal());
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
-  $('#nav-group').addEventListener('click', openGroupModal);
   $('#nav-skills').addEventListener('click', openSkillModal);
   $('#nav-network').addEventListener('click', openNetworkModal);
   $('#nav-chat').addEventListener('click', () => {
@@ -2782,6 +2461,20 @@ function bindEvents() {
     const account = state.data.accounts.find((entry) => entry.id === state.detailId);
     if (account) refreshQuota(account, event.currentTarget);
   });
+  els.dSleep.addEventListener('click', async () => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (!account) return;
+    try {
+      const result = await api.sleepAccount(account.id);
+      if (result.slept) toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
+    } catch (err) {
+      toast('error', err.message);
+    }
+  });
+  els.dRelayBest.addEventListener('click', () => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (account) relayBest(account);
+  });
   els.dEdit.addEventListener('click', () => {
     const account = state.data.accounts.find((entry) => entry.id === state.detailId);
     if (account) openAccountModal(account);
@@ -2796,24 +2489,6 @@ function bindEvents() {
   els.chatGroupDelete.addEventListener('click', deleteCurrentGroup);
   els.memberPickerSave.addEventListener('click', saveMemberPicker);
   els.refreshQuota.addEventListener('click', refreshAllQuotas);
-
-  els.wsBack.addEventListener('click', backToDashboard);
-  els.wsRefreshQuota.addEventListener('click', refreshAllQuotas);
-  els.wsRelay.addEventListener('click', () => {
-    const id = state.workspace && state.workspace.activeId;
-    const account = id && state.data.accounts.find((entry) => entry.id === id);
-    if (account) relayBest(account);
-  });
-  els.wsGroup.addEventListener('click', openGroupModal);
-  els.wsSleep.addEventListener('click', sleepCurrent);
-  els.wsSettings.addEventListener('click', openSettings);
-  els.wsQuickSend.addEventListener('click', sendQuick);
-  els.wsQuickPrompt.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      sendQuick();
-    }
-  });
 
   els.skillForm.addEventListener('submit', saveSkill);
   els.skillDelete.addEventListener('click', deleteSkill);
@@ -2856,14 +2531,6 @@ function bindEvents() {
     }
   });
 
-  els.groupRun.addEventListener('click', runGroupBroadcast);
-  els.groupCopy.addEventListener('click', copyGroupResults);
-  els.groupPrompt.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      runGroupBroadcast();
-    }
-  });
   els.search.addEventListener('input', () => {
     state.search = els.search.value;
     render();

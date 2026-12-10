@@ -58,9 +58,6 @@
       <button type="button" class="rail-btn" id="nav-network" title="网络隔离">
         <svg class="icon"><use href="#i-shield"/></svg>
       </button>
-      <button type="button" class="rail-btn" id="nav-group" title="并行广播">
-        <svg class="icon"><use href="#i-send"/></svg>
-      </button>
       <div class="rail-spacer"></div>
       <button type="button" class="rail-btn" id="nav-settings" title="设置与备份">
         <svg class="icon"><use href="#i-settings"/></svg>
@@ -99,49 +96,6 @@
               <button type="button" class="btn small text" id="btn-open-all">打开全部</button>
             </span>
           </div>
-        </div>
-      </div>
-
-      <div class="workspace-side" id="workspace-side" hidden>
-        <button type="button" class="ws-back" id="ws-back">
-          <svg class="icon"><use href="#i-back"/></svg>
-          <span>返回工作台</span>
-          <kbd>Esc</kbd>
-        </button>
-        <div class="ws-current" id="ws-current"></div>
-        <div class="ws-quick" id="ws-quick">
-          <div class="ws-quick-head"><span>快捷发送</span><em id="ws-skill-label">未绑定技能</em></div>
-          <textarea id="ws-quick-prompt" rows="2" maxlength="4000" placeholder="输入问题，Ctrl+Enter 发送"></textarea>
-          <div class="ws-quick-foot">
-            <span id="ws-quick-status"></span>
-            <button type="button" id="ws-quick-send">发送</button>
-          </div>
-        </div>
-        <div class="ws-list-head">
-          <span>账号</span>
-          <em id="ws-count">0</em>
-        </div>
-        <div class="ws-list" id="ws-list"></div>
-        <div class="ws-actions">
-          <button type="button" class="ws-action" id="ws-refresh-quota">
-            <svg class="icon"><use href="#i-refresh"/></svg><span>刷新额度</span>
-          </button>
-          <button type="button" class="ws-action" id="ws-relay">
-            <svg class="icon"><use href="#i-forward"/></svg><span>择优接力</span>
-          </button>
-          <button type="button" class="ws-action" id="ws-group">
-            <svg class="icon"><use href="#i-users"/></svg><span>并行广播</span>
-          </button>
-          <button type="button" class="ws-action" id="ws-sleep">
-            <svg class="icon"><use href="#i-moon"/></svg><span>休眠当前</span>
-          </button>
-          <button type="button" class="ws-action" id="ws-settings">
-            <svg class="icon"><use href="#i-settings"/></svg><span>设置与备份</span>
-          </button>
-        </div>
-        <div class="ws-foot">
-          <span>Ctrl+Tab 切换</span>
-          <span id="ws-version">v2.2.0</span>
         </div>
       </div>
 
@@ -244,6 +198,8 @@
               <button type="button" class="btn primary" id="d-open">打开账号会话</button>
               <button type="button" class="btn ghost" id="d-relay" hidden>页面接力</button>
               <button type="button" class="btn ghost" id="d-refresh">刷新额度</button>
+              <button type="button" class="btn ghost" id="d-sleep" hidden>休眠当前</button>
+              <button type="button" class="btn ghost" id="d-relaybest" hidden>择优接力</button>
               <button type="button" class="btn ghost" id="d-edit">编辑</button>
               <button type="button" class="btn ghost danger-text" id="d-delete">删除</button>
             </div>
@@ -592,58 +548,6 @@
           </div>
         </div>
       </form>
-    </div>
-  </div>
-
-  <!-- 联合工作组 -->
-  <div class="modal-layer" id="group-modal" hidden>
-    <div class="modal-backdrop" data-close="group"></div>
-    <div class="modal wide group-modal" role="dialog" aria-modal="true" aria-labelledby="group-title">
-      <div class="modal-head">
-        <div>
-          <h2 id="group-title">并行广播</h2>
-          <p>把同一个问题同时发到多个账号，收集各自回答（实验性）</p>
-        </div>
-        <button type="button" class="icon-btn" data-close="group" aria-label="关闭">
-          <svg class="icon"><use href="#i-x"/></svg>
-        </button>
-      </div>
-      <div class="modal-body">
-        <div class="group-note">
-          <svg class="icon"><use href="#i-alert"/></svg>
-          <span>依赖 muse.ai 页面结构，改版或未登录时可能失效。广播会真实发送消息并消耗额度。</span>
-        </div>
-        <div class="field">
-          <label>参与账号 <i>*</i></label>
-          <div class="group-members" id="group-members"></div>
-        </div>
-        <div class="field">
-          <label for="group-prompt">要广播的问题 <i>*</i></label>
-          <textarea id="group-prompt" rows="4" maxlength="4000" placeholder="例如：请用三点总结这个选题的受众痛点，并给出三个标题。"></textarea>
-        </div>
-        <div class="group-controls">
-          <label class="group-timeout">等待回复
-            <select id="group-timeout">
-              <option value="60000">60 秒</option>
-              <option value="120000" selected>120 秒</option>
-              <option value="180000">180 秒</option>
-              <option value="300000">300 秒</option>
-            </select>
-          </label>
-          <span class="group-status" id="group-status"></span>
-          <button type="button" class="btn primary" id="btn-group-run">
-            <svg class="icon"><use href="#i-forward"/></svg>广播提问
-          </button>
-        </div>
-        <div class="group-results" id="group-results"></div>
-      </div>
-      <div class="modal-foot">
-        <span class="foot-hint" id="group-foot">结果只保存在当前窗口，不会上传</span>
-        <div class="foot-actions">
-          <button type="button" class="btn ghost" id="btn-group-copy" disabled>复制全部回答</button>
-          <button type="button" class="btn ghost" data-close="group">关闭</button>
-        </div>
-      </div>
     </div>
   </div>
 

@@ -375,29 +375,6 @@ function registerIpc(ctx) {
     };
   });
 
-  handle('group:broadcast', async (payload) => {
-    if (!ctx.group) throw new Error('联合工作组尚未就绪');
-    const ids = payload && Array.isArray(payload.ids) ? payload.ids : [];
-    const prompt = clampPrompt(payload && payload.prompt);
-    if (!prompt) throw new Error('请输入要广播的问题');
-    const prompts = {};
-    for (const id of ids) {
-      const account = requireAccount(id);
-      const skill = resolveSkill(payload.skillId, account);
-      prompts[account.id] = composeSkillPrompt({
-        skill,
-        prompt,
-        accountName: account.name,
-      });
-    }
-    return ctx.group.broadcast({
-      ids,
-      prompt,
-      prompts,
-      timeoutMs: payload && payload.timeoutMs,
-    });
-  });
-
   handle('group:send', async (payload) => {
     if (!ctx.group) throw new Error('发送模块尚未就绪');
     const account = requireAccount(payload && payload.id);
