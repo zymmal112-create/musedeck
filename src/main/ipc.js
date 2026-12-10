@@ -424,6 +424,13 @@ function registerIpc(ctx) {
     return { prompt, result };
   });
 
+  handle('chat-history:get', () => (ctx.getChatHistory ? ctx.getChatHistory() : {}));
+
+  handle('chat-history:save', (payload) => {
+    if (!ctx.saveChatHistory) throw new Error('聊天历史存储未就绪');
+    return ctx.saveChatHistory(payload);
+  });
+
   handle('skill:create', (payload) => {
     if (ctx.state.skills.length >= MAX_SKILLS) throw new Error(`技能数量已达上限（${MAX_SKILLS} 个）`);
     const skill = normalizeSkill(payload || {});

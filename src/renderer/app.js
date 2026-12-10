@@ -244,6 +244,7 @@ const els = {
   chatMessages: $('#chat-messages'),
   chatComposer: $('#chat-composer'),
   chatInput: $('#chat-input'),
+  chatComposerHint: $('#chat-composer-hint'),
   chatSend: $('#chat-send'),
   chatRoomTitle: $('#chat-room-title'),
   chatRoomSub: $('#chat-room-sub'),
@@ -297,6 +298,12 @@ async function init() {
     state.themeSetting = data.settings.theme;
     applyTheme(data.settings.theme);
     applyInfo();
+    try {
+      const history = await api.getChatHistory();
+      if (history && typeof history === 'object' && !Array.isArray(history)) state.groupMessages = history;
+    } catch {
+      // chat history is best-effort
+    }
     render();
     renderUpdate();
     applyWorkspaceState();
@@ -537,6 +544,26 @@ function saveCurrentConvMessages() {
   if (!key) return;
   state.groupMessages[key] = state.chat.messages;
   if (els.chatInput) state.chatDrafts[key] = els.chatInput.value;
+  persistChatHistorySoon();
+}
+
+let chatHistoryTimer = null;
+function persistChatHistorySoon() {
+  clearTimeout(chatHistoryTimer);
+  chatHistoryTimer = setTimeout(() => {
+    try {
+      const merged = { ...state.groupMessages };
+      const key = currentConvKey();
+      if (key) merged[key] = state.chat.messages;
+      const snapshot = {};
+      for (const [k, list] of Object.entries(merged)) {
+        if (Array.isArray(list) && list.length) snapshot[k] = list.slice(-300).map((m) => ({ ...m }));
+      }
+      api.saveChatHistory(snapshot).catch(() => {});
+    } catch {
+      // best effort
+    }
+  }, 600);
 }
 
 function lastConvPreview(key) {
@@ -725,11 +752,8 @@ async function selectGroupConv(id) {
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.infoGroupName.textContent = group.name;
-  const firstMember = ((state.data && state.data.accounts) || []).find((entry) => entry.id === group.memberIds[0]);
-  els.chatRoomSub.textContent = firstMember
-    ? `${group.memberIds.length} 人 · 群主 ${firstMember.name}`
-    : `${group.memberIds.length} 人`;
-  els.chatInput.placeholder = '输入消息，@成员指定由谁回答…';
+  els.chatRoomSub.textContent = `${group.memberIds.length} 人`;
+  els.chatInput.placeholder = '输入消息，@成员指派汇报…';
   renderMemberGrid();
   renderChatMessages();
   renderChatRoom();
@@ -765,7 +789,7 @@ async function selectSingleConv(id) {
   showPane('single');
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
-  els.chatRoomSub.textContent = skillNameById(account.skillId) || '未绑定技能';
+  els.chatRoomSub.textContent = skillNameById(account.skillId) || '未挂载技能';
   els.chatInput.placeholder = `发送给「${account.name}」…`;
   renderChatMessages();
   renderChatRoom();
@@ -797,7 +821,7 @@ function accountBlock(account) {
     proxyAddr,
     isolationText(account),
     [account.timezone, account.locale].filter(Boolean).join(' · ') || '跟随系统',
-    skillNameById(account.skillId) ? `技能：${skillNameById(account.skillId)}` : '未绑定技能',
+    skillNameById(account.skillId) ? `技能：${skillNameById(account.skillId)}` : '未挂载技能',
     `上次打开：${timeAgo(account.lastOpenedAt)}`,
   ];
   const quota = quotaInfo(account.quota);
@@ -1973,6 +1997,21 @@ function handleGroupProgress(payload) {
   }
 }
 
+function updateChatComposerHint() {
+  const hint = els.chatComposerHint;
+  if (!hint) return;
+  if (!state.chat.groupId || state.chat.singleId) {
+    hint.hidden = true;
+    hint.textContent = '';
+    return;
+  }
+  hint.hidden = false;
+  const targets = findMentionedMembers(els.chatInput.value, chatMembers());
+  hint.textContent = targets.length
+    ? `将由 ${targets.map((member) => member.name).join('、')} 向你汇报`
+    : '未 @ 任何成员：发送后仅发布到群里，等你 @ 成员指派汇报';
+}
+
 function renderChatRoom() {
   const chat = state.chat;
   els.chatStart.disabled = chat.busy;
@@ -1990,6 +2029,7 @@ function renderChatRoom() {
   els.chatRoomTitle.textContent = chat.topic || (state.chat.singleId ? '单独会话' : '群聊');
   els.chatStatus.textContent = chat.status || '';
   updateChatCost();
+  updateChatComposerHint();
 }
 
 function renderChatMessages() {
@@ -2011,7 +2051,7 @@ function renderChatMessages() {
     } else {
       children.push(el('div', { class: 'chat-empty-icon' }, icon('users')));
       children.push(el('div', { class: 'chat-empty-title' }, '开始群聊'));
-      children.push(el('div', { class: 'chat-empty-sub' }, '@指定成员回答，或让群主先汇报；需要讨论时点聊天信息里的「让他们讨论」。'));
+      children.push(el('div', { class: 'chat-empty-sub' }, '@成员指派汇报，他解决不了会自己 @ 同伴讨论；你审核后再定下一步。需要全员讨论时点聊天信息里的「让他们讨论」。'));
       const members = chatMembers();
       if (members.length) {
         children.push(el('div', { class: 'chat-empty-members' },
@@ -2136,22 +2176,14 @@ async function runAutoDiscuss(runId, seedText) {
       firstTurn = false;
     }
   }
+  persistChatHistorySoon();
   if (runId !== state.chat.runId) return;
   const stopped = state.chat.stopped;
-  if (!stopped && members.length) {
-    state.chat.messages.push({ role: 'system', text: '最后由群主汇总结论' });
-    renderChatMessages();
-    await chatTurnFor(runId, members[0], {
-      mode: 'chat',
-      userMessage: '请基于上面的讨论，给出最终结论和下一步行动建议，控制在 300 字以内。',
-    });
-    if (runId !== state.chat.runId) return;
-  }
   state.chat.busy = false;
   state.chat.stopped = false;
-  state.chat.messages.push({ role: 'system', text: stopped ? '讨论已停止' : '讨论结束' });
+  state.chat.messages.push({ role: 'system', text: stopped ? '讨论已停止' : '讨论结束，请审核' });
   renderChatMessages();
-  setChatStatus(stopped ? '已停止' : '讨论结束');
+  setChatStatus(stopped ? '已停止' : '讨论结束，请审核');
   renderChatRoom();
 }
 
@@ -2210,51 +2242,73 @@ async function sendChatMessage() {
   setChatStatus('正在发送…');
   renderChatMessages();
   renderChatRoom();
-  // Group sends are directed, not broadcast: @mentioned members answer in
-  // mention order; without a mention only the group owner (first member)
-  // reports back. Members may hand off mid-thread by @-mentioning a peer in
-  // their reply (bounded chain, max 2 turns per member, 6 handoffs total).
-  // Full-group discussion happens only via auto-discuss.
+  // Directed reporting: the user assigns by @mention, members report back
+  // for the user to review. Without a mention a group send is only published
+  // to the log — nobody auto-replies. A reporting member who cannot finish
+  // alone may @ peers in their reply to pull them in (bounded chain: max 2
+  // turns per member, 6 handoffs). Full-group discussion is auto-discuss.
   let targets = members;
-  if (!isSingle) {
-    const mentioned = findMentionedMembers(prompt, members);
-    targets = mentioned.length ? mentioned : members.slice(0, 1);
-  }
-  const queue = [...targets];
+  if (!isSingle) targets = findMentionedMembers(prompt, members);
+  const runTurn = async (account) => {
+    let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+    if (!ok && runId === state.chat.runId && !state.chat.stopped) {
+      setChatStatus(`「${account.name}」未回复，正在重试一次…`);
+      ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+    }
+    return ok;
+  };
+  const queue = [];
   const turnCounts = new Map();
   let handoffs = 0;
+  const enqueueFromReply = (account) => {
+    if (isSingle) return;
+    const last = [...state.chat.messages].reverse().find((m) => m.role === 'member' && m.id === account.id);
+    const next = findMentionedMembers(last && last.text, members)
+      .filter((member) => member.id !== account.id);
+    const queued = [];
+    for (const member of next) {
+      if (handoffs >= 6) break;
+      if (queue.some((entry) => entry.id === member.id)) continue;
+      if ((turnCounts.get(member.id) || 0) >= 2) continue;
+      queue.push(member);
+      queued.push(member);
+      handoffs += 1;
+    }
+    if (queued.length && runId === state.chat.runId && !state.chat.stopped) {
+      state.chat.messages.push({ role: 'system', text: `「${account.name}」请 ${queued.map((m) => m.name).join('、')} 补充` });
+      renderChatMessages();
+    }
+  };
+  if (!isSingle && targets.length > 1) {
+    // First wave runs in parallel across accounts; hand-offs stay sequential.
+    targets.forEach((account) => turnCounts.set(account.id, 1));
+    const wave = await Promise.all(targets.map(async (account) => ({ account, ok: await runTurn(account) })));
+    if (runId === state.chat.runId && !state.chat.stopped) {
+      wave.forEach(({ account, ok }) => { if (ok) enqueueFromReply(account); });
+    }
+  } else {
+    for (const account of targets) {
+      if (runId !== state.chat.runId || state.chat.stopped) break;
+      turnCounts.set(account.id, 1);
+      const ok = await runTurn(account);
+      if (ok) enqueueFromReply(account);
+    }
+  }
   while (queue.length) {
     if (runId !== state.chat.runId || state.chat.stopped) break;
     const account = queue.shift();
     const seen = turnCounts.get(account.id) || 0;
     if (seen >= 2) continue;
     turnCounts.set(account.id, seen + 1);
-    let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
-    if (!ok && runId === state.chat.runId && !state.chat.stopped) {
-      setChatStatus(`「${account.name}」未回复，正在重试一次…`);
-      ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
-    }
-    if (!ok || isSingle) continue;
-    const last = [...state.chat.messages].reverse().find((m) => m.role === 'member' && m.id === account.id);
-    const next = findMentionedMembers(last && last.text, members)
-      .filter((member) => member.id !== account.id);
-    for (const member of next) {
-      if (handoffs >= 6) break;
-      if (queue.some((entry) => entry.id === member.id)) continue;
-      if ((turnCounts.get(member.id) || 0) >= 2) continue;
-      queue.push(member);
-      handoffs += 1;
-    }
-    if (next.length && runId === state.chat.runId && !state.chat.stopped) {
-      state.chat.messages.push({ role: 'system', text: `「${account.name}」请 ${next.map((m) => m.name).join('、')} 补充` });
-      renderChatMessages();
-    }
+    const ok = await runTurn(account);
+    if (ok) enqueueFromReply(account);
   }
+  persistChatHistorySoon();
   if (runId !== state.chat.runId) return;
   const stopped = state.chat.stopped;
   state.chat.busy = false;
   state.chat.stopped = false;
-  setChatStatus(stopped ? '已停止' : '本轮回复完成');
+  setChatStatus(stopped ? '已停止' : (!isSingle && !targets.length ? '已发布，等你 @ 成员指派汇报' : '本轮回复完成'));
   renderChatRoom();
 }
 
@@ -2924,6 +2978,7 @@ function bindEvents() {
   els.chatSend.addEventListener('click', sendChatMessage);
   els.chatCopy.addEventListener('click', copyChat);
   els.chatClear.addEventListener('click', clearChat);
+  els.chatInput.addEventListener('input', updateChatComposerHint);
   els.chatInput.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();

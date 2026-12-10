@@ -150,11 +150,12 @@
           <p class="hint chat-empty" id="chat-empty">发一条消息，成员们会依次回复。</p>
         </div>
         <div class="chat-composer" id="chat-composer">
-          <textarea id="chat-input" rows="1" maxlength="4000" placeholder="输入消息，@成员指定由谁回答…"></textarea>
+          <textarea id="chat-input" rows="1" maxlength="4000" placeholder="输入消息，@成员指派汇报…"></textarea>
           <button type="button" class="btn primary chat-send-btn" id="chat-send" aria-label="发送">
             <svg class="icon"><use href="#i-send"/></svg>
           </button>
         </div>
+        <div class="hint chat-composer-hint" id="chat-composer-hint" hidden></div>
         <div class="info-panel" id="info-panel">
           <div class="info-head"><span class="t">聊天信息</span><button class="info-close" id="info-close" aria-label="关闭">×</button></div>
           <div class="member-grid" id="member-grid"></div>

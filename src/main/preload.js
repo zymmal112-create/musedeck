@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('musedeck', {
 
   sendToAccount: (payload) => call('group:send', payload),
   chatTurn: (payload) => call('chat:turn', payload),
+  getChatHistory: () => call('chat-history:get'),
+  saveChatHistory: (payload) => call('chat-history:save', payload),
   createChatGroup: (payload) => call('chatgroup:create', payload),
   updateChatGroup: (payload) => call('chatgroup:update', payload),
   deleteChatGroup: (id) => call('chatgroup:delete', id),

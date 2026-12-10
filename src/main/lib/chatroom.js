@@ -73,7 +73,7 @@ function buildTurnPrompt({
         : '请阅读已有讨论，回应至少一位其他成员的观点，补充新的信息，不要重复别人说过的话。')
       : single
         ? '请阅读对话记录，针对最新一条消息给出你的回答，控制在 400 字以内。'
-        : '请阅读群聊记录，针对最新一条消息给出你的回答，控制在 400 字以内。如果这个问题需要其他成员的专业视角才能解决，在回答末尾用 @成员名 请他补充（一次最多点名2人，并简述需要他补充什么）；能自己解决就不要点名，避免全员空转。';
+        : '请阅读群聊记录，针对最新一条消息向用户汇报（先给结论或成果，需要用户把关的写清审核点），控制在 400 字以内。如果这个问题需要其他成员的专业视角才能解决，在回答末尾用 @成员名 请他补充（一次最多点名2人，并简述需要他补充什么）；能自己解决就不要点名，避免全员空转。';
   const latest = safeMode === 'chat' ? clamp(userMessage, MAX_USER_MESSAGE) : '';
   // Skill content gets whatever room the question leaves (up to MAX_ROLE),
   // reserving a slice for the transcript — long imported skills must not be
@@ -94,6 +94,35 @@ function buildTurnPrompt({
   return parts.join('\n\n').slice(0, MAX_TURN_PROMPT);
 }
 
+const HISTORY_ROLES = new Set(['user', 'member', 'system', 'error']);
+
+function normalizeChatHistory(input) {
+  const out = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+  for (const [key, list] of Object.entries(input)) {
+    if (!/^(g|s):[A-Za-z0-9_-]+$/.test(key) || !Array.isArray(list)) continue;
+    const cleaned = [];
+    for (const item of list.slice(-300)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      if (!HISTORY_ROLES.has(item.role)) continue;
+      const text = clamp(item.text, 4000);
+      if (!text) continue;
+      cleaned.push({
+        role: item.role,
+        ...(typeof item.id === 'string' && item.id ? { id: item.id.slice(0, 64) } : {}),
+        ...(item.name ? { name: clamp(item.name, 40) } : {}),
+        ...(item.roleLabel ? { roleLabel: clamp(item.roleLabel, 40) } : {}),
+        ...(item.estimated ? { estimated: true } : {}),
+        ...(Number.isFinite(item.ts) ? { ts: item.ts } : {}),
+        text,
+      });
+    }
+    if (cleaned.length) out[key] = cleaned;
+    if (Object.keys(out).length >= 200) break;
+  }
+  return out;
+}
+
 function estimateTurns(members, rounds) {
   const count = Array.isArray(members) ? members.length : Number(members) || 0;
   const total = Math.max(1, Math.min(MAX_ROUNDS, Number(rounds) || 1));
@@ -112,4 +141,5 @@ module.exports = {
   formatTranscript,
   buildTurnPrompt,
   estimateTurns,
+  normalizeChatHistory,
 };

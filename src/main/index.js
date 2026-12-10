@@ -16,6 +16,7 @@ const { createUpdater } = require('./updater');
 const { createQuotaManager } = require('./quota');
 const { createGroupManager } = require('./group');
 const { isExhausted, chooseAutoCandidate } = require('./lib/quota');
+const { normalizeChatHistory } = require('./lib/chatroom');
 
 const isSmoke = process.argv.includes('--smoke-test');
 const startHidden = process.argv.includes('--hidden');
@@ -43,6 +44,7 @@ if (isSmoke) {
 
 let state = null;
 let store = null;
+let chatHistoryStore = null;
 let logger = null;
 let paths = null;
 let windows = null;
@@ -98,6 +100,10 @@ async function start() {
 
   const defaults = { version: 1, settings: normalizeSettings({}), accounts: [], skills: [] };
   store = new JsonStore(paths.stateFile, { defaults, normalize: normalizeWithSecrets });
+  chatHistoryStore = new JsonStore(path.join(paths.dataDir, 'chat-history.json'), {
+    defaults: {},
+    normalize: normalizeChatHistory,
+  });
   try {
     state = store.load();
   } catch (err) {
@@ -176,6 +182,19 @@ async function start() {
     dashboard: () => dashboard,
     applySettings,
     openAccountById,
+    getChatHistory: () => {
+      try {
+        return chatHistoryStore.load();
+      } catch (err) {
+        logger.warn('聊天历史读取失败', { error: err.message });
+        return {};
+      }
+    },
+    saveChatHistory: (history) => {
+      const clean = normalizeChatHistory(history);
+      chatHistoryStore.save(clean);
+      return clean;
+    },
   });
 
   app.on('login', handleProxyLogin);
@@ -861,6 +880,7 @@ async function runSmoke() {
       placeholder: document.getElementById('chat-input').placeholder,
       members: typeof chatMembers === 'function' ? chatMembers().length : -1,
       memberNames: typeof chatMembers === 'function' ? chatMembers().map((account) => account.name).join(',') : '',
+      historyConvs: typeof state !== 'undefined' && state && state.groupMessages ? Object.keys(state.groupMessages).length : -1,
     }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('info-close').click()`, true);
     await delay(240);

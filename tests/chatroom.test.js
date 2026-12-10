@@ -6,6 +6,7 @@ const {
   buildTurnPrompt,
   formatTranscript,
   estimateTurns,
+  normalizeChatHistory,
   MAX_TURN_PROMPT,
 } = require('../src/main/lib/chatroom');
 
@@ -104,6 +105,25 @@ test('协作流水线使用通用衔接指令，职责由所选技能决定', ()
     assert.ok(!prompt.includes('第 1 / 4 位'));
     assert.ok(prompt.length <= MAX_TURN_PROMPT);
   }
+});
+
+test('聊天历史归一化过滤无效条目并截断超长文本', () => {
+  const history = normalizeChatHistory({
+    'g:abc': [
+      { role: 'member', name: 'A', text: '你好', id: 'x1', ts: 1 },
+      { role: 'bad', text: '丢弃' },
+      'junk',
+      { role: 'user', text: 'x'.repeat(5000) },
+    ],
+    'bad-key': [{ role: 'user', text: '丢弃' }],
+    's:acc1': [],
+  });
+  assert.equal(history['g:abc'].length, 2);
+  assert.equal(history['g:abc'][0].text, '你好');
+  assert.ok(history['g:abc'][1].text.length <= 4000);
+  assert.equal(history['bad-key'], undefined);
+  assert.equal(history['s:acc1'], undefined);
+  assert.deepEqual(normalizeChatHistory(null), {});
 });
 
 test('轮次估算按人数乘以轮数', () => {
