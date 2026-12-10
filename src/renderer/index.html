@@ -90,7 +90,11 @@
           </button>
           <div class="list-foot-row">
             <span class="list-foot-stats" id="list-foot-stats"></span>
-            <button type="button" class="btn small text" id="btn-open-all">打开全部</button>
+            <span class="list-foot-actions">
+              <button type="button" class="btn small text" id="btn-refresh-quota">刷新额度</button>
+              <button type="button" class="btn small text" id="btn-close-all">全部关闭</button>
+              <button type="button" class="btn small text" id="btn-open-all">打开全部</button>
+            </span>
           </div>
         </div>
       </div>
@@ -213,14 +217,7 @@
             <div class="t" id="d-head-name"></div>
             <div class="s" id="d-head-sub"></div>
           </div>
-          <div class="head-icons">
-            <button type="button" class="btn small ghost" id="btn-refresh-quota">
-              <svg class="icon"><use href="#i-refresh"/></svg>刷新额度
-            </button>
-            <button type="button" class="btn small ghost" id="btn-close-all">
-              <svg class="icon"><use href="#i-x"/></svg>全部关闭
-            </button>
-          </div>
+
         </div>
         <div class="detail-wrap">
           <div class="detail-col">
@@ -233,6 +230,7 @@
             </div>
             <div class="kv">
               <div class="r"><span class="k">代理出口</span><span class="v" id="d-ip"></span></div>
+              <div class="r"><span class="k">隔离状态</span><span class="v" id="d-iso"></span></div>
               <div class="r"><span class="k">时区 / 语言</span><span class="v" id="d-tz"></span></div>
               <div class="r"><span class="k">绑定技能</span><span class="v" id="d-skill"></span></div>
               <div class="r"><span class="k">剩余额度</span><span class="v"><span class="quota-bar"><i id="d-quota-bar"></i></span><span id="d-quota-text"></span></span></div>
@@ -241,6 +239,8 @@
             </div>
             <div class="detail-btns">
               <button type="button" class="btn primary" id="d-open">打开账号会话</button>
+              <button type="button" class="btn ghost" id="d-relay" hidden>页面接力</button>
+              <button type="button" class="btn ghost" id="d-refresh">刷新额度</button>
               <button type="button" class="btn ghost" id="d-edit">编辑</button>
               <button type="button" class="btn ghost danger-text" id="d-delete">删除</button>
             </div>

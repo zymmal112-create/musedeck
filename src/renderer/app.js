@@ -265,6 +265,9 @@ const els = {
   dState: $('#d-state'),
   dOpened: $('#d-opened'),
   dOpen: $('#d-open'),
+  dRelay: $('#d-relay'),
+  dRefresh: $('#d-refresh'),
+  dIso: $('#d-iso'),
   dEdit: $('#d-edit'),
   dDelete: $('#d-delete'),
   chatRounds: $('#chat-rounds'),
@@ -591,7 +594,18 @@ function renderConvList() {
     const runtime = state.data.runtime[account.id];
     const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
     const selected = state.activeConv && state.activeConv.kind === 'account' && state.activeConv.id === account.id;
-    const row = el('div', { class: `conv-row${selected ? ' selected' : ''}` },
+    const grip = el('button', { type: 'button', class: 'icon-btn grip', title: '拖动排序', draggable: 'true' }, icon('grip'));
+    grip.addEventListener('dragstart', (event) => {
+      draggingId = account.id;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', account.id);
+      row.classList.add('dragging');
+    });
+    grip.addEventListener('dragend', () => {
+      row.classList.remove('dragging');
+      document.querySelectorAll('.conv-row.drag-over').forEach((node) => node.classList.remove('drag-over'));
+    });
+    const row = el('div', { class: `conv-row${selected ? ' selected' : ''}`, 'data-id': account.id },
       buildAvatar(account),
       el('div', { class: 'meta' },
         el('div', { class: 'name' }, account.name),
@@ -601,8 +615,25 @@ function renderConvList() {
         el('span', { class: 'time' }, timeAgo(account.lastOpenedAt)),
         el('span', { class: `conv-dot${isOpen ? ' on' : ''}` }),
       ),
+      grip,
     );
-    row.addEventListener('click', () => selectAccountConv(account.id));
+    row.addEventListener('dragover', (event) => {
+      if (!draggedId() || draggedId() === account.id) return;
+      event.preventDefault();
+      row.classList.add('drag-over');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+    row.addEventListener('drop', async (event) => {
+      event.preventDefault();
+      row.classList.remove('drag-over');
+      const source = draggedId();
+      if (!source || source === account.id) return;
+      await reorderAccount(source, account.id);
+    });
+    row.addEventListener('click', () => {
+      if (selected) openAccount(account);
+      else selectAccountConv(account.id);
+    });
     rows.push(row);
   }
   els.convList.replaceChildren(...(rows.length
@@ -678,6 +709,17 @@ function selectGroupConv(id) {
   renderConvList();
 }
 
+function isolationText(account) {
+  const mode = account.proxy && account.proxy.mode;
+  if (mode === 'system') return '跟随系统 · 与全部账号共用出口';
+  if (mode === 'direct') return '直连 · 共用本机出口';
+  const duplicated = state.data.accounts.some((other) => other.id !== account.id
+    && other.proxy.host === account.proxy.host
+    && other.proxy.port === account.proxy.port
+    && other.proxy.username === account.proxy.username);
+  return duplicated ? '独立代理 · 与其它账号共用同一代理' : '独立代理 · 出口独立';
+}
+
 function renderAccountDetail(account) {
   const runtime = (state.data.runtime || {})[account.id];
   const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
@@ -693,6 +735,9 @@ function renderAccountDetail(account) {
   els.dName.textContent = account.name;
   els.dNote.textContent = account.note || '未填写备注';
   els.dIp.textContent = proxyLabel(account.proxy);
+  els.dIso.textContent = isolationText(account);
+  els.dRelay.hidden = !isOpen;
+  els.dRefresh.hidden = !isOpen;
   els.dTz.textContent = [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · ');
   els.dSkill.textContent = skillNameById(account.skillId) || '未绑定技能';
   const quota = quotaInfo(account.quota);
@@ -717,6 +762,7 @@ function renderMemberGrid() {
     .map((account) => el('div', { class: 'member-tile' },
       buildAvatar(account),
       el('div', { class: 'nm' }, account.name),
+      el('div', { class: 'nm2' }, skillNameById(account.skillId) || '未绑定技能'),
     ));
   const plus = el('div', { class: 'member-tile' },
     el('div', { class: 'plus' }, '+'),
@@ -2662,6 +2708,14 @@ function bindEvents() {
     const account = state.data.accounts.find((entry) => entry.id === state.detailId);
     if (account) openAccount(account);
   });
+  els.dRelay.addEventListener('click', () => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (account) openRelay(account);
+  });
+  els.dRefresh.addEventListener('click', (event) => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (account) refreshQuota(account, event.currentTarget);
+  });
   els.dEdit.addEventListener('click', () => {
     const account = state.data.accounts.find((entry) => entry.id === state.detailId);
     if (account) openAccountModal(account);
@@ -3029,7 +3083,7 @@ function icon(name, cls = 'icon') {
 
 /* track HTML5 drag source */
 document.addEventListener('dragstart', (event) => {
-  const card = event.target.closest('.card');
+  const card = event.target.closest('.conv-row');
   if (card) draggingId = card.dataset.id;
 });
 document.addEventListener('dragend', () => {

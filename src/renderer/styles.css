@@ -249,6 +249,12 @@ body {
 .list-add-btn { width: 100%; justify-content: center; }
 .list-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .list-foot-stats { font-size: 11px; color: var(--faint); }
+.list-foot-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.conv-row.drag-over { background: var(--panel-3); }
+.conv-row.dragging { opacity: 0.35; }
+.conv-row .grip { opacity: 0; width: 26px; height: 26px; flex-shrink: 0; }
+.conv-row:hover .grip { opacity: 1; }
+.member-tile .nm2 { font-size: 10px; color: var(--faint); max-width: 76px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list-empty { padding: 28px 18px; text-align: center; color: var(--faint); font-size: 12px; line-height: 1.7; }
 
 .logo,
