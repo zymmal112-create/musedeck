@@ -32,9 +32,9 @@ const AUTH_HOSTS = [
   'threads.net',
 ];
 
-const DEFAULT_SIDEBAR_WIDTH = 238;
-const MIN_SIDEBAR_WIDTH = 180;
-const MAX_SIDEBAR_WIDTH = 460;
+const DEFAULT_SIDEBAR_WIDTH = 356;
+const MIN_SIDEBAR_WIDTH = 356;
+const MAX_SIDEBAR_WIDTH = 356;
 const SLEEP_SWEEP_MS = 60 * 1000;
 
 function partitionFor(id) {

@@ -211,11 +211,36 @@ function normalizeState(raw) {
   for (const account of accounts) {
     if (account.skillId && !skillIds.has(account.skillId)) account.skillId = '';
   }
+  const groups = [];
+  const groupIds = new Set();
+  for (const item of Array.isArray(input.groups) ? input.groups : []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const memberIds = [];
+    const seen = new Set();
+    for (const rawId of Array.isArray(item.memberIds) ? item.memberIds : []) {
+      const id = text(rawId, 64);
+      if (!id || seen.has(id) || !ids.has(id)) continue;
+      seen.add(id);
+      memberIds.push(id);
+      if (memberIds.length >= 6) break;
+    }
+    if (memberIds.length < 2) continue;
+    const group = {
+      id: typeof item.id === 'string' && item.id && !groupIds.has(item.id) ? item.id.slice(0, 64) : randomUUID(),
+      name: text(item.name, 40) || '群聊',
+      memberIds,
+      createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt.slice(0, 40) : new Date().toISOString(),
+    };
+    groupIds.add(group.id);
+    groups.push(group);
+    if (groups.length >= 24) break;
+  }
   return {
     version: 1,
     settings: normalizeSettings(input.settings),
     accounts,
     skills,
+    groups,
   };
 }
 

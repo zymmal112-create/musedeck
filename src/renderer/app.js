@@ -59,7 +59,12 @@ const state = {
   networkAudit: null,
   networkBusy: false,
   networkMatchBusy: false,
+  activeConv: null,
+  groupMessages: {},
+  detailId: null,
+  picker: null,
   chat: {
+    groupId: null,
     members: new Set(),
     started: false,
     busy: false,
@@ -77,30 +82,23 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
 const els = {
-  grid: $('#grid'),
-  empty: $('#empty'),
+  convList: $('#conv-list'),
+  convPane: $('#conv-pane'),
+  listFootStats: $('#list-foot-stats'),
   emptyTitle: $('#empty-title'),
   emptyDesc: $('#empty-desc'),
   emptyBtn: $('#btn-empty-add'),
   filters: $('#filters'),
   search: $('#search'),
-  navCount: $('#nav-count'),
-  navSkillCount: $('#nav-skill-count'),
-  statTotal: $('#stat-total'),
-  statRunning: $('#stat-running'),
-  statProxy: $('#stat-proxy'),
   countAll: $('#count-all'),
   countOpen: $('#count-open'),
   countClosed: $('#count-closed'),
   countSleep: $('#count-sleep'),
   chipSleep: $('#chip-sleep'),
   countProxy: $('#count-proxy'),
-  limitHint: $('#limit-hint'),
   statusText: $('#status-text'),
   statusData: $('#status-data'),
   statusVersion: $('#status-version'),
-  sideDataLabel: $('#side-data-label'),
-  sideVersion: $('#side-version'),
   openAll: $('#btn-open-all'),
   closeAll: $('#btn-close-all'),
   add: $('#btn-add'),
@@ -251,11 +249,25 @@ const els = {
   networkWarnings: $('#network-warnings'),
   networkList: $('#network-list'),
 
-  chatModal: $('#chat-modal'),
-  chatMembers: $('#chat-members'),
-  chatTopic: $('#chat-topic'),
+  paneGroup: $('#pane-group'),
+  paneAccount: $('#pane-account'),
+  paneEmpty: $('#pane-empty'),
+  dHeadName: $('#d-head-name'),
+  dHeadSub: $('#d-head-sub'),
+  dAvatar: $('#d-avatar'),
+  dName: $('#d-name'),
+  dNote: $('#d-note'),
+  dIp: $('#d-ip'),
+  dTz: $('#d-tz'),
+  dSkill: $('#d-skill'),
+  dQuotaBar: $('#d-quota-bar'),
+  dQuotaText: $('#d-quota-text'),
+  dState: $('#d-state'),
+  dOpened: $('#d-opened'),
+  dOpen: $('#d-open'),
+  dEdit: $('#d-edit'),
+  dDelete: $('#d-delete'),
   chatRounds: $('#chat-rounds'),
-  chatRoundsField: $('.chat-rounds-field'),
   chatStart: $('#btn-chat-start'),
   chatStatus: $('#chat-status'),
   chatStop: $('#btn-chat-stop'),
@@ -266,8 +278,21 @@ const els = {
   chatInput: $('#chat-input'),
   chatSend: $('#chat-send'),
   chatRoomTitle: $('#chat-room-title'),
-  chatCost: $('#chat-cost'),
-  chatFoot: $('#chat-foot'),
+  chatRoomSub: $('#chat-room-sub'),
+  infoPanel: $('#info-panel'),
+  infoClose: $('#info-close'),
+  groupMore: $('#group-more'),
+  memberGrid: $('#member-grid'),
+  infoGroupName: $('#info-group-name'),
+  chatGroupDelete: $('#btn-chat-group-delete'),
+  chatClearInfo: $('#btn-chat-clear-info'),
+  memberPickerModal: $('#member-picker-modal'),
+  memberPickerTitle: $('#member-picker-title'),
+  memberPickerSub: $('#member-picker-sub'),
+  memberPickerNameField: $('#member-picker-name-field'),
+  groupNameInput: $('#group-name-input'),
+  memberPickerList: $('#member-picker-list'),
+  memberPickerSave: $('#btn-member-picker-save'),
 
   confirmModal: $('#confirm-modal'),
   confirmTitle: $('#confirm-title'),
@@ -337,11 +362,8 @@ async function init() {
 function applyInfo() {
   if (!state.info) return;
   const version = `v${state.info.version}`;
-  els.sideVersion.textContent = version;
   els.wsVersion.textContent = version;
   els.statusVersion.textContent = `MuseDeck ${version}`;
-  els.sideDataLabel.textContent = shortPath(state.info.dataDir);
-  els.sideDataLabel.title = state.info.dataDir;
   els.statusData.textContent = shortPath(state.info.dataDir);
   els.statusData.title = state.info.dataDir;
   els.dataDirText.textContent = shortPath(state.info.dataDir);
@@ -469,38 +491,21 @@ function render() {
   const running = runtimeEntries.length - sleeping;
   const proxied = accounts.filter((account) => ['http', 'https', 'socks5'].includes(account.proxy.mode)).length;
 
-  els.navCount.textContent = accounts.length;
-  els.navSkillCount.textContent = String((state.data.skills || []).length);
   syncSkillSelects();
-  els.statTotal.textContent = accounts.length;
-  els.statRunning.textContent = running;
-  els.statProxy.textContent = proxied;
   els.countAll.textContent = accounts.length;
   els.countOpen.textContent = running;
   els.countClosed.textContent = Math.max(0, accounts.length - runtimeEntries.length);
   els.countSleep.textContent = sleeping;
   els.chipSleep.hidden = sleeping === 0;
   els.countProxy.textContent = proxied;
-  els.limitHint.textContent = `运行 ${running}${sleeping ? ` · 休眠 ${sleeping}` : ''} / 上限 ${settings.maxOpenWindows}`;
+  els.listFootStats.textContent = `${accounts.length} 个账号 · ${running} 运行中 · 上限 ${settings.maxOpenWindows}`;
 
   $$('.chip', els.filters).forEach((chip) => {
     chip.classList.toggle('active', chip.dataset.filter === state.filter);
   });
 
-  const list = filteredAccounts();
-  els.grid.replaceChildren(...list.map((account, index) => accountCard(account, index)));
-  els.grid.hidden = list.length === 0;
-  els.empty.hidden = list.length !== 0;
-
-  if (!accounts.length) {
-    els.emptyTitle.textContent = '还没有添加账号';
-    els.emptyDesc.innerHTML = '每个账号运行在完全隔离的会话里，登录一次后长期保持。<br>可以给每个账号配置独立的代理出口。';
-    els.emptyBtn.hidden = false;
-  } else if (!list.length) {
-    els.emptyTitle.textContent = '没有匹配的账号';
-    els.emptyDesc.textContent = '换个关键词或筛选条件试试。';
-    els.emptyBtn.hidden = true;
-  }
+  renderConvList();
+  ensureConvSelection();
 
   els.openAll.disabled = !accounts.some((account) => !runtime[account.id] || runtime[account.id].state === 'sleeping');
   els.closeAll.disabled = runtimeEntries.length === 0;
@@ -525,125 +530,200 @@ function filteredAccounts() {
   });
 }
 
-function accountCard(account, index) {
-  const runtime = state.data.runtime[account.id];
+
+function formatClock(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch {
+    return '';
+  }
+}
+
+function currentGroup() {
+  return ((state.data && state.data.groups) || []).find((group) => group.id === state.chat.groupId) || null;
+}
+
+function groupAvaEl(group) {
+  const members = (group.memberIds || [])
+    .map((id) => state.data.accounts.find((account) => account.id === id))
+    .filter(Boolean)
+    .slice(0, 4);
+  const box = el('div', { class: 'group-ava' });
+  for (const account of members) {
+    const cell = el('i', {}, (account.name || '?').trim().charAt(0).toUpperCase());
+    cell.style.background = tintOfColor(account.color || COLORS[0]);
+    cell.style.color = account.color || COLORS[0];
+    box.append(cell);
+  }
+  return box;
+}
+
+function lastGroupPreview(groupId) {
+  const msgs = state.chat.groupId === groupId ? state.chat.messages : (state.groupMessages[groupId] || []);
+  const last = [...msgs].reverse().find((m) => m.role === 'user' || m.role === 'member');
+  if (!last) return { text: '尚未发言', time: '' };
+  const who = last.role === 'user' ? '我' : (last.name || '成员');
+  return { text: `${who}：${last.text || ''}`, time: formatClock(last.ts) };
+}
+
+function renderConvList() {
+  if (!els.convList || !state.data) return;
+  const groups = state.data.groups || [];
+  const query = state.search.trim().toLowerCase();
+  const rows = [];
+  for (const group of groups) {
+    if (query && !group.name.toLowerCase().includes(query)) continue;
+    const preview = lastGroupPreview(group.id);
+    const selected = state.activeConv && state.activeConv.kind === 'group' && state.activeConv.id === group.id;
+    const row = el('div', { class: `conv-row${selected ? ' selected' : ''}` },
+      groupAvaEl(group),
+      el('div', { class: 'meta' },
+        el('div', { class: 'name' }, group.name),
+        el('div', { class: 'sub' }, preview.text),
+      ),
+      el('div', { class: 'right' }, el('span', { class: 'time' }, preview.time || '')),
+    );
+    row.addEventListener('click', () => selectGroupConv(group.id));
+    rows.push(row);
+  }
+  for (const account of filteredAccounts()) {
+    const runtime = state.data.runtime[account.id];
+    const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
+    const selected = state.activeConv && state.activeConv.kind === 'account' && state.activeConv.id === account.id;
+    const row = el('div', { class: `conv-row${selected ? ' selected' : ''}` },
+      buildAvatar(account),
+      el('div', { class: 'meta' },
+        el('div', { class: 'name' }, account.name),
+        el('div', { class: 'sub' }, account.note || proxyLabel(account.proxy)),
+      ),
+      el('div', { class: 'right' },
+        el('span', { class: 'time' }, timeAgo(account.lastOpenedAt)),
+        el('span', { class: `conv-dot${isOpen ? ' on' : ''}` }),
+      ),
+    );
+    row.addEventListener('click', () => selectAccountConv(account.id));
+    rows.push(row);
+  }
+  els.convList.replaceChildren(...(rows.length
+    ? rows
+    : [el('div', { class: 'list-empty' }, state.data.accounts.length ? '没有匹配的结果，换个关键词试试。' : '还没有账号，点下方「添加账号」。')]));
+}
+
+function showPane(kind) {
+  els.paneAccount.hidden = kind !== 'account';
+  els.paneGroup.hidden = kind !== 'group';
+  els.paneEmpty.hidden = kind !== 'empty';
+  const accountsBtn = $('#nav-accounts');
+  const chatBtn = $('#nav-chat');
+  if (accountsBtn) accountsBtn.classList.toggle('active', kind !== 'group');
+  if (chatBtn) chatBtn.classList.toggle('active', kind === 'group');
+}
+
+function ensureConvSelection() {
+  const conv = state.activeConv;
+  const groups = (state.data && state.data.groups) || [];
+  if (conv && conv.kind === 'group' && groups.some((g) => g.id === conv.id)) return;
+  if (conv && conv.kind === 'account' && state.data.accounts.some((a) => a.id === conv.id)) return;
+  if (groups.length) {
+    selectGroupConv(groups[0].id);
+    return;
+  }
+  if (state.data.accounts.length) {
+    selectAccountConv(state.data.accounts[0].id);
+    return;
+  }
+  state.activeConv = null;
+  showPane('empty');
+}
+
+function selectAccountConv(id) {
+  const account = state.data.accounts.find((entry) => entry.id === id);
+  if (!account) return;
+  if (state.workspace && state.workspace.activeId) {
+    openAccount(account);
+    return;
+  }
+  if (state.chat.groupId) {
+    state.groupMessages[state.chat.groupId] = state.chat.messages;
+  }
+  state.activeConv = { kind: 'account', id };
+  state.detailId = id;
+  showPane('account');
+  renderAccountDetail(account);
+  renderConvList();
+}
+
+function selectGroupConv(id) {
+  const group = ((state.data && state.data.groups) || []).find((entry) => entry.id === id);
+  if (!group) return;
+  if (state.chat.groupId && state.chat.groupId !== id) {
+    state.groupMessages[state.chat.groupId] = state.chat.messages;
+  }
+  state.chat.runId += 1;
+  state.chat.busy = false;
+  state.chat.stopped = false;
+  state.chat.groupId = id;
+  state.chat.topic = group.name;
+  state.chat.messages = state.groupMessages[id] || [];
+  state.chat.started = state.chat.messages.length > 0;
+  state.activeConv = { kind: 'group', id };
+  showPane('group');
+  if (els.infoPanel) els.infoPanel.classList.remove('open');
+  els.infoGroupName.textContent = group.name;
+  els.chatRoomSub.textContent = `${group.memberIds.length} 人 · 每人用自己绑定的技能`;
+  renderMemberGrid();
+  renderChatMessages();
+  renderChatRoom();
+  renderConvList();
+}
+
+function renderAccountDetail(account) {
+  const runtime = (state.data.runtime || {})[account.id];
+  const isOpen = Boolean(runtime) && runtime.state !== 'sleeping';
   const isSleeping = Boolean(runtime) && runtime.state === 'sleeping';
-  const isOpen = Boolean(runtime) && !isSleeping;
-  const card = el('article', {
-    class: `card${isOpen ? ' is-open' : ''}${isSleeping ? ' is-sleeping' : ''}`,
-    'data-id': account.id,
-    style: `--i:${index}`,
-  });
+  els.dHeadName.textContent = account.name;
+  els.dHeadSub.textContent = account.timezone || account.locale
+    ? [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · ')
+    : proxyLabel(account.proxy);
+  const avatar = buildAvatar(account, true);
+  els.dAvatar.replaceWith(avatar);
+  avatar.id = 'd-avatar';
+  els.dAvatar = avatar;
+  els.dName.textContent = account.name;
+  els.dNote.textContent = account.note || '未填写备注';
+  els.dIp.textContent = proxyLabel(account.proxy);
+  els.dTz.textContent = [account.timezone || '跟随系统', account.locale || '跟随系统'].join(' · ');
+  els.dSkill.textContent = skillNameById(account.skillId) || '未绑定技能';
+  const quota = quotaInfo(account.quota);
+  if (quota && typeof quota.percent === 'number') {
+    els.dQuotaBar.style.width = `${Math.max(0, Math.min(100, 100 - quota.percent))}%`;
+    els.dQuotaText.textContent = quota.text;
+  } else {
+    els.dQuotaBar.style.width = '0%';
+    els.dQuotaText.textContent = quota ? quota.text : '未识别';
+  }
+  els.dState.textContent = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
+  els.dOpened.textContent = timeAgo(account.lastOpenedAt);
+  els.dOpen.textContent = isOpen ? '聚焦会话' : isSleeping ? '唤醒账号' : '打开账号会话';
+}
 
-  const statusText = isSleeping ? '休眠中' : isOpen ? '运行中' : '未打开';
-  const statusClass = isSleeping ? 'status sleep' : `status${isOpen ? ' open' : ''}`;
-
-  const top = el('div', { class: 'card-top' },
-    buildAvatar(account),
-    el('div', { class: 'card-title' },
-      el('h3', {}, account.name),
-      el('p', { class: account.note ? '' : 'empty-note' }, account.note || '未填写备注'),
-    ),
-    el('span', { class: statusClass }, el('i'), statusText),
+function renderMemberGrid() {
+  const group = currentGroup();
+  if (!group || !els.memberGrid) return;
+  const tiles = group.memberIds
+    .map((id) => state.data.accounts.find((account) => account.id === id))
+    .filter(Boolean)
+    .map((account) => el('div', { class: 'member-tile' },
+      buildAvatar(account),
+      el('div', { class: 'nm' }, account.name),
+    ));
+  const plus = el('div', { class: 'member-tile' },
+    el('div', { class: 'plus' }, '+'),
+    el('div', { class: 'nm' }, '添加成员'),
   );
-
-  const tags = el('div', { class: 'tags' });
-  for (const [i, tag] of account.tags.entries()) {
-    tags.append(el('span', { class: `tag${i === 0 ? ' accent' : ''}` }, tag));
-  }
-
-  const proxyRemote = ['http', 'https', 'socks5'].includes(account.proxy.mode);
-  const meta = el('div', { class: 'meta' },
-    el('div', { class: `meta-row proxy${proxyRemote ? ' has-proxy' : ''}` },
-      icon('globe'), el('span', {}, proxyLabel(account.proxy)),
-    ),
-    skillMetaRow(account),
-    tzMetaRow(account),
-    el('div', { class: 'meta-row' },
-      icon('clock'), el('span', {}, `上次打开：${timeAgo(account.lastOpenedAt)}`),
-    ),
-    quotaMetaRow(account.quota),
-  );
-
-  const actions = el('div', { class: 'card-actions' });
-  const openBtn = el('button', { type: 'button', class: `btn small ${isOpen ? 'ghost' : 'primary'} open-btn` },
-    icon(isOpen ? 'focus' : isSleeping ? 'moon' : 'play'), isOpen ? '聚焦' : isSleeping ? '唤醒' : '打开',
-  );
-  openBtn.addEventListener('click', async (event) => {
-    event.stopPropagation();
-    await openAccount(account, card);
-  });
-  actions.append(openBtn);
-
-  if (isOpen) {
-    actions.append(iconButton('link', '把当前页面接到其它账号', async (event) => {
-      event.stopPropagation();
-      await openRelay(account);
-    }));
-  }
-  if (isOpen) {
-    actions.append(iconButton('refresh', '刷新额度', async (event) => {
-      event.stopPropagation();
-      await refreshQuota(account, event.currentTarget);
-    }));
-  }
-  if (isOpen || isSleeping) {
-    actions.append(iconButton('x', isSleeping ? '关闭这个休眠账号' : '关闭这个账号窗口', async (event) => {
-      event.stopPropagation();
-      try {
-        await api.closeAccount(account.id);
-        setStatus(`已关闭 ${account.name}`);
-      } catch (err) {
-        toast('error', err.message);
-      }
-    }));
-  }
-
-  actions.append(iconButton('edit', '编辑账号', (event) => {
-    event.stopPropagation();
-    openAccountModal(account);
-  }));
-  actions.append(iconButton('trash', '删除账号', async (event) => {
-    event.stopPropagation();
-    await removeAccount(account);
-  }, 'danger'));
-
-  const grip = el('button', { type: 'button', class: 'icon-btn grip', title: '拖动排序', draggable: 'true' }, icon('grip'));
-  grip.addEventListener('dragstart', (event) => {
-    event.stopPropagation();
-    draggingId = account.id;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', account.id);
-    card.classList.add('dragging');
-  });
-  grip.addEventListener('dragend', () => {
-    card.classList.remove('dragging');
-    $$('.card', els.grid).forEach((node) => node.classList.remove('drag-over'));
-  });
-  actions.append(grip);
-
-  card.append(top, tags, meta, actions);
-
-  card.addEventListener('dragover', (event) => {
-    if (!draggedId() || draggedId() === account.id) return;
-    event.preventDefault();
-    card.classList.add('drag-over');
-  });
-  card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
-  card.addEventListener('drop', async (event) => {
-    event.preventDefault();
-    card.classList.remove('drag-over');
-    const source = draggedId();
-    if (!source || source === account.id) return;
-    await reorderAccount(source, account.id);
-  });
-
-  card.addEventListener('click', (event) => {
-    if (event.target.closest('button')) return;
-    openAccount(account, card);
-  });
-
-  return card;
+  plus.addEventListener('click', () => openMemberPicker('add'));
+  els.memberGrid.replaceChildren(...tiles, plus);
 }
 
 let draggingId = null;
@@ -651,9 +731,20 @@ function draggedId() {
   return draggingId;
 }
 
+function tintOfColor(hex) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!match) return '#eeeeee';
+  const value = parseInt(match[1], 16);
+  const mix = (channel) => Math.round(channel + (255 - channel) * 0.84);
+  return `rgb(${mix((value >> 16) & 255)},${mix((value >> 8) & 255)},${mix(value & 255)})`;
+}
+
 function buildAvatar(account, big = false) {
   const node = el('div', { class: `avatar${big ? ' big' : ''}` });
-  node.style.setProperty('--c', account.color || COLORS[0]);
+  const color = account.color || COLORS[0];
+  node.style.setProperty('--c', color);
+  node.style.setProperty('--tint', tintOfColor(color));
+  node.style.setProperty('--fg', color);
   if (account.avatar) {
     const img = new Image();
     img.src = account.avatar;
@@ -973,7 +1064,6 @@ function syncSkillSelects() {
   if (!els.accountModal.hidden) {
     fillSkillSelect(els.accountSkill, { value: els.accountSkill.value || '', placeholder: '不绑定技能' });
   }
-  els.navSkillCount.textContent = String(skills.length);
 }
 
 function openSkillModal() {
@@ -989,7 +1079,6 @@ function openSkillModal() {
 function renderSkillList() {
   const allSkills = (state.data && state.data.skills) || [];
   els.skillCount.textContent = String(allSkills.length);
-  els.navSkillCount.textContent = String(allSkills.length);
   const query = String(state.skillQuery || '').trim().toLowerCase();
   const skills = query
     ? allSkills.filter((skill) => `${skill.name} ${skill.description || ''}`.toLowerCase().includes(query))
@@ -1502,42 +1591,36 @@ async function applyAllMatches() {
 /* ---------------- chat ---------------- */
 
 function chatMembers() {
-  const accounts = state.data.accounts;
-  const order = new Map(accounts.map((account, index) => [account.id, index]));
-  return [...state.chat.members]
-    .map((id) => accounts.find((account) => account.id === id))
-    .filter(Boolean)
-    .sort((a, b) => order.get(a.id) - order.get(b.id));
+  const group = currentGroup();
+  if (!group) return [];
+  return group.memberIds
+    .map((id) => state.data.accounts.find((account) => account.id === id))
+    .filter(Boolean);
 }
 
-function renderChatMembers() {
-  const accounts = state.data.accounts;
-  const selected = new Set([...state.chat.members].filter((id) => accounts.some((account) => account.id === id)));
-  if (!state.chat.membersSeeded) {
-    const seeds = accounts.slice(0, Math.min(4, MAX_CHAT_MEMBERS));
-    for (const account of seeds) selected.add(account.id);
-    state.chat.membersSeeded = true;
-  }
-  state.chat.members = selected;
-  els.chatMembers.replaceChildren(...accounts.map((account) => {
+function openMemberPicker(mode) {
+  state.picker = { mode };
+  const isCreate = mode === 'create';
+  els.memberPickerTitle.textContent = isCreate ? '新建群聊' : '添加成员';
+  els.memberPickerSub.textContent = isCreate ? '勾选要拉进群的账号（至少 2 个）' : '勾选要加入本群的账号';
+  els.memberPickerNameField.hidden = !isCreate;
+  els.memberPickerSave.textContent = isCreate ? '创建群聊' : '添加成员';
+  if (isCreate) els.groupNameInput.value = '';
+  renderMemberPickerList();
+  showModal(els.memberPickerModal);
+  if (isCreate) setTimeout(() => els.groupNameInput.focus(), 60);
+}
+
+function renderMemberPickerList() {
+  const mode = state.picker && state.picker.mode;
+  const group = currentGroup();
+  const pool = mode === 'add' && group
+    ? state.data.accounts.filter((account) => !group.memberIds.includes(account.id))
+    : state.data.accounts;
+  els.memberPickerList.replaceChildren(...pool.map((account) => {
     const status = workspaceAccount(account);
     const boundSkill = skillNameById(account.skillId) || '';
     const checkbox = el('input', { type: 'checkbox', value: account.id });
-    checkbox.checked = selected.has(account.id);
-    checkbox.disabled = state.chat.busy;
-    checkbox.addEventListener('change', () => {
-      if (checkbox.checked) {
-        if (selected.size >= MAX_CHAT_MEMBERS) {
-          checkbox.checked = false;
-          toast('info', `群聊最多同时选择 ${MAX_CHAT_MEMBERS} 个账号`);
-          return;
-        }
-        selected.add(account.id);
-      } else {
-        selected.delete(account.id);
-      }
-      updateChatCost();
-    });
     return el('label', { class: 'group-member' },
       checkbox,
       buildAvatar(account),
@@ -1547,16 +1630,70 @@ function renderChatMembers() {
       ),
     );
   }));
-  updateChatCost();
+  if (!pool.length) {
+    els.memberPickerList.append(el('div', { class: 'list-empty' }, '没有可添加的账号了。'));
+  }
+}
+
+async function saveMemberPicker() {
+  const mode = state.picker && state.picker.mode;
+  const checked = [...els.memberPickerList.querySelectorAll('input[type=checkbox]:checked')].map((input) => input.value);
+  try {
+    if (mode === 'create') {
+      if (checked.length < 2) {
+        toast('error', '至少选择 2 个账号建群');
+        return;
+      }
+      const group = await api.createChatGroup({ name: els.groupNameInput.value.trim(), memberIds: checked });
+      closeModal(els.memberPickerModal);
+      await refresh();
+      selectGroupConv(group.id);
+      toast('success', `群聊「${group.name}」已创建`);
+      return;
+    }
+    const group = currentGroup();
+    if (!group || !checked.length) {
+      closeModal(els.memberPickerModal);
+      return;
+    }
+    const memberIds = [...group.memberIds, ...checked.filter((id) => !group.memberIds.includes(id))].slice(0, 6);
+    const updated = await api.updateChatGroup({ id: group.id, memberIds });
+    closeModal(els.memberPickerModal);
+    await refresh();
+    selectGroupConv(updated.id);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function deleteCurrentGroup() {
+  const group = currentGroup();
+  if (!group) return;
+  const ok = await confirmDialog({
+    title: `删除群聊「${group.name}」？`,
+    sub: '该操作不可撤销',
+    message: '群聊本身会被删除，里面的账号和技能不受影响。',
+    okText: '删除群聊',
+  });
+  if (!ok) return;
+  try {
+    await api.deleteChatGroup(group.id);
+    delete state.groupMessages[group.id];
+    state.chat.groupId = null;
+    state.chat.messages = [];
+    state.chat.started = false;
+    if (els.infoPanel) els.infoPanel.classList.remove('open');
+    state.activeConv = null;
+    await refresh();
+    toast('success', '群聊已删除');
+  } catch (err) {
+    toast('error', err.message);
+  }
 }
 
 function updateChatCost() {
-  const count = state.chat.members ? state.chat.members.size : 0;
   const rounds = Number(els.chatRounds.value) || state.chat.rounds || 2;
   state.chat.rounds = rounds;
-  els.chatCost.textContent = count < 2
-    ? '至少选择 2 个账号拉进群聊。'
-    : `发一条消息，${count} 个成员依次回复；点「让他们讨论」自动聊 ${rounds} 轮。每人用自己绑定的技能。`;
 }
 
 function setChatStatus(text) {
@@ -1575,13 +1712,8 @@ function renderChatRoom() {
   els.chatInput.disabled = chat.busy;
   els.chatCopy.disabled = !chat.messages.some((message) => message.role === 'user' || message.role === 'member');
   els.chatClear.disabled = chat.busy;
-  els.chatRoomTitle.textContent = chat.started
-    ? `群聊${chat.topic ? ` · ${chat.topic}` : ''}`
-    : '还没有开始';
+  els.chatRoomTitle.textContent = chat.topic || '群聊';
   els.chatStatus.textContent = chat.status || '';
-  els.chatFoot.textContent = chat.messages.length
-    ? `${chat.messages.filter((message) => message.role === 'user' || message.role === 'member').length} 条对话 · 会真实消耗账号额度`
-    : '群聊会真实发送消息并消耗各账号额度';
   updateChatCost();
 }
 
@@ -1620,17 +1752,6 @@ function renderChatMessages() {
   });
   els.chatMessages.replaceChildren(...nodes);
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
-}
-
-function openChatModal() {
-  if (state.data.accounts.length < 2) {
-    toast('info', '至少需要 2 个账号才能使用群聊');
-    return;
-  }
-  renderChatMembers();
-  renderChatMessages();
-  renderChatRoom();
-  showModal(els.chatModal);
 }
 
 async function chatTurnFor(runId, account, options) {
@@ -1723,14 +1844,7 @@ async function startAutoDiscuss() {
     toast('error', '请至少选择 2 个账号拉进群聊');
     return;
   }
-  const topic = els.chatTopic.value.trim();
   const hasHistory = state.chat.messages.some((m) => m.role === 'user' || m.role === 'member');
-  if (!topic && !hasHistory) {
-    toast('error', '先填个话题，或先在下面发一条消息');
-    els.chatTopic.focus();
-    return;
-  }
-  state.chat.topic = topic;
   state.chat.rounds = Number(els.chatRounds.value) || 2;
   state.chat.started = true;
   state.chat.stopped = false;
@@ -1740,7 +1854,7 @@ async function startAutoDiscuss() {
   renderChatMessages();
   renderChatRoom();
   try {
-    await runAutoDiscuss(runId, hasHistory ? '' : topic);
+    await runAutoDiscuss(runId, hasHistory ? '' : `请围绕「${state.chat.topic || '群聊'}」先谈谈你的看法。`);
   } catch (err) {
     if (runId !== state.chat.runId) return;
     state.chat.busy = false;
@@ -1765,7 +1879,6 @@ async function sendChatMessage() {
     return;
   }
   state.chat.started = true;
-  state.chat.topic = els.chatTopic.value.trim();
   els.chatInput.value = '';
   state.chat.messages.push({ role: 'user', name: '我', text: prompt });
   state.chat.busy = true;
@@ -1799,7 +1912,8 @@ function clearChat() {
   state.chat.started = false;
   state.chat.busy = false;
   state.chat.stopped = false;
-  state.chat.topic = '';
+  state.chat.topic = (currentGroup() && currentGroup().name) || '';
+  if (state.chat.groupId) state.groupMessages[state.chat.groupId] = [];
   els.chatInput.value = '';
   setChatStatus('');
   renderChatMessages();
@@ -2483,7 +2597,7 @@ const modalKeys = {
   group: () => els.groupModal,
   skill: () => els.skillModal,
   network: () => els.networkModal,
-  chat: () => els.chatModal,
+  'member-picker': () => els.memberPickerModal,
   confirm: () => els.confirmModal,
 };
 
@@ -2529,7 +2643,38 @@ function bindEvents() {
   $('#nav-group').addEventListener('click', openGroupModal);
   $('#nav-skills').addEventListener('click', openSkillModal);
   $('#nav-network').addEventListener('click', openNetworkModal);
-  $('#nav-chat').addEventListener('click', openChatModal);
+  $('#nav-chat').addEventListener('click', () => {
+    const groups = (state.data && state.data.groups) || [];
+    if (groups.length) selectGroupConv(groups[0].id);
+    else openMemberPicker('create');
+  });
+  $('#nav-accounts').addEventListener('click', async () => {
+    if (state.workspace && state.workspace.activeId) {
+      await backToDashboard();
+    }
+    const targetId = state.activeConv && state.activeConv.kind === 'account'
+      ? state.activeConv.id
+      : (state.data.accounts[0] || {}).id;
+    if (targetId) selectAccountConv(targetId);
+  });
+  $('#btn-new-group').addEventListener('click', () => openMemberPicker('create'));
+  els.dOpen.addEventListener('click', () => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (account) openAccount(account);
+  });
+  els.dEdit.addEventListener('click', () => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (account) openAccountModal(account);
+  });
+  els.dDelete.addEventListener('click', () => {
+    const account = state.data.accounts.find((entry) => entry.id === state.detailId);
+    if (account) removeAccount(account);
+  });
+  els.groupMore.addEventListener('click', () => els.infoPanel.classList.toggle('open'));
+  els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
+  els.chatClearInfo.addEventListener('click', clearChat);
+  els.chatGroupDelete.addEventListener('click', deleteCurrentGroup);
+  els.memberPickerSave.addEventListener('click', saveMemberPicker);
   els.refreshQuota.addEventListener('click', refreshAllQuotas);
 
   els.wsBack.addEventListener('click', backToDashboard);
@@ -2812,9 +2957,7 @@ function bindEvents() {
     }
   });
 
-  for (const button of [$('#btn-data-dir'), $('#btn-data-dir-2')]) {
-    button.addEventListener('click', () => api.openDataDir().catch((err) => toast('error', err.message)));
-  }
+  $('#btn-data-dir-2').addEventListener('click', () => api.openDataDir().catch((err) => toast('error', err.message)));
 
   window.addEventListener('unhandledrejection', (event) => {
     const message = event.reason && event.reason.message ? event.reason.message : String(event.reason);

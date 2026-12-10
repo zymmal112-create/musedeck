@@ -15,6 +15,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M20 15v3a2 2 0 0 1-2 2h-3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 6.5 3 3"/></symbol>
@@ -42,42 +43,57 @@
   </svg>
 
   <div class="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="logo">M</div>
-        <div class="brand-text"><strong>MuseDeck</strong><span>多账号工作台</span></div>
-      </div>
+    <nav class="rail">
+      <div class="rail-me" title="MuseDeck">M</div>
+      <button type="button" class="rail-btn active" id="nav-accounts" title="工作台">
+        <svg class="icon"><use href="#i-message"/></svg>
+      </button>
+      <button type="button" class="rail-btn" id="nav-chat" title="群聊">
+        <svg class="icon"><use href="#i-users"/></svg>
+        <span class="rail-dot" id="rail-group-dot" hidden></span>
+      </button>
+      <button type="button" class="rail-btn" id="nav-skills" title="技能库">
+        <svg class="icon"><use href="#i-spark"/></svg>
+      </button>
+      <button type="button" class="rail-btn" id="nav-network" title="网络隔离">
+        <svg class="icon"><use href="#i-shield"/></svg>
+      </button>
+      <button type="button" class="rail-btn" id="nav-group" title="并行广播">
+        <svg class="icon"><use href="#i-send"/></svg>
+      </button>
+      <div class="rail-spacer"></div>
+      <button type="button" class="rail-btn" id="nav-settings" title="设置与备份">
+        <svg class="icon"><use href="#i-settings"/></svg>
+      </button>
+    </nav>
 
-      <nav class="nav">
-        <button type="button" class="nav-item active">
-          <svg class="icon"><use href="#i-grid"/></svg>
-          <span>账号工作台</span>
-          <em id="nav-count">0</em>
-        </button>
-        <button type="button" class="nav-item" id="nav-skills">
-          <svg class="icon"><use href="#i-spark"/></svg>
-          <span>技能库</span>
-          <em id="nav-skill-count">0</em>
-        </button>
-        <button type="button" class="nav-item" id="nav-chat">
-          <svg class="icon"><use href="#i-message"/></svg>
-          <span>群聊协作</span>
-          <em class="nav-badge">实验</em>
-        </button>
-        <button type="button" class="nav-item" id="nav-network">
-          <svg class="icon"><use href="#i-shield"/></svg>
-          <span>网络隔离</span>
-        </button>
-        <button type="button" class="nav-item" id="nav-group">
-          <svg class="icon"><use href="#i-users"/></svg>
-          <span>并行广播</span>
-          <em class="nav-badge">实验</em>
-        </button>
-        <button type="button" class="nav-item" id="nav-settings">
-          <svg class="icon"><use href="#i-settings"/></svg>
-          <span>设置与备份</span>
-        </button>
-      </nav>
+    <section class="list-pane">
+      <div id="conv-pane">
+        <div class="list-tools">
+          <label class="search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input id="search" type="search" placeholder="搜索" autocomplete="off" spellcheck="false">
+          </label>
+          <button type="button" class="plus-btn" id="btn-new-group" title="新建群聊">+</button>
+        </div>
+        <div class="chips" id="filters">
+          <button type="button" class="chip active" data-filter="all">全部 <em id="count-all">0</em></button>
+          <button type="button" class="chip" data-filter="open">运行中 <em id="count-open">0</em></button>
+          <button type="button" class="chip" data-filter="closed">未打开 <em id="count-closed">0</em></button>
+          <button type="button" class="chip" data-filter="sleep" id="chip-sleep" hidden>休眠 <em id="count-sleep">0</em></button>
+          <button type="button" class="chip" data-filter="proxy">独立代理 <em id="count-proxy">0</em></button>
+        </div>
+        <div class="conv-list" id="conv-list" aria-live="polite"></div>
+        <div class="list-foot">
+          <button type="button" class="btn primary list-add-btn" id="btn-add">
+            <svg class="icon"><use href="#i-plus"/></svg>添加账号
+          </button>
+          <div class="list-foot-row">
+            <span class="list-foot-stats" id="list-foot-stats"></span>
+            <button type="button" class="btn small text" id="btn-open-all">打开全部</button>
+          </div>
+        </div>
+      </div>
 
       <div class="workspace-side" id="workspace-side" hidden>
         <button type="button" class="ws-back" id="ws-back">
@@ -122,55 +138,9 @@
         </div>
       </div>
 
-      <div class="side-stats">
-        <div class="stat">
-          <span class="stat-label">账号</span>
-          <strong id="stat-total">0</strong>
-        </div>
-        <div class="stat">
-          <span class="stat-label">运行中</span>
-          <strong id="stat-running" class="green">0</strong>
-        </div>
-        <div class="stat">
-          <span class="stat-label">独立代理</span>
-          <strong id="stat-proxy">0</strong>
-        </div>
-      </div>
+    </section>
 
-      <div class="side-note">
-        <svg class="icon"><use href="#i-shield"/></svg>
-        <div><strong>本地隔离</strong><span>每个账号独立会话<br>数据只保存在本机</span></div>
-      </div>
-
-      <div class="side-foot">
-        <button type="button" class="data-link" id="btn-data-dir" title="打开数据目录">
-          <svg class="icon"><use href="#i-folder"/></svg>
-          <span id="side-data-label">数据目录</span>
-        </button>
-        <span class="version" id="side-version">v2.2.0</span>
-      </div>
-    </aside>
-
-    <main class="main">
-      <header class="topbar">
-        <div class="title-block">
-          <h1>账号工作台</h1>
-          <p>隔离会话 · 独立代理 · 一键切换</p>
-        </div>
-        <div class="top-actions">
-          <label class="search">
-            <svg class="icon"><use href="#i-search"/></svg>
-            <input id="search" type="search" placeholder="搜索名称、备注或标签" autocomplete="off" spellcheck="false">
-            <kbd>Ctrl F</kbd>
-          </label>
-          <button type="button" class="btn ghost" id="btn-open-all">
-            <svg class="icon"><use href="#i-play"/></svg>打开全部
-          </button>
-          <button type="button" class="btn primary" id="btn-add">
-            <svg class="icon"><use href="#i-plus"/></svg>新增账号
-          </button>
-        </div>
-      </header>
+    <main class="main" id="main-pane">
 
       <div class="update-banner" id="update-banner" hidden>
         <svg class="icon"><use href="#i-spark"/></svg>
@@ -186,38 +156,108 @@
         </div>
       </div>
 
-      <section class="toolbar">
-        <div class="chips" id="filters">
-          <button type="button" class="chip active" data-filter="all">全部 <em id="count-all">0</em></button>
-          <button type="button" class="chip" data-filter="open">运行中 <em id="count-open">0</em></button>
-          <button type="button" class="chip" data-filter="closed">未打开 <em id="count-closed">0</em></button>
-          <button type="button" class="chip" data-filter="sleep" id="chip-sleep" hidden>休眠 <em id="count-sleep">0</em></button>
-          <button type="button" class="chip" data-filter="proxy">独立代理 <em id="count-proxy">0</em></button>
+      <div id="pane-group" class="pane-view" hidden>
+        <div class="main-head">
+          <div>
+            <div class="t" id="chat-room-title">群聊</div>
+            <div class="s" id="chat-room-sub"></div>
+          </div>
+          <div class="head-icons">
+            <span id="chat-status" class="chat-status-text"></span>
+            <button type="button" class="btn small text" id="btn-chat-stop" hidden>停止</button>
+            <button type="button" class="btn small text" id="btn-chat-copy" disabled>复制记录</button>
+            <button type="button" class="btn small text" id="btn-chat-clear">清空</button>
+            <button type="button" class="icon-btn" id="group-more" aria-label="聊天信息" title="聊天信息">
+              <svg class="icon"><use href="#i-dots"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="toolbar-right">
-          <span class="limit-hint" id="limit-hint"></span>
-          <button type="button" class="btn ghost subtle" id="btn-refresh-quota">
-            <svg class="icon"><use href="#i-refresh"/></svg>刷新额度
-          </button>
-          <button type="button" class="btn ghost subtle" id="btn-close-all">
-            <svg class="icon"><use href="#i-x"/></svg>全部关闭
+        <div class="chat-messages" id="chat-messages">
+          <p class="hint chat-empty" id="chat-empty">发一条消息，成员们会依次回复。</p>
+        </div>
+        <div class="chat-composer" id="chat-composer">
+          <textarea id="chat-input" rows="1" maxlength="4000" placeholder="发送给群里所有人…"></textarea>
+          <button type="button" class="btn primary chat-send-btn" id="chat-send" aria-label="发送">
+            <svg class="icon"><use href="#i-send"/></svg>
           </button>
         </div>
-      </section>
+        <div class="info-panel" id="info-panel">
+          <div class="info-head"><span class="t">聊天信息</span><button class="info-close" id="info-close" aria-label="关闭">×</button></div>
+          <div class="member-grid" id="member-grid"></div>
+          <div class="info-rows">
+            <div class="info-row"><span class="k">群名称</span><span class="v" id="info-group-name">群聊</span></div>
+            <div class="info-row">
+              <span class="k">自动讨论</span>
+              <span class="info-auto">
+                <select id="chat-rounds">
+                  <option value="1">1 轮</option>
+                  <option value="2" selected>2 轮</option>
+                  <option value="3">3 轮</option>
+                  <option value="4">4 轮</option>
+                  <option value="5">5 轮</option>
+                </select>
+                <button type="button" id="btn-chat-start">让他们讨论</button>
+              </span>
+            </div>
+          </div>
+          <div class="info-clear">
+            <button type="button" id="btn-chat-clear-info">清空聊天记录</button>
+            <button type="button" class="info-delete-group" id="btn-chat-group-delete">删除群聊</button>
+          </div>
+        </div>
+      </div>
 
-      <section class="grid" id="grid" aria-live="polite"></section>
+      <div id="pane-account" class="pane-view">
+        <div class="main-head">
+          <div>
+            <div class="t" id="d-head-name"></div>
+            <div class="s" id="d-head-sub"></div>
+          </div>
+          <div class="head-icons">
+            <button type="button" class="btn small ghost" id="btn-refresh-quota">
+              <svg class="icon"><use href="#i-refresh"/></svg>刷新额度
+            </button>
+            <button type="button" class="btn small ghost" id="btn-close-all">
+              <svg class="icon"><use href="#i-x"/></svg>全部关闭
+            </button>
+          </div>
+        </div>
+        <div class="detail-wrap">
+          <div class="detail-col">
+            <div class="detail-top">
+              <div class="avatar big" id="d-avatar">M</div>
+              <div>
+                <div class="nm" id="d-name"></div>
+                <div class="nt" id="d-note"></div>
+              </div>
+            </div>
+            <div class="kv">
+              <div class="r"><span class="k">代理出口</span><span class="v" id="d-ip"></span></div>
+              <div class="r"><span class="k">时区 / 语言</span><span class="v" id="d-tz"></span></div>
+              <div class="r"><span class="k">绑定技能</span><span class="v" id="d-skill"></span></div>
+              <div class="r"><span class="k">剩余额度</span><span class="v"><span class="quota-bar"><i id="d-quota-bar"></i></span><span id="d-quota-text"></span></span></div>
+              <div class="r"><span class="k">状态</span><span class="v" id="d-state"></span></div>
+              <div class="r"><span class="k">上次打开</span><span class="v" id="d-opened"></span></div>
+            </div>
+            <div class="detail-btns">
+              <button type="button" class="btn primary" id="d-open">打开账号会话</button>
+              <button type="button" class="btn ghost" id="d-edit">编辑</button>
+              <button type="button" class="btn ghost danger-text" id="d-delete">删除</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-      <section class="empty" id="empty" hidden>
-        <div class="empty-art">
-          <div class="orbit"></div>
+      <div id="pane-empty" class="pane-view" hidden>
+        <div class="empty-center">
           <div class="empty-logo">M</div>
+          <h2 id="empty-title">还没有添加账号</h2>
+          <p id="empty-desc">添加账号后，每个账号在独立会话与代理里运行；把几个账号拉进群聊，即可在群里协作。</p>
+          <button type="button" class="btn primary" id="btn-empty-add">
+            <svg class="icon"><use href="#i-plus"/></svg>添加第一个账号
+          </button>
         </div>
-        <h2 id="empty-title">还没有添加账号</h2>
-        <p id="empty-desc">每个账号运行在完全隔离的会话里，登录一次后长期保持。<br>可以给每个账号配置独立的代理出口。</p>
-        <button type="button" class="btn primary" id="btn-empty-add">
-          <svg class="icon"><use href="#i-plus"/></svg>添加第一个账号
-        </button>
-      </section>
+      </div>
 
       <footer class="statusbar">
         <div class="status-left">
@@ -719,71 +759,31 @@
     </div>
   </div>
 
-  <!-- 群聊协作 -->
-  <div class="modal-layer" id="chat-modal" hidden>
-    <div class="modal-backdrop" data-close="chat"></div>
-    <div class="modal wide chat-modal" role="dialog" aria-modal="true" aria-labelledby="chat-title">
+  <!-- 选择成员（建群 / 添加成员） -->
+  <div class="modal-layer" id="member-picker-modal" hidden>
+    <div class="modal-backdrop" data-close="member-picker"></div>
+    <div class="modal member-picker-modal" role="dialog" aria-modal="true" aria-labelledby="member-picker-title">
       <div class="modal-head">
         <div>
-          <h2 id="chat-title">群聊协作</h2>
-          <p>把账号拉进群，大家在里面聊；每人用自己绑定的技能</p>
+          <h2 id="member-picker-title">新建群聊</h2>
+          <p id="member-picker-sub">勾选要拉进群的账号（至少 2 个）</p>
         </div>
-        <button type="button" class="icon-btn" data-close="chat" aria-label="关闭">
+        <button type="button" class="icon-btn" data-close="member-picker" aria-label="关闭">
           <svg class="icon"><use href="#i-x"/></svg>
         </button>
       </div>
-      <div class="modal-body chat-body">
-        <aside class="chat-side">
-          <div class="field chat-topic-field">
-            <label for="chat-topic">群名称（可选）</label>
-            <input id="chat-topic" maxlength="800" placeholder="例如：文案组讨论" autocomplete="off">
-          </div>
-          <div class="field chat-members-field">
-            <label>群成员 <i>*</i><span class="hint-inline">勾选要拉进群的账号，按列表顺序发言，每人用自己绑定的技能</span></label>
-            <div class="chat-members" id="chat-members"></div>
-          </div>
-          <p class="hint chat-cost-line" id="chat-cost">选择 2–6 个账号。</p>
-          <div class="chat-auto-row">
-            <div class="field chat-rounds-field">
-              <label for="chat-rounds">自动讨论</label>
-              <select id="chat-rounds">
-                <option value="1">1 轮</option>
-                <option value="2" selected>2 轮</option>
-                <option value="3">3 轮</option>
-                <option value="4">4 轮</option>
-                <option value="5">5 轮</option>
-              </select>
-            </div>
-            <button type="button" class="btn primary chat-start-btn" id="btn-chat-start">
-              <svg class="icon"><use href="#i-play"/></svg>让他们讨论
-            </button>
-          </div>
-        </aside>
-        <div class="chat-room">
-          <div class="chat-room-head">
-            <div class="chat-room-title" id="chat-room-title">还没有开始</div>
-            <div class="chat-room-actions">
-              <span id="chat-status"></span>
-              <button type="button" class="btn small text" id="btn-chat-stop" hidden>停止</button>
-              <button type="button" class="btn small text" id="btn-chat-copy" disabled>复制记录</button>
-              <button type="button" class="btn small text" id="btn-chat-clear">清空</button>
-            </div>
-          </div>
-          <div class="chat-messages" id="chat-messages">
-            <p class="hint chat-empty" id="chat-empty">开始后，消息会显示在这里。</p>
-          </div>
-          <div class="chat-composer" id="chat-composer" hidden>
-            <textarea id="chat-input" rows="1" maxlength="4000" placeholder="输入消息，Ctrl+Enter 发送"></textarea>
-            <button type="button" class="btn primary chat-send-btn" id="chat-send" aria-label="发送">
-              <svg class="icon"><use href="#i-send"/></svg>
-            </button>
-          </div>
+      <div class="modal-body">
+        <div class="field" id="member-picker-name-field">
+          <label for="group-name-input">群名称</label>
+          <input id="group-name-input" maxlength="40" placeholder="例如：文案组讨论" autocomplete="off">
         </div>
+        <div class="member-picker-list" id="member-picker-list"></div>
       </div>
       <div class="modal-foot">
-        <span class="foot-hint" id="chat-foot">群聊会真实发送消息并消耗各账号额度</span>
+        <span class="foot-hint" id="member-picker-hint">每人用自己绑定的技能发言</span>
         <div class="foot-actions">
-          <button type="button" class="btn ghost" data-close="chat">关闭</button>
+          <button type="button" class="btn ghost" data-close="member-picker">取消</button>
+          <button type="button" class="btn primary" id="btn-member-picker-save">创建群聊</button>
         </div>
       </div>
     </div>

@@ -10,7 +10,7 @@ const {
   buildPoolProxy,
   poolAppliesTo,
 } = require('../src/main/lib/proxypool');
-const { normalizeSettings } = require('../src/main/lib/validation');
+const { normalizeSettings, normalizeState } = require('../src/main/lib/validation');
 
 test('会话号随机生成且为 8 位字母数字', () => {
   const seen = new Set();
@@ -77,6 +77,25 @@ test('小组模板规范化去重并限制成员数', () => {
     { id: 'b', skillId: '' },
   ]);
   assert.deepEqual(normalizeSettings({}).chatTeams, []);
+});
+
+test('群组规范化过滤不存在的成员并要求至少两人', () => {
+  const state = normalizeState({
+    accounts: [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+      { id: 'c', name: 'C' },
+    ],
+    groups: [
+      { id: 'g1', name: '文案组', memberIds: ['a', 'b', 'ghost', 'a'] },
+      { id: 'g2', name: '单人组', memberIds: ['a'] },
+      { name: '', memberIds: ['b', 'c'] },
+    ],
+  });
+  assert.equal(state.groups.length, 2);
+  assert.deepEqual(state.groups[0].memberIds, ['a', 'b']);
+  assert.equal(state.groups[1].name, '群聊');
+  assert.deepEqual(normalizeState({}).groups, []);
 });
 
 test('设置规范化包含默认关闭的代理池且保留加密密码', () => {

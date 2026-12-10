@@ -653,24 +653,20 @@ async function runSmoke() {
   await delay(1200);
 
   const layout = await win.webContents.executeJavaScript(`(() => {
-    const grid = document.getElementById('grid');
+    const list = document.getElementById('conv-list');
     const main = document.querySelector('.main');
-    const empty = document.getElementById('empty');
+    const rows = list ? Array.from(list.querySelectorAll('.conv-row')) : [];
     return {
       innerWidth,
       innerHeight,
       dpr: devicePixelRatio,
       mainWidth: main ? main.clientWidth : null,
-      gridClientWidth: grid ? grid.clientWidth : null,
-      gridScrollWidth: grid ? grid.scrollWidth : null,
-      gridClientHeight: grid ? grid.clientHeight : null,
-      columns: grid ? getComputedStyle(grid).gridTemplateColumns : null,
-      cards: grid ? grid.children.length : null,
-      cardInfo: grid ? Array.from(grid.children).map((card) => {
-        const rect = card.getBoundingClientRect();
-        const style = getComputedStyle(card);
+      rows: rows.length,
+      rowInfo: rows.map((row) => {
+        const rect = row.getBoundingClientRect();
+        const style = getComputedStyle(row);
         return {
-          name: card.querySelector('h3') ? card.querySelector('h3').textContent : '',
+          name: row.querySelector('.name') ? row.querySelector('.name').textContent : '',
           x: Math.round(rect.x),
           y: Math.round(rect.y),
           w: Math.round(rect.width),
@@ -679,8 +675,8 @@ async function runSmoke() {
           visibility: style.visibility,
           display: style.display,
         };
-      }) : null,
-      emptyHidden: empty ? empty.hidden : null,
+      }),
+      detailVisible: Boolean(document.getElementById('pane-account') && document.getElementById('pane-account').offsetParent),
       bodyScrollWidth: document.body.scrollWidth,
       bodyScrollHeight: document.body.scrollHeight,
     };
@@ -799,33 +795,44 @@ async function runSmoke() {
   }
 
   try {
-    await win.webContents.executeJavaScript(`document.getElementById('nav-chat').click()`, true);
+    await win.webContents.executeJavaScript(`document.getElementById('btn-new-group').click()`, true);
     await delay(360);
-    result.chatModal = await win.webContents.executeJavaScript(`(() => {
-      const modal = document.getElementById('chat-modal');
-      const members = document.querySelectorAll('#chat-members input');
-      const cost = document.getElementById('chat-cost');
+    result.picker = await win.webContents.executeJavaScript(`(() => {
+      const modal = document.getElementById('member-picker-modal');
       return {
         open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
-        members: members.length,
-        selected: Array.from(members).filter((input) => input.checked).length,
-        autoBtn: document.getElementById('btn-chat-start') ? document.getElementById('btn-chat-start').textContent.trim() : '',
-        composerVisible: Boolean(document.getElementById('chat-composer') && !document.getElementById('chat-composer').hidden),
-        cost: cost ? cost.textContent : '',
+        options: document.querySelectorAll('#member-picker-list input[type=checkbox]').length,
       };
     })()`, true);
-    result.chatAuto = await win.webContents.executeJavaScript(`(() => ({
-      roundsVisible: Boolean(document.getElementById('chat-rounds').offsetParent),
-      cost: document.getElementById('chat-cost').textContent,
+    await win.webContents.executeJavaScript(`(() => {
+      const boxes = document.querySelectorAll('#member-picker-list input[type=checkbox]');
+      if (boxes[0]) boxes[0].click();
+      if (boxes[1]) boxes[1].click();
+      document.getElementById('group-name-input').value = '冒烟群聊';
+    })()`, true);
+    await delay(200);
+    await win.webContents.executeJavaScript(`document.getElementById('btn-member-picker-save').click()`, true);
+    await delay(1000);
+    result.chatPane = await win.webContents.executeJavaScript(`(() => ({
+      visible: Boolean(document.getElementById('pane-group') && document.getElementById('pane-group').offsetParent),
+      title: document.getElementById('chat-room-title') ? document.getElementById('chat-room-title').textContent : '',
+      composerVisible: Boolean(document.getElementById('chat-composer') && !document.getElementById('chat-composer').hidden),
+      groupRows: document.querySelectorAll('#conv-list .group-ava').length,
+    }))()`, true);
+    await win.webContents.executeJavaScript(`document.getElementById('group-more').click()`, true);
+    await delay(500);
+    result.chatInfo = await win.webContents.executeJavaScript(`(() => ({
+      open: document.getElementById('info-panel').classList.contains('open'),
+      tiles: document.querySelectorAll('#member-grid .member-tile').length,
     }))()`, true);
     const chatImage = await win.webContents.capturePage();
     const chatFile = path.join(outDir, 'smoke-chat.png');
     fs.writeFileSync(chatFile, chatImage.toPNG());
     result.chatScreenshot = chatFile;
-    await win.webContents.executeJavaScript(`document.querySelector('#chat-modal [data-close="chat"]').click()`, true);
+    await win.webContents.executeJavaScript(`document.getElementById('info-close').click()`, true);
     await delay(240);
   } catch (err) {
-    result.consoleErrors.push(`chat modal check failed: ${err.message}`);
+    result.consoleErrors.push(`chat pane check failed: ${err.message}`);
   }
 
   try {
@@ -877,7 +884,7 @@ async function runSmoke() {
       const ui = {
         bodyClass: document.body.className,
         runningText: document.getElementById('count-open').textContent,
-        limitText: document.getElementById('limit-hint').textContent,
+        limitText: document.getElementById('list-foot-stats').textContent,
       };
       await window.musedeck.closeAll();
       await new Promise((resolve) => setTimeout(resolve, 500));

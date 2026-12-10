@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const { dialog, shell, nativeImage, clipboard } = require('electron');
 const { createAccount, updateAccount, deleteAccount, reorderAccounts, touchOpened, findAccount } = require('./lib/accounts');
 const { normalizeProxy, normalizeSettings, MAX_AVATAR_BYTES } = require('./lib/validation');
@@ -193,6 +194,44 @@ function registerIpc(ctx) {
     return updated;
   });
 
+  handle('chatgroup:create', (payload) => {
+    if (!Array.isArray(ctx.state.groups)) ctx.state.groups = [];
+    if (ctx.state.groups.length >= 24) throw new Error('群聊数量已达上限');
+    const name = String((payload && payload.name) || '').trim().slice(0, 40) || '群聊';
+    const wanted = Array.isArray(payload && payload.memberIds) ? payload.memberIds : [];
+    const memberIds = [...new Set(wanted.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, 6);
+    if (memberIds.length < 2) throw new Error('至少选择 2 个账号建群');
+    const group = { id: randomUUID(), name, memberIds, createdAt: new Date().toISOString() };
+    ctx.state.groups.push(group);
+    persist('chatgroup-created');
+    return group;
+  });
+
+  handle('chatgroup:update', (payload) => {
+    const group = (ctx.state.groups || []).find((entry) => entry.id === (payload && payload.id));
+    if (!group) throw new Error('群聊不存在或已被删除');
+    if (payload && typeof payload.name === 'string') {
+      const nextName = payload.name.trim().slice(0, 40);
+      if (nextName) group.name = nextName;
+    }
+    if (payload && Array.isArray(payload.memberIds)) {
+      const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, 6);
+      if (memberIds.length < 2) throw new Error('群里至少保留 2 个成员');
+      group.memberIds = memberIds;
+    }
+    persist('chatgroup-updated');
+    return group;
+  });
+
+  handle('chatgroup:delete', (id) => {
+    const groups = ctx.state.groups || [];
+    const index = groups.findIndex((entry) => entry.id === id);
+    if (index < 0) throw new Error('群聊不存在或已被删除');
+    const [removed] = groups.splice(index, 1);
+    persist('chatgroup-deleted');
+    return { id: removed.id, name: removed.name };
+  });
+
   handle('account:delete', async (id) => {
     const account = requireAccount(id);
     if (windows.has(id)) {
@@ -201,6 +240,11 @@ function registerIpc(ctx) {
     }
     await windows.clearAccountData(id);
     deleteAccount(ctx.state, id);
+    if (Array.isArray(ctx.state.groups)) {
+      ctx.state.groups = ctx.state.groups
+        .map((group) => ({ ...group, memberIds: group.memberIds.filter((mid) => mid !== id) }))
+        .filter((group) => group.memberIds.length >= 2);
+    }
     persist('account-deleted');
     return { id, name: account.name };
   });
