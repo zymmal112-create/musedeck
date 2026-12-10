@@ -12,7 +12,7 @@ const AVATAR_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i;
 const MAX_AVATAR_BYTES = 800 * 1024;
 
 const DEFAULT_SETTINGS = {
-  theme: 'dark',
+  theme: 'light',
   closeToTray: true,
   startWithWindows: false,
   downloadDir: '',

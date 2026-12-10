@@ -42,7 +42,7 @@ test('normalizeProxy 校验地址与端口', () => {
 
 test('settings 会被夹取到安全范围', () => {
   const s = normalizeSettings({ theme: 'neon', maxOpenWindows: 999, closeToTray: 'yes' });
-  assert.equal(s.theme, 'dark');
+  assert.equal(s.theme, 'light');
   assert.equal(s.maxOpenWindows, 16);
   assert.equal(s.closeToTray, true);
 });

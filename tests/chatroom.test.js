@@ -6,6 +6,7 @@ const {
   buildTurnPrompt,
   formatTranscript,
   estimateTurns,
+  rolePreset,
   MAX_TURN_PROMPT,
 } = require('../src/main/lib/chatroom');
 
@@ -54,6 +55,37 @@ test('群聊提示词包含最新消息，超长记录保留尾部', () => {
   assert.ok(prompt.includes('请总结大家的共识'));
   assert.ok(prompt.includes('最新观点'));
   assert.ok(prompt.length <= MAX_TURN_PROMPT);
+});
+
+test('角色预设齐全且未知角色返回空', () => {
+  for (const key of ['host', 'planner', 'writer', 'reviewer', 'summarizer']) {
+    const preset = rolePreset(key);
+    assert.ok(preset && preset.name && preset.prompt.length > 10);
+  }
+  assert.equal(rolePreset('nope'), null);
+  assert.equal(rolePreset(''), null);
+});
+
+test('协作流水线按位置给出不同指令', () => {
+  const base = {
+    mode: 'collab',
+    topic: '写一份产品发布文案',
+    member: { name: '成员A' },
+    skill: rolePreset('planner'),
+    transcript: [{ role: 'member', name: '上一位', text: '已完成的大纲要点' }],
+  };
+  const first = buildTurnPrompt({ ...base, round: 1, rounds: 4 });
+  assert.ok(first.includes('协作流水线'));
+  assert.ok(first.includes('第 1 / 4 位'));
+  assert.ok(first.includes('策划'));
+  assert.ok(first.includes('整体方案大纲'));
+  const middle = buildTurnPrompt({ ...base, round: 2, rounds: 4 });
+  assert.ok(middle.includes('完成你负责的这一段'));
+  assert.ok(middle.includes('已完成的大纲要点'));
+  const last = buildTurnPrompt({ ...base, round: 4, rounds: 4, skill: rolePreset('summarizer') });
+  assert.ok(last.includes('最终整合'));
+  assert.ok(last.includes('总结员'));
+  assert.ok(last.length <= MAX_TURN_PROMPT);
 });
 
 test('轮次估算按人数乘以轮数', () => {

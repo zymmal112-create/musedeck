@@ -57,6 +57,7 @@ const state = {
   skillBusy: false,
   networkAudit: null,
   networkBusy: false,
+  networkMatchBusy: false,
   wsSkillChoice: '__account__',
   chat: {
     mode: 'chat',
@@ -68,6 +69,7 @@ const state = {
     messages: [],
     topic: '',
     rounds: 2,
+    roles: {},
     runId: 0,
   },
 };
@@ -243,6 +245,7 @@ const els = {
 
   networkModal: $('#network-modal'),
   networkAuditBtn: $('#btn-network-audit'),
+  networkMatchAllBtn: $('#btn-network-match-all'),
   networkStatus: $('#network-status'),
   networkSummary: $('#network-summary'),
   networkWarnings: $('#network-warnings'),
@@ -282,7 +285,7 @@ init();
 async function init() {
   fillFingerprintSelects();
   bindEvents();
-  applyTheme('dark');
+  applyTheme('light');
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
     if (state.themeSetting === 'system') applyTheme('system');
   });
@@ -556,6 +559,7 @@ function accountCard(account, index) {
       icon('globe'), el('span', {}, proxyLabel(account.proxy)),
     ),
     skillMetaRow(account),
+    tzMetaRow(account),
     el('div', { class: 'meta-row' },
       icon('clock'), el('span', {}, `上次打开：${timeAgo(account.lastOpenedAt)}`),
     ),
@@ -729,6 +733,17 @@ function skillMetaRow(account) {
   return el('div', { class: 'meta-row skill' },
     icon('spark'),
     el('span', {}, `技能：${name}`),
+  );
+}
+
+function tzMetaRow(account) {
+  const timezone = account.timezone || '';
+  const locale = account.locale || '';
+  if (!timezone && !locale) return null;
+  const text = [timezone, locale].filter(Boolean).join(' · ');
+  return el('div', { class: 'meta-row tz' },
+    icon('clock'),
+    el('span', {}, `时区/语言：${text}`),
   );
 }
 
@@ -1273,6 +1288,25 @@ function duplicateProxyGroups() {
     .map(([proxy, accounts]) => ({ proxy, accounts }));
 }
 
+function networkMatchPatch(item) {
+  if (!item || !item.id || !item.suggestion) return null;
+  const account = state.data.accounts.find((entry) => entry.id === item.id);
+  if (!account) return null;
+  const suggestion = item.suggestion;
+  const geo = item.geo || {};
+  const hasGeo = Number.isFinite(geo.lat) && Number.isFinite(geo.lon);
+  const differs = account.timezone !== suggestion.timezone
+    || account.locale !== suggestion.locale
+    || (hasGeo && (account.geoLat !== geo.lat || account.geoLon !== geo.lon));
+  if (!differs) return null;
+  const patch = { timezone: suggestion.timezone, locale: suggestion.locale };
+  if (hasGeo) {
+    patch.geoLat = geo.lat;
+    patch.geoLon = geo.lon;
+  }
+  return patch;
+}
+
 function renderNetwork() {
   const audit = state.networkAudit;
   if (!audit) {
@@ -1280,6 +1314,7 @@ function renderNetwork() {
     els.networkSummary.replaceChildren(el('p', { class: 'hint' }, '点击“检测出口 IP”，应用会访问 ipify 查看每个账号当前的出口地址，并查询所在地区用于时区匹配。'));
     els.networkWarnings.replaceChildren();
     els.networkList.replaceChildren();
+    els.networkMatchAllBtn.hidden = true;
     return;
   }
 
@@ -1346,15 +1381,9 @@ function renderNetwork() {
     const geoLine = geo
       ? [geo.timezone, [geo.country, geo.city].filter(Boolean).join(' '), geo.isp].filter(Boolean).join(' · ')
       : '';
-    const suggestion = item.suggestion || null;
-    const geoPoint = geo && Number.isFinite(geo.lat) && Number.isFinite(geo.lon)
-      ? { lat: geo.lat, lon: geo.lon }
-      : null;
-    const needsMatch = Boolean(suggestion && account
-      && (account.timezone !== suggestion.timezone || account.locale !== suggestion.locale
-        || (geoPoint && (account.geoLat !== geoPoint.lat || account.geoLon !== geoPoint.lon))));
+    const matchPatch = networkMatchPatch(item);
     let applyBtn = null;
-    if (needsMatch) {
+    if (matchPatch) {
       applyBtn = el('button', { type: 'button', class: 'btn small ghost network-apply' }, '匹配地区设置');
       applyBtn.addEventListener('click', () => applyFingerprintSuggestion(item, applyBtn));
     }
@@ -1387,6 +1416,12 @@ function renderNetwork() {
     return row;
   });
   els.networkList.replaceChildren(...rows);
+  const mismatchCount = audit.results.filter((item) => networkMatchPatch(item)).length;
+  els.networkMatchAllBtn.hidden = mismatchCount === 0;
+  els.networkMatchAllBtn.disabled = state.networkMatchBusy;
+  els.networkMatchAllBtn.textContent = state.networkMatchBusy
+    ? '匹配中…'
+    : `一键匹配全部地区（${mismatchCount}）`;
 }
 
 async function runNetworkAudit() {
@@ -1419,23 +1454,17 @@ async function runNetworkAudit() {
 }
 
 async function applyFingerprintSuggestion(item, button) {
-  const suggestion = item && item.suggestion;
-  if (!item || !item.id || !suggestion) return;
+  const patch = item ? networkMatchPatch(item) : null;
+  if (!item || !item.id || !patch) return;
   if (button) {
     button.disabled = true;
     button.textContent = '匹配中…';
   }
   try {
-    const patch = { timezone: suggestion.timezone, locale: suggestion.locale };
-    const geo = item.geo || {};
-    if (Number.isFinite(geo.lat) && Number.isFinite(geo.lon)) {
-      patch.geoLat = geo.lat;
-      patch.geoLon = geo.lon;
-    }
     await api.updateAccount(item.id, patch);
     await refresh();
     renderNetwork();
-    toast('success', `已把「${item.name}」的时区语言位置匹配为 ${suggestion.timezone} / ${suggestion.locale}`);
+    toast('success', `已把「${item.name}」的时区语言位置匹配为 ${patch.timezone} / ${patch.locale}`);
   } catch (err) {
     toast('error', err.message);
     if (button) {
@@ -1445,7 +1474,49 @@ async function applyFingerprintSuggestion(item, button) {
   }
 }
 
+async function applyAllMatches() {
+  if (state.networkMatchBusy || !state.networkAudit) return;
+  const targets = state.networkAudit.results
+    .map((item) => ({ item, patch: networkMatchPatch(item) }))
+    .filter((target) => target.patch);
+  if (!targets.length) {
+    toast('info', '没有需要匹配地区的账号');
+    return;
+  }
+  state.networkMatchBusy = true;
+  renderNetwork();
+  let succeeded = 0;
+  let failed = 0;
+  for (const { item, patch } of targets) {
+    try {
+      await api.updateAccount(item.id, patch);
+      succeeded += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  await refresh();
+  state.networkMatchBusy = false;
+  renderNetwork();
+  toast(succeeded ? 'success' : 'error', `已匹配 ${succeeded} 个账号的地区设置${failed ? `，${failed} 个失败` : ''}`);
+}
+
 /* ---------------- chat ---------------- */
+
+const CHAT_ROLE_OPTIONS = [
+  { value: '', label: '账号技能' },
+  { value: 'host', label: '主持人' },
+  { value: 'planner', label: '策划' },
+  { value: 'writer', label: '写手' },
+  { value: 'reviewer', label: '审稿人' },
+  { value: 'summarizer', label: '总结员' },
+];
+
+const CHAT_MODE_TITLES = {
+  chat: '群聊',
+  roundtable: '自动圆桌',
+  collab: '协作流水线',
+};
 
 function chatMembers() {
   const accounts = state.data.accounts;
@@ -1481,6 +1552,14 @@ function renderChatMembers() {
       }
       updateChatCost();
     });
+    const roleSelect = el('select', { class: 'chat-role-select', 'aria-label': '协作角色' },
+      ...CHAT_ROLE_OPTIONS.map((option) => el('option', { value: option.value }, option.label)),
+    );
+    roleSelect.value = state.chat.roles[account.id] || '';
+    roleSelect.disabled = state.chat.busy;
+    roleSelect.addEventListener('change', () => {
+      state.chat.roles[account.id] = roleSelect.value;
+    });
     return el('label', { class: 'group-member' },
       checkbox,
       buildAvatar(account),
@@ -1488,13 +1567,14 @@ function renderChatMembers() {
         el('strong', {}, account.name),
         el('small', { class: status.cls }, `${status.text}${role ? ` · ${role}` : ''}`),
       ),
+      roleSelect,
     );
   }));
   updateChatCost();
 }
 
 function setChatMode(mode) {
-  state.chat.mode = mode === 'roundtable' ? 'roundtable' : 'chat';
+  state.chat.mode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
   for (const button of $$('button', els.chatModes)) {
     button.classList.toggle('active', button.dataset.mode === state.chat.mode);
   }
@@ -1506,7 +1586,11 @@ function updateChatCost() {
   const count = state.chat.members ? state.chat.members.size : 0;
   const rounds = Number(els.chatRounds.value) || state.chat.rounds || 2;
   state.chat.rounds = rounds;
-  if (state.chat.mode === 'roundtable') {
+  if (state.chat.mode === 'collab') {
+    els.chatCost.textContent = count < 2
+      ? '至少选择 2 个账号，再开始协作流水线。'
+      : `预计 ${count} 次请求（每位成员一棒）：第一位定大纲、中间成员执行完善、最后一位总结定稿；右侧下拉可给每人指定角色。`;
+  } else if (state.chat.mode === 'roundtable') {
     els.chatCost.textContent = count < 2
       ? '至少选择 2 个账号，再开始圆桌。'
       : `预计 ${count} × ${rounds} = ${count * rounds} 次请求；每个账号的默认技能会作为它的角色。`;
@@ -1534,7 +1618,7 @@ function renderChatRoom() {
   els.chatCopy.disabled = !chat.messages.some((message) => message.role === 'user' || message.role === 'member');
   els.chatClear.disabled = chat.busy;
   els.chatRoomTitle.textContent = chat.started
-    ? `${chat.mode === 'roundtable' ? '自动圆桌' : '群聊'}${chat.topic ? ` · ${chat.topic}` : ''}`
+    ? `${CHAT_MODE_TITLES[chat.mode] || '群聊'}${chat.topic ? ` · ${chat.topic}` : ''}`
     : '还没有开始';
   els.chatStatus.textContent = chat.status || '';
   els.chatFoot.textContent = chat.messages.length
@@ -1608,6 +1692,7 @@ async function chatTurnFor(runId, account, options) {
       mode: options.mode,
       topic: state.chat.topic,
       userMessage: options.userMessage || '',
+      roleKey: state.chat.roles[account.id] || '',
       messages,
       round: options.round,
       rounds: options.rounds,
@@ -1669,6 +1754,28 @@ async function runRoundtable(runId) {
   renderChatRoom();
 }
 
+async function runCollab(runId) {
+  const members = chatMembers();
+  state.chat.messages.push({ role: 'system', text: `协作流水线开始 · ${members.length} 个账号依次接力` });
+  renderChatMessages();
+  for (let index = 0; index < members.length; index += 1) {
+    if (runId !== state.chat.runId || state.chat.stopped) break;
+    await chatTurnFor(runId, members[index], {
+      mode: 'collab',
+      round: index + 1,
+      rounds: members.length,
+    });
+  }
+  if (runId !== state.chat.runId) return;
+  const stopped = state.chat.stopped;
+  state.chat.busy = false;
+  state.chat.stopped = false;
+  state.chat.messages.push({ role: 'system', text: stopped ? '流水线已停止' : '流水线完成' });
+  renderChatMessages();
+  setChatStatus(stopped ? '已停止' : '流水线完成');
+  renderChatRoom();
+}
+
 async function startChat() {
   if (state.chat.busy) return;
   const members = chatMembers();
@@ -1678,8 +1785,8 @@ async function startChat() {
   }
   const mode = state.chat.mode;
   const topic = els.chatTopic.value.trim();
-  if (mode === 'roundtable' && !topic) {
-    toast('error', '自动圆桌需要先填写议题');
+  if ((mode === 'roundtable' || mode === 'collab') && !topic) {
+    toast('error', mode === 'collab' ? '协作流水线需要先填写任务主题' : '自动圆桌需要先填写议题');
     els.chatTopic.focus();
     return;
   }
@@ -1688,17 +1795,21 @@ async function startChat() {
   state.chat.messages = [];
   state.chat.started = true;
   state.chat.stopped = false;
-  state.chat.busy = mode === 'roundtable';
+  state.chat.busy = mode !== 'chat';
   const runId = ++state.chat.runId;
-  setChatStatus(mode === 'roundtable' ? '准备开始…' : '等待你发言');
+  setChatStatus(mode === 'chat' ? '等待你发言' : '准备开始…');
   renderChatMessages();
   renderChatRoom();
-  if (mode !== 'roundtable') {
+  if (mode === 'chat') {
     setTimeout(() => els.chatInput.focus(), 80);
     return;
   }
   try {
-    await runRoundtable(runId);
+    if (mode === 'collab') {
+      await runCollab(runId);
+    } else {
+      await runRoundtable(runId);
+    }
   } catch (err) {
     if (runId !== state.chat.runId) return;
     state.chat.busy = false;
@@ -2521,6 +2632,7 @@ function bindEvents() {
   els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
 
   els.networkAuditBtn.addEventListener('click', runNetworkAudit);
+  els.networkMatchAllBtn.addEventListener('click', applyAllMatches);
 
   els.chatModes.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-mode]');

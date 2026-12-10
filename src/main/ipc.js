@@ -18,7 +18,7 @@ const {
   parseGitHubSource,
   isAllowedSkillUrl,
 } = require('./lib/skills');
-const { buildTurnPrompt } = require('./lib/chatroom');
+const { buildTurnPrompt, rolePreset } = require('./lib/chatroom');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
@@ -369,7 +369,8 @@ function registerIpc(ctx) {
   handle('chat:turn', async (payload) => {
     if (!ctx.group) throw new Error('群聊模块尚未就绪');
     const account = requireAccount(payload && payload.id);
-    const skill = skillById(account.skillId);
+    const preset = payload && payload.roleKey ? rolePreset(payload.roleKey) : null;
+    const skill = preset ? { name: preset.name, content: preset.prompt } : skillById(account.skillId);
     const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
     const prompt = buildTurnPrompt({
       mode: payload.mode,

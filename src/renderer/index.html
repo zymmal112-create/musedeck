@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
@@ -60,7 +60,7 @@
         </button>
         <button type="button" class="nav-item" id="nav-chat">
           <svg class="icon"><use href="#i-message"/></svg>
-          <span>群聊与圆桌</span>
+          <span>群聊协作</span>
           <em class="nav-badge">实验</em>
         </button>
         <button type="button" class="nav-item" id="nav-network">
@@ -118,7 +118,7 @@
         </div>
         <div class="ws-foot">
           <span>Ctrl+Tab 切换</span>
-          <span id="ws-version">v1.7.0</span>
+          <span id="ws-version">v1.8.0</span>
         </div>
       </div>
 
@@ -147,7 +147,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.7.0</span>
+        <span class="version" id="side-version">v1.8.0</span>
       </div>
     </aside>
 
@@ -229,7 +229,7 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.7.0</span>
+          <span id="status-version">MuseDeck v1.8.0</span>
         </div>
       </footer>
     </main>
@@ -519,7 +519,7 @@
             <div class="update-panel-head">
               <div>
                 <strong>应用更新</strong>
-                <span id="update-sub">当前版本 v1.7.0</span>
+                <span id="update-sub">当前版本 v1.8.0</span>
               </div>
               <span class="update-chip" id="update-chip" hidden>有新版本</span>
             </div>
@@ -694,6 +694,7 @@
           <button type="button" class="btn primary" id="btn-network-audit">
             <svg class="icon"><use href="#i-globe"/></svg>检测出口 IP
           </button>
+          <button type="button" class="btn ghost" id="btn-network-match-all" hidden>一键匹配全部地区</button>
           <span id="network-status">还没有检测</span>
         </div>
         <div class="network-summary" id="network-summary"></div>
@@ -710,14 +711,14 @@
     </div>
   </div>
 
-  <!-- 群聊与圆桌 -->
+  <!-- 群聊协作 -->
   <div class="modal-layer" id="chat-modal" hidden>
     <div class="modal-backdrop" data-close="chat"></div>
     <div class="modal wide chat-modal" role="dialog" aria-modal="true" aria-labelledby="chat-title">
       <div class="modal-head">
         <div>
-          <h2 id="chat-title">群聊与圆桌</h2>
-          <p>多个账号共享一段对话：你发言，或让它们按轮次自动讨论</p>
+          <h2 id="chat-title">群聊协作</h2>
+          <p>你发言群聊、自动圆桌讨论，或协作流水线各司其职接力做完一件事</p>
         </div>
         <button type="button" class="icon-btn" data-close="chat" aria-label="关闭">
           <svg class="icon"><use href="#i-x"/></svg>
@@ -726,8 +727,9 @@
       <div class="modal-body chat-body">
         <div class="chat-setup" id="chat-setup">
           <div class="segmented" id="chat-modes" role="group" aria-label="群聊模式">
-            <button type="button" data-mode="chat" class="active">群聊（我参与）</button>
-            <button type="button" data-mode="roundtable">自动圆桌</button>
+            <button type="button" data-mode="chat" class="active">群聊</button>
+            <button type="button" data-mode="roundtable">圆桌</button>
+            <button type="button" data-mode="collab">协作流水线</button>
           </div>
           <div class="field">
             <label>参与账号 <i>*</i></label>
