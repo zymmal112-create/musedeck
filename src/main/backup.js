@@ -192,6 +192,7 @@ function mergeBackupData(current, imported) {
       id: typeof rawGroup.id === 'string' && rawGroup.id && !groupIds.has(rawGroup.id) ? rawGroup.id : randomUUID(),
       name: String(rawGroup.name || '群聊').trim().slice(0, 40) || '群聊',
       memberIds,
+      notice: String(rawGroup.notice || '').trim().slice(0, 500),
       createdAt: typeof rawGroup.createdAt === 'string' && rawGroup.createdAt ? rawGroup.createdAt : new Date().toISOString(),
     };
     groupIds.add(group.id);

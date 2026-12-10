@@ -385,11 +385,29 @@ async function maybeAutoRelay(id, quotaValue) {
   showNotice('success', `「${source ? source.name : '当前账号'}」额度已用尽，已切换到「${best.name}」`);
 }
 
+let boundsTimer = null;
+function saveWindowBounds() {
+  if (!dashboard || dashboard.isDestroyed() || !state) return;
+  clearTimeout(boundsTimer);
+  boundsTimer = setTimeout(() => {
+    try {
+      const b = dashboard.getBounds();
+      state.settings.windowBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+      store.save(prepareForSave(state));
+    } catch {
+      // best effort
+    }
+  }, 400);
+}
+
 function createDashboard() {
   if (dashboard && !dashboard.isDestroyed()) return dashboard;
+  const savedBounds = (state && state.settings && state.settings.windowBounds) || null;
   dashboard = new BrowserWindow({
-    width: 1240,
-    height: 820,
+    width: savedBounds && savedBounds.width ? savedBounds.width : 1180,
+    height: savedBounds && savedBounds.height ? savedBounds.height : 760,
+    ...(savedBounds && Number.isFinite(savedBounds.x) ? { x: savedBounds.x } : {}),
+    ...(savedBounds && Number.isFinite(savedBounds.y) ? { y: savedBounds.y } : {}),
     minWidth: 980,
     minHeight: 640,
     show: false,
@@ -414,6 +432,9 @@ function createDashboard() {
   dashboard.once('ready-to-show', () => {
     if (!startHidden && !isSmoke) dashboard.show();
   });
+
+  dashboard.on('resize', saveWindowBounds);
+  dashboard.on('move', saveWindowBounds);
 
   dashboard.on('close', (event) => {
     if (!quitting && state.settings.closeToTray) {
@@ -861,6 +882,8 @@ async function runSmoke() {
       members: typeof chatMembers === 'function' ? chatMembers().length : -1,
       mentionTest: typeof findMentionedMembers === 'function' ? findMentionedMembers('@主力号 hello @测速小号 hi @不存在', chatMembers()).map((a) => a.name).join(',') : '',
       sub: document.getElementById('chat-room-sub') ? document.getElementById('chat-room-sub').textContent : '',
+      smartFn: typeof pickSmartMember === 'function',
+      minutesBtn: Boolean(document.getElementById('btn-chat-minutes')),
     }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('group-more').click()`, true);
     await delay(500);

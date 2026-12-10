@@ -161,6 +161,7 @@
           <div class="member-grid" id="member-grid"></div>
           <div class="info-rows">
             <div class="info-row"><span class="k">群名称</span><span class="v" id="info-group-name">群聊</span></div>
+            <div class="info-row" id="info-notice-row" hidden><span class="k">群公告</span><span class="v info-notice" id="info-notice"></span></div>
             <div class="info-row">
               <span class="k">自动讨论</span>
               <span class="info-auto">
@@ -174,6 +175,9 @@
                 <button type="button" id="btn-chat-start">让他们讨论</button>
               </span>
             </div>
+          </div>
+          <div class="info-minutes">
+            <button type="button" class="btn small ghost" id="btn-chat-minutes">存为讨论纪要</button>
           </div>
           <div class="info-clear">
             <button type="button" id="btn-chat-clear-info">清空聊天记录</button>
@@ -464,6 +468,10 @@
           <div class="switch-row">
             <div><strong>指纹噪声隔离</strong><span>每账号种子化的 Canvas/WebGL/硬件指纹，与机器真实值脱钩、账号间互不相同；页面异常时可关闭</span></div>
             <label class="switch"><input type="checkbox" id="s-fingerprint-spoof"><i></i></label>
+          </div>
+          <div class="switch-row">
+            <div><strong>智能指派</strong><span>群聊不 @ 时按挂载技能匹配自动派最合适的人向你汇报；关闭则仅发布消息不自动回复（默认关）</span></div>
+            <label class="switch"><input type="checkbox" id="s-smart-assign"><i></i></label>
           </div>
 
           <div class="proxy-pool-block">

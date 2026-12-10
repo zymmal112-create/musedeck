@@ -67,3 +67,18 @@ test('群聊12人上限内的成员在归一化后完整保留', () => {
   assert.equal(state.groups.length, 1);
   assert.equal(state.groups[0].memberIds.length, 12);
 });
+
+test('智能指派与窗口位置设置被保留并钳制', () => {
+  const state = normalizeState({
+    accounts: [],
+    settings: { smartAssign: true, windowBounds: { x: 10.4, y: 20.6, width: 5000, height: 100 } },
+    groups: [{ id: 'g1', name: '群', notice: '公告内容', memberIds: [] }],
+  });
+  assert.equal(state.settings.smartAssign, true);
+  assert.equal(state.settings.windowBounds.width, 2560);
+  assert.equal(state.settings.windowBounds.height, 640);
+  assert.equal(state.settings.windowBounds.x, 10);
+  const off = freshState();
+  assert.equal(off.settings.smartAssign, false);
+  assert.equal(off.settings.windowBounds, null);
+});

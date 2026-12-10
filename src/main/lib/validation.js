@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS = {
   autoRelayQuota: false,
   perAccountDownloads: true,
   fingerprintSpoof: true,
+  smartAssign: false,
+  windowBounds: null,
   proxyPool: {
     enabled: false,
     mode: 'http',
@@ -182,6 +184,22 @@ function normalizeSettings(input) {
   if (typeof raw.autoRelayQuota === 'boolean') settings.autoRelayQuota = raw.autoRelayQuota;
   if (typeof raw.perAccountDownloads === 'boolean') settings.perAccountDownloads = raw.perAccountDownloads;
   if (typeof raw.fingerprintSpoof === 'boolean') settings.fingerprintSpoof = raw.fingerprintSpoof;
+  if (typeof raw.smartAssign === 'boolean') settings.smartAssign = raw.smartAssign;
+  if (raw.windowBounds && typeof raw.windowBounds === 'object' && !Array.isArray(raw.windowBounds)) {
+    const clampNum = (value, min, max) => {
+      const n = Number(value);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : null;
+    };
+    const width = clampNum(raw.windowBounds.width, 980, 2560);
+    const height = clampNum(raw.windowBounds.height, 640, 1600);
+    const x = clampNum(raw.windowBounds.x, -4096, 4096);
+    const y = clampNum(raw.windowBounds.y, -4096, 4096);
+    if (width && height) {
+      settings.windowBounds = { width, height };
+      if (x !== null) settings.windowBounds.x = x;
+      if (y !== null) settings.windowBounds.y = y;
+    }
+  }
   settings.proxyPool = normalizeProxyPool(raw.proxyPool && typeof raw.proxyPool === 'object'
     ? raw.proxyPool
     : DEFAULT_SETTINGS.proxyPool);
@@ -229,6 +247,7 @@ function normalizeState(raw) {
       id: typeof item.id === 'string' && item.id && !groupIds.has(item.id) ? item.id.slice(0, 64) : randomUUID(),
       name: text(item.name, 40) || '群聊',
       memberIds,
+      notice: text(item.notice, 500),
       createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt.slice(0, 40) : new Date().toISOString(),
     };
     groupIds.add(group.id);

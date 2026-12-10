@@ -215,6 +215,9 @@ function registerIpc(ctx) {
       const nextName = payload.name.trim().slice(0, 40);
       if (nextName) group.name = nextName;
     }
+    if (payload && typeof payload.notice === 'string') {
+      group.notice = payload.notice.trim().slice(0, 500);
+    }
     if (payload && Array.isArray(payload.memberIds)) {
       const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
       if (memberIds.length < 2) throw new Error('群里至少保留 2 个成员');

@@ -160,6 +160,7 @@ const els = {
   sAutoRelay: $('#s-autorelay'),
   sPerAccountDownloads: $('#s-per-account-downloads'),
   sFingerprintSpoof: $('#s-fingerprint-spoof'),
+  sSmartAssign: $('#s-smart-assign'),
   sPoolOn: $('#s-pool-on'),
   sPoolHost: $('#s-pool-host'),
   sPoolPort: $('#s-pool-port'),
@@ -253,6 +254,9 @@ const els = {
   groupMore: $('#group-more'),
   memberGrid: $('#member-grid'),
   infoGroupName: $('#info-group-name'),
+  infoNoticeRow: $('#info-notice-row'),
+  infoNotice: $('#info-notice'),
+  chatMinutes: $('#btn-chat-minutes'),
   chatGroupDelete: $('#btn-chat-group-delete'),
   chatClearInfo: $('#btn-chat-clear-info'),
   memberPickerModal: $('#member-picker-modal'),
@@ -752,6 +756,8 @@ async function selectGroupConv(id) {
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
   els.infoGroupName.textContent = group.name;
+  if (els.infoNoticeRow) els.infoNoticeRow.hidden = !group.notice;
+  if (els.infoNotice) els.infoNotice.textContent = group.notice || '';
   els.chatRoomSub.textContent = `${group.memberIds.length} 人`;
   els.chatInput.placeholder = '输入消息，@成员指派汇报…';
   renderMemberGrid();
@@ -1851,6 +1857,35 @@ function findMentionedMembers(text, members) {
   return found;
 }
 
+function pickSmartMember(text, members) {
+  const keywords = new Set();
+  const raw = String(text || '').toLowerCase();
+  for (const token of raw.split(/[^a-z0-9\u4e00-\u9fa5]+/i)) {
+    if (token.length >= 2) keywords.add(token);
+  }
+  for (const run of raw.match(/[\u4e00-\u9fa5]{3,}/g) || []) {
+    for (let i = 0; i < run.length - 1; i += 1) keywords.add(run.slice(i, i + 2));
+  }
+  if (!keywords.size) return null;
+  const skills = (state.data && state.data.skills) || [];
+  let best = null;
+  let bestScore = 0;
+  for (const member of members) {
+    const skill = skills.find((entry) => entry.id === member.skillId);
+    if (!skill) continue;
+    const hay = `${skill.name} ${skill.description || ''} ${skill.content || ''}`.toLowerCase().slice(0, 3000);
+    let score = 0;
+    for (const keyword of keywords) {
+      if (hay.includes(keyword)) score += keyword.length >= 3 ? 2 : 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = member;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
 function chatMembers() {
   const accounts = (state.data && state.data.accounts) || [];
   if (state.chat.singleId) {
@@ -2006,10 +2041,18 @@ function updateChatComposerHint() {
     return;
   }
   hint.hidden = false;
-  const targets = findMentionedMembers(els.chatInput.value, chatMembers());
-  hint.textContent = targets.length
-    ? `将由 ${targets.map((member) => member.name).join('、')} 向你汇报`
-    : '未 @ 任何成员：发送后仅发布到群里，等你 @ 成员指派汇报';
+  const members = chatMembers();
+  const targets = findMentionedMembers(els.chatInput.value, members);
+  if (targets.length) {
+    hint.textContent = `将由 ${targets.map((member) => member.name).join('、')} 向你汇报`;
+  } else if (state.data && state.data.settings.smartAssign) {
+    const picked = pickSmartMember(els.chatInput.value, members);
+    hint.textContent = picked
+      ? `未 @：智能指派「${picked.name}」向你汇报`
+      : '未 @：智能指派未匹配到技能，发送后仅发布到群里';
+  } else {
+    hint.textContent = '未 @ 任何成员：发送后仅发布到群里，等你 @ 成员指派汇报';
+  }
 }
 
 function renderChatRoom() {
@@ -2026,6 +2069,7 @@ function renderChatRoom() {
   els.chatClear.disabled = chat.busy;
   els.chatClearInfo.disabled = chat.busy;
   els.chatGroupDelete.disabled = chat.busy;
+  if (els.chatMinutes) els.chatMinutes.disabled = chat.busy || !chat.messages.some((m) => m.role === 'member');
   els.chatRoomTitle.textContent = chat.topic || (state.chat.singleId ? '单独会话' : '群聊');
   els.chatStatus.textContent = chat.status || '';
   updateChatCost();
@@ -2187,6 +2231,40 @@ async function runAutoDiscuss(runId, seedText) {
   renderChatRoom();
 }
 
+async function saveDiscussionMinutes() {
+  const group = currentGroup();
+  if (!group || state.chat.busy) return;
+  const msgs = state.chat.messages;
+  let start = 0;
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    if (msgs[i].role === 'system' && String(msgs[i].text || '').startsWith('开始讨论')) { start = i; break; }
+  }
+  const segment = msgs.slice(start).filter((m) => m.role === 'user' || m.role === 'member');
+  if (!segment.some((m) => m.role === 'member')) {
+    toast('error', '还没有可沉淀的讨论内容，先让成员汇报一次或点「让他们讨论」');
+    return;
+  }
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const lines = segment.map((m) => `【${m.role === 'user' ? '我' : m.name || '成员'}】${m.text}`);
+  const content = [
+    `以下是「${group.name}」${dateStr} 的讨论纪要。后续回答相关问题时，先参考纪要中已确认的结论，不要推翻已定事项；如需调整，请指出与纪要冲突之处并请用户审核。`,
+    '',
+    ...lines,
+  ].join('\n').slice(0, 8000);
+  const skillName = `纪要·${group.name}·${dateStr}`.slice(0, 40);
+  try {
+    const skill = await api.createSkill({ name: skillName, group: '纪要', content });
+    const notice = `【${dateStr}纪要】${state.chat.topic || group.name}已讨论，结论见技能库「${skill.name}」，请审核后执行。`.slice(0, 500);
+    await api.updateChatGroup({ id: group.id, notice });
+    await refresh();
+    if (els.infoNoticeRow) els.infoNoticeRow.hidden = false;
+    if (els.infoNotice) els.infoNotice.textContent = notice;
+    toast('success', `已存为技能「${skill.name}」并设为群公告，下次挂载即可复用`);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
 async function startAutoDiscuss() {
   if (state.chat.busy) return;
   if (!currentGroup()) {
@@ -2248,7 +2326,13 @@ async function sendChatMessage() {
   // alone may @ peers in their reply to pull them in (bounded chain: max 2
   // turns per member, 6 handoffs). Full-group discussion is auto-discuss.
   let targets = members;
-  if (!isSingle) targets = findMentionedMembers(prompt, members);
+  if (!isSingle) {
+    targets = findMentionedMembers(prompt, members);
+    if (!targets.length && state.data.settings.smartAssign) {
+      const picked = pickSmartMember(prompt, members);
+      if (picked) targets = [picked];
+    }
+  }
   const runTurn = async (account) => {
     let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
     if (!ok && runId === state.chat.runId && !state.chat.stopped) {
@@ -2692,6 +2776,7 @@ function openSettings() {
   els.sAutoRelay.checked = settings.autoRelayQuota;
   els.sPerAccountDownloads.checked = settings.perAccountDownloads !== false;
   els.sFingerprintSpoof.checked = settings.fingerprintSpoof !== false;
+  els.sSmartAssign.checked = Boolean(settings.smartAssign);
   const pool = settings.proxyPool || {};
   els.sPoolOn.checked = pool.enabled === true;
   els.sPoolHost.value = pool.host || '';
@@ -2729,6 +2814,7 @@ async function saveSettings(event) {
       autoRelayQuota: els.sAutoRelay.checked,
       perAccountDownloads: els.sPerAccountDownloads.checked,
       fingerprintSpoof: els.sFingerprintSpoof.checked,
+      smartAssign: els.sSmartAssign.checked,
       proxyPool: {
         enabled: els.sPoolOn.checked,
         mode: 'http',
@@ -2939,6 +3025,7 @@ function bindEvents() {
   els.groupMore.addEventListener('click', () => els.infoPanel.classList.toggle('open'));
   els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
   els.chatClearInfo.addEventListener('click', clearChat);
+  els.chatMinutes.addEventListener('click', saveDiscussionMinutes);
   els.chatGroupDelete.addEventListener('click', deleteCurrentGroup);
   els.memberPickerSave.addEventListener('click', saveMemberPicker);
   els.refreshQuota.addEventListener('click', refreshAllQuotas);
