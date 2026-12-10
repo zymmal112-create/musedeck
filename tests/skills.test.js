@@ -13,7 +13,6 @@ const {
   MEDIA_SKILL_TEMPLATES,
   buildRepoSearchUrl,
   MAX_SKILL_CONTENT,
-  MAX_PROMPT,
 } = require('../src/main/lib/skills');
 
 test('技能会去掉控制字符并限制长度', () => {

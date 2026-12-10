@@ -305,11 +305,29 @@ function registerIpc(ctx) {
 
   handle('workspace:state', () => windows.workspaceState());
 
-  handle('workspace:switch', async (id) => {
-    requireAccount(id);
-    const switched = await windows.showInWorkspace(id);
-    persist('workspace-switch');
-    return { switched, ...windows.workspaceState() };
+  handle('window:minimize', () => {
+    const win = ctx.dashboard();
+    if (win && !win.isDestroyed()) win.minimize();
+    return true;
+  });
+
+  handle('window:toggle-maximize', () => {
+    const win = ctx.dashboard();
+    if (!win || win.isDestroyed()) return false;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    return win.isMaximized();
+  });
+
+  handle('window:close', () => {
+    const win = ctx.dashboard();
+    if (win && !win.isDestroyed()) win.close();
+    return true;
+  });
+
+  handle('window:is-maximized', () => {
+    const win = ctx.dashboard();
+    return Boolean(win && !win.isDestroyed() && win.isMaximized());
   });
 
   handle('workspace:back', () => {
@@ -333,12 +351,6 @@ function registerIpc(ctx) {
     const slept = windows.sleep(id);
     persist('workspace-sleep');
     return { slept };
-  });
-
-  handle('workspace:sleep-all', () => {
-    const count = windows.sleepAll({ includeActive: true });
-    persist('workspace-sleep-all');
-    return { count };
   });
 
   handle('workspace:sleep-background', () => {
@@ -829,12 +841,6 @@ function registerIpc(ctx) {
     ctx.applySettings();
     persist('settings-updated');
     return next;
-  });
-
-  handle('shell:open-external', async (url) => {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('链接无效');
-    await shell.openExternal(url);
-    return true;
   });
 
   handle('shell:open-data-dir', async () => {

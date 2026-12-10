@@ -33,12 +33,10 @@ contextBridge.exposeInMainWorld('musedeck', {
   getAccountUrl: (id) => call('account:url', id),
 
   workspaceState: () => call('workspace:state'),
-  switchWorkspace: (id) => call('workspace:switch', id),
   backToDashboard: () => call('workspace:back'),
   setWorkspaceLayout: (width) => call('workspace:layout', width),
   setWorkspaceOverlay: (value) => call('workspace:overlay', value),
   sleepAccount: (id) => call('workspace:sleep', id),
-  sleepAll: () => call('workspace:sleep-all'),
   sleepBackground: () => call('workspace:sleep-background'),
 
   refreshQuota: (id) => call('quota:refresh', id),
@@ -72,7 +70,10 @@ contextBridge.exposeInMainWorld('musedeck', {
 
   updateSettings: (patch) => call('settings:update', patch),
 
-  openExternal: (url) => call('shell:open-external', url),
+  windowMinimize: () => call('window:minimize'),
+  windowToggleMaximize: () => call('window:toggle-maximize'),
+  windowClose: () => call('window:close'),
+  windowIsMaximized: () => call('window:is-maximized'),
   openDataDir: () => call('shell:open-data-dir'),
   openLogs: () => call('shell:open-logs'),
   openReleases: () => call('shell:open-releases'),

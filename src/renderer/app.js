@@ -2982,7 +2982,27 @@ function closeModal(layer, { keepTheme = false } = {}) {
 
 /* ---------------- events ---------------- */
 
+async function syncWindowMaxIcon() {
+  try {
+    const maximized = await api.windowIsMaximized();
+    const maxIcon = $('#win-icon-max');
+    const restoreIcon = $('#win-icon-restore');
+    if (maxIcon) maxIcon.hidden = Boolean(maximized);
+    if (restoreIcon) restoreIcon.hidden = !maximized;
+  } catch {
+    // best effort
+  }
+}
+
 function bindEvents() {
+  $('#win-min')?.addEventListener('click', () => api.windowMinimize().catch(() => {}));
+  $('#win-max')?.addEventListener('click', async () => {
+    await api.windowToggleMaximize().catch(() => {});
+    syncWindowMaxIcon();
+  });
+  $('#win-close')?.addEventListener('click', () => api.windowClose().catch(() => {}));
+  window.addEventListener('resize', syncWindowMaxIcon);
+  syncWindowMaxIcon();
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
   $('#nav-skills').addEventListener('click', showSkillsPage);

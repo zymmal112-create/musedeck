@@ -42,9 +42,27 @@
     <symbol id="i-forward" viewBox="0 0 24 24"><path d="m4 12 16-7-7 16-2-7z"/></symbol>
   </svg>
 
+  <div class="window-titlebar">
+    <div class="window-title-left">
+      <div class="title-logo">M</div>
+      <span class="window-title">MuseDeck</span>
+    </div>
+    <div class="window-controls">
+      <button type="button" class="win-btn" id="win-min" aria-label="最小化" title="最小化">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+      </button>
+      <button type="button" class="win-btn" id="win-max" aria-label="最大化或还原" title="最大化或还原">
+        <svg id="win-icon-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+        <svg id="win-icon-restore" viewBox="0 0 12 12" aria-hidden="true" hidden><path d="M4 1.8h6.2v6.2M1.8 4h6.2v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button type="button" class="win-btn win-close" id="win-close" aria-label="关闭" title="关闭">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+      </button>
+    </div>
+  </div>
+
   <div class="app">
     <nav class="rail">
-      <div class="rail-me" title="MuseDeck">M</div>
       <button type="button" class="rail-btn active" id="nav-accounts" title="工作台">
         <svg class="icon"><use href="#i-message"/></svg>
       </button>

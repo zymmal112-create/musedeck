@@ -6,7 +6,6 @@ const MAX_SKILL_NAME = 40;
 const MAX_SKILL_DESC = 160;
 const MAX_SKILL_CONTENT = 8000;
 const MAX_SKILLS = 60;
-const MAX_PROMPT = 4000;
 const VARIABLE_RE = /\{\{\s*(topic|account|date)\s*\}\}/gi;
 
 function clampText(value, max) {
@@ -293,7 +292,6 @@ module.exports = {
   MAX_SKILL_DESC,
   MAX_SKILL_CONTENT,
   MAX_SKILLS,
-  MAX_PROMPT,
   MAX_ONLINE_SKILL_BYTES,
   isAllowedSkillUrl,
   parseGitHubSource,
