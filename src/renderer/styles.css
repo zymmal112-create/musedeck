@@ -1738,6 +1738,10 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 }
 .network-tag.good { color: var(--green); background: rgba(52, 211, 153, 0.1); }
 .network-tag.bad { color: var(--red); background: rgba(251, 113, 133, 0.1); }
+.network-tag.warn { color: var(--amber); background: rgba(251, 191, 36, 0.12); }
+.network-row-copy .network-risk-reasons { font-size: 9px; white-space: normal; }
+.network-row-copy .network-risk-reasons.level2 { color: var(--red); }
+.network-row-copy .network-risk-reasons.level1 { color: var(--amber); }
 
 /* ---------------- chat ---------------- */
 

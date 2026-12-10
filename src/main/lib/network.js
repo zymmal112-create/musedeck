@@ -30,9 +30,63 @@ function groupEgress(results) {
   return { groups, shared: groups.filter((group) => group.count > 1) };
 }
 
+// Per-account linkage risk after an audit: 2 = high, 1 = medium, 0 = low.
+// Based only on what the audit measured (shared egress, hosting/proxy IPs,
+// system/direct sharing the machine exit, timezone/locale mismatch).
+function assessAccountRisks(results) {
+  const items = Array.isArray(results) ? results : [];
+  const { groups } = groupEgress(items);
+  const sharedIds = new Set(groups.filter((group) => group.count > 1).flatMap((group) => group.ids));
+  const risks = new Map();
+  for (const item of items) {
+    if (!item || !item.id) continue;
+    const reasons = [];
+    let level = 0;
+    const raise = (next) => { level = Math.max(level, next); };
+    if (sharedIds.has(item.id)) {
+      raise(2);
+      reasons.push('多号共用同一出口 IP');
+    }
+    if (item.geo && item.geo.hosting) {
+      raise(2);
+      reasons.push('机房/数据中心 IP');
+    }
+    if (item.geo && item.geo.proxy) {
+      raise(1);
+      reasons.push('出口被标记为代理服务');
+    }
+    if (item.unknown) {
+      raise(2);
+      reasons.push('跟随系统，与其它账号共用本机出口');
+    } else if (item.mode === 'direct') {
+      raise(1);
+      reasons.push('直连共用本机出口');
+    }
+    if (!item.ok && !item.unknown) {
+      raise(1);
+      reasons.push('出口检测失败，未确认独立性');
+    }
+    if (item.suggestion && (item.currentTimezone !== item.suggestion.timezone || item.currentLocale !== item.suggestion.locale)) {
+      raise(1);
+      reasons.push('时区/语言与出口地区不一致');
+    }
+    if (item.geo && Number.isFinite(item.geo.lat) && Number.isFinite(item.geo.lon)
+      && (item.currentGeoLat !== item.geo.lat || item.currentGeoLon !== item.geo.lon)) {
+      raise(1);
+      if (!reasons.some((reason) => reason.includes('不一致'))) reasons.push('地理位置未匹配到出口地区');
+    }
+    risks.set(item.id, { level, reasons });
+  }
+  return risks;
+}
+
 function summarizeAudit(results) {
   const items = Array.isArray(results) ? results : [];
   const { groups, shared } = groupEgress(items);
+  const risks = assessAccountRisks(items);
+  for (const item of items) {
+    if (item && item.id) item.risk = risks.get(item.id) || { level: 0, reasons: [] };
+  }
   const ok = items.filter((item) => item && item.ok && item.ip).length;
   const failed = items.filter((item) => item && !item.ok).length;
   const sharedIds = new Set(shared.flatMap((group) => group.ids));
@@ -45,6 +99,8 @@ function summarizeAudit(results) {
     sharedAccounts: sharedIds.size,
     unknown: items.filter((item) => item && item.unknown).length,
     hosting: items.filter((item) => item && item.geo && item.geo.hosting).length,
+    highRisk: items.filter((item) => item && item.risk && item.risk.level === 2).length,
+    mediumRisk: items.filter((item) => item && item.risk && item.risk.level === 1).length,
     groups,
     shared,
   };
@@ -96,6 +152,7 @@ function downloadDirFor({ baseDir, account, perAccount }) {
 module.exports = {
   normalizeIp,
   groupEgress,
+  assessAccountRisks,
   summarizeAudit,
   proxyFingerprint,
   findDuplicateProxies,

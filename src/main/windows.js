@@ -5,7 +5,7 @@ const path = require('node:path');
 const { app, BrowserWindow, Menu, session, shell, WebContentsView } = require('electron');
 const { buildProxyConfig, isRemote } = require('./lib/proxy');
 const { downloadDirFor } = require('./lib/network');
-const { buildFingerprintScript } = require('./lib/fingerprint');
+const { buildFingerprintScript, acceptLanguageFor } = require('./lib/fingerprint');
 
 const AUTH_HOSTS = [
   'muse.ai',
@@ -274,6 +274,12 @@ class AccountWindows {
       }
       if (locale) {
         dbg.sendCommand('Emulation.setLocaleOverride', { locale }).catch(() => {});
+        const acceptLanguage = acceptLanguageFor(locale);
+        if (acceptLanguage) {
+          dbg.sendCommand('Network.setExtraHTTPHeaders', {
+            headers: { 'Accept-Language': acceptLanguage },
+          }).catch(() => {});
+        }
       }
       if (hasGeo) {
         dbg.sendCommand('Emulation.setGeolocationOverride', {

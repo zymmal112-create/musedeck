@@ -2,30 +2,29 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const {
+  planTyping,
+  buildFocusComposerScript,
+  buildComposerValueScript,
+  buildSendButtonRectScript,
   buildInjectionScript,
-  buildComposerProbeScript,
-  buildCollectScript,
-  clampPrompt,
-  MAX_PROMPT,
 } = require('../src/main/group');
 
-test('clampPrompt 去空白、去控制字符并限制长度', () => {
-  assert.equal(clampPrompt('  你好  '), '你好');
-  assert.equal(clampPrompt('a\u0000b'), 'ab');
-  assert.equal(clampPrompt(null), '');
-  assert.equal(clampPrompt('x'.repeat(MAX_PROMPT + 50)).length, MAX_PROMPT);
+test('打字计划分片拼回原文且延迟有上界', () => {
+  for (const text of ['短问题', '字'.repeat(500), 'long prompt '.repeat(200)]) {
+    const chunks = planTyping(text);
+    assert.ok(chunks.length >= 1);
+    assert.equal(chunks.map((chunk) => chunk.text).join(''), text);
+    assert.ok(chunks.every((chunk) => chunk.delayMs >= 0 && chunk.delayMs <= 45));
+    assert.ok(chunks.every((chunk) => chunk.text.length > 0));
+  }
+  assert.deepEqual(planTyping(''), []);
 });
 
-test('注入脚本可以安全转义引号与换行并正常解析', () => {
-  const prompt = '第一行 "引号" \\ 反斜杠\n第二行 </script>';
-  const script = buildInjectionScript(prompt);
-  assert.doesNotThrow(() => new Function(script));
-  assert.match(script, /第一行/);
-  assert.doesNotMatch(script, /<\/script>/);
-});
-
-test('页面探测与结果收集脚本可以解析', () => {
-  assert.doesNotThrow(() => new Function(buildComposerProbeScript()));
-  assert.doesNotThrow(() => new Function(buildCollectScript()));
+test('CDP 输入相关脚本可解析且包含选择器', () => {
+  for (const script of [buildFocusComposerScript(), buildComposerValueScript(), buildSendButtonRectScript(), buildInjectionScript('你好')]) {
+    assert.doesNotThrow(() => new vm.Script(script));
+  }
+  assert.ok(buildSendButtonRectScript().includes('发送'));
 });

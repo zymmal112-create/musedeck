@@ -1291,6 +1291,12 @@ function renderNetwork() {
   )));
 
   const warnings = [];
+  if (audit.highRisk) {
+    warnings.push(el('div', { class: 'network-warning' },
+      icon('alert'),
+      el('div', {}, el('strong', {}, `${audit.highRisk} 个账号高风险：不要整批在同一出口同时操作`), el('span', {}, '共用出口、机房 IP 或跟随系统是最主要的一死全死风险。先给这些账号配固定的独立住宅出口。')),
+    ));
+  }
   for (const group of audit.shared) {
     warnings.push(el('div', { class: 'network-warning' },
       icon('alert'),
@@ -1346,12 +1352,21 @@ function renderNetwork() {
       applyBtn = el('button', { type: 'button', class: 'btn small ghost network-apply' }, '匹配地区设置');
       applyBtn.addEventListener('click', () => applyFingerprintSuggestion(item, applyBtn));
     }
+    const risk = item.risk && item.risk.level ? item.risk : { level: 0, reasons: [] };
+    const riskTag = risk.level === 2
+      ? el('span', { class: 'network-tag bad' }, '高风险')
+      : risk.level === 1
+        ? el('span', { class: 'network-tag warn' }, '需注意')
+        : (item.ok ? el('span', { class: 'network-tag good' }, '低风险') : null);
     const row = el('div', { class: `network-row${item.ok ? ' ok' : ' fail'}${shared ? ' shared' : ''}${item.unknown ? ' unknown' : ''}` },
       account ? buildAvatar(account) : el('div', { class: 'avatar' }, el('span', {}, (item.name || '?').slice(0, 1))),
       el('div', { class: 'network-row-copy' },
         el('strong', {}, item.name || (account && account.name) || '已删除账号'),
         el('span', {}, item.proxy || ''),
         geoLine ? el('span', { class: 'network-geo' }, geoLine) : null,
+        risk.reasons && risk.reasons.length
+          ? el('span', { class: `network-risk-reasons level${risk.level}` }, risk.reasons.join('；'))
+          : null,
       ),
       el('div', { class: 'network-row-result' },
         item.ok
@@ -1360,7 +1375,7 @@ function renderNetwork() {
         item.ok && item.latencyMs ? el('em', {}, `${item.latencyMs} ms`) : null,
         applyBtn,
       ),
-      shared ? el('span', { class: 'network-tag bad' }, '共享') : (item.ok ? el('span', { class: 'network-tag good' }, '独立') : null),
+      riskTag,
       geo && geo.hosting ? el('span', { class: 'network-tag bad' }, '机房IP') : null,
     );
     return row;

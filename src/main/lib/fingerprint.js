@@ -113,6 +113,15 @@ const GPU_PROFILES = [
   { vendor: 'Google Inc. (AMD)', renderer: 'ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)' },
 ];
 
+const SCREEN_PROFILES = [
+  [1920, 1080],
+  [2560, 1440],
+  [1536, 864],
+  [1920, 1200],
+  [1680, 1050],
+  [1366, 768],
+];
+
 // One stable seed derives the whole per-account fingerprint profile, the
 // same model fingerprint-chromium uses with its --fingerprint=<seed> flag.
 function profileFromSeed(seedKey) {
@@ -120,14 +129,27 @@ function profileFromSeed(seedKey) {
   const gpu = GPU_PROFILES[Math.floor(rng() * GPU_PROFILES.length)];
   const cores = [4, 8, 8, 12, 16][Math.floor(rng() * 5)];
   const memory = [4, 8, 8][Math.floor(rng() * 3)];
+  const screen = SCREEN_PROFILES[Math.floor(rng() * SCREEN_PROFILES.length)];
   const canvasSeed = Math.floor(rng() * 4294967296) >>> 0;
   return {
     gpuVendor: gpu.vendor,
     gpuRenderer: gpu.renderer,
     hardwareConcurrency: cores,
     deviceMemory: memory,
+    screenWidth: screen[0],
+    screenHeight: screen[1],
     canvasSeed,
   };
+}
+
+function acceptLanguageFor(locale) {
+  const clean = sanitizeLocale(locale);
+  if (!clean) return '';
+  const parts = [clean];
+  const base = clean.split('-')[0];
+  if (base && base !== clean) parts.push(base);
+  if (!parts.includes('en')) parts.push('en');
+  return parts.map((part, index) => (index === 0 ? part : `${part};q=${(1 - index * 0.1).toFixed(1)}`)).join(',');
 }
 
 // Runs before page scripts on every new document (registered via CDP
@@ -159,10 +181,40 @@ function buildFingerprintScript(seedKey) {
     'if (window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype) {',
     'origGetImageData = CanvasRenderingContext2D.prototype.getImageData;',
     'CanvasRenderingContext2D.prototype.getImageData = mark(function getImageData(x, y, w, h) { var img = origGetImageData.call(this, x, y, w, h); try { if (w * h <= 2000000) { var d = img.data; for (var yy = 0; yy < h; yy++) { for (var xx = 0; xx < w; xx++) { var i = (yy * w + xx) * 4; var n = noiseAt(xx + (x | 0), yy + (y | 0)); if (n) { d[i] += n; d[i + 1] += n; d[i + 2] += n; } } } } } catch (e) {} return img; });',
+    'var origMeasureText = CanvasRenderingContext2D.prototype.measureText;',
+    'if (origMeasureText) {',
+    'CanvasRenderingContext2D.prototype.measureText = mark(function measureText(text) { var m = origMeasureText.call(this, text); try { var s = String(text); var h = SEED >>> 0; for (var i = 0; i < s.length; i += 1) { h = Math.imul(h ^ s.charCodeAt(i), 2654435761); } var off = (((h >>> 0) % 7) - 3) / 64; var o = {}; var props = ["width", "actualBoundingBoxLeft", "actualBoundingBoxRight", "actualBoundingBoxAscent", "actualBoundingBoxDescent", "fontBoundingBoxAscent", "fontBoundingBoxDescent"]; for (var k = 0; k < props.length; k += 1) { var prop = props[k]; if (prop in m) o[prop] = m[prop] + off; } return o; } catch (e) { return m; } });',
+    '}',
     '} else { origGetImageData = function () { return { data: [] }; }; }',
     'function patchGL(proto) { if (!proto || !proto.getParameter) return; var orig = proto.getParameter; proto.getParameter = mark(function getParameter(p) { if (p === 37445) return ' + JSON.stringify(profile.gpuVendor) + '; if (p === 37446) return ' + JSON.stringify(profile.gpuRenderer) + '; return orig.call(this, p); }); }',
     'if (window.WebGLRenderingContext) patchGL(WebGLRenderingContext.prototype);',
     'if (window.WebGL2RenderingContext) patchGL(WebGL2RenderingContext.prototype);',
+    `try { if (window.Screen && Screen.prototype) { var sw = ${profile.screenWidth}, sh = ${profile.screenHeight}; function defS(name, val) { try { Object.defineProperty(Screen.prototype, name, { get: function () { return val; }, configurable: true }); } catch (e) {} } defS("width", sw); defS("height", sh); defS("availWidth", sw); defS("availHeight", Math.max(0, sh - 40)); defS("colorDepth", 24); defS("pixelDepth", 24); } } catch (e) {}`,
+    'function addAudioNoise(arr, unit) { try { if (arr && arr.length && arr.length <= 8192) { for (var i = 0; i < arr.length; i += 1) { var h = (SEED ^ Math.imul(i + 1, 40503)) >>> 0; h = Math.imul(h ^ (h >>> 13), 1274126177); arr[i] += (((h % 5) - 2) * unit); } } } catch (e) {} }',
+    'try {',
+    'if (window.AnalyserNode && AnalyserNode.prototype) {',
+    'var aFF = AnalyserNode.prototype.getFloatFrequencyData;',
+    'if (aFF) AnalyserNode.prototype.getFloatFrequencyData = mark(function getFloatFrequencyData(arr) { var r = aFF.call(this, arr); addAudioNoise(arr, 0.00007); return r; });',
+    'var aBF = AnalyserNode.prototype.getByteFrequencyData;',
+    'if (aBF) AnalyserNode.prototype.getByteFrequencyData = mark(function getByteFrequencyData(arr) { var r = aBF.call(this, arr); addAudioNoise(arr, 1); return r; });',
+    'var aFT = AnalyserNode.prototype.getFloatTimeDomainData;',
+    'if (aFT) AnalyserNode.prototype.getFloatTimeDomainData = mark(function getFloatTimeDomainData(arr) { var r = aFT.call(this, arr); addAudioNoise(arr, 0.00005); return r; });',
+    'var aBT = AnalyserNode.prototype.getByteTimeDomainData;',
+    'if (aBT) AnalyserNode.prototype.getByteTimeDomainData = mark(function getByteTimeDomainData(arr) { var r = aBT.call(this, arr); addAudioNoise(arr, 1); return r; });',
+    '}',
+    '} catch (e) {}',
+    'try {',
+    'if (window.Element && Element.prototype && Element.prototype.getBoundingClientRect) {',
+    'var origRect = Element.prototype.getBoundingClientRect;',
+    'Element.prototype.getBoundingClientRect = mark(function getBoundingClientRect() { var r = origRect.call(this); try { var hx = (SEED ^ Math.imul(Math.round(r.x * 64), 374761393)) >>> 0; var hy = (SEED ^ Math.imul(Math.round(r.y * 64), 668265263)) >>> 0; var dx = (((hx % 3) - 1) / 64); var dy = (((hy % 3) - 1) / 64); var o = { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height, top: r.top + dy, left: r.left + dx, bottom: r.bottom + dy, right: r.right + dx }; o.toJSON = function () { return { x: o.x, y: o.y, width: o.width, height: o.height, top: o.top, left: o.left, bottom: o.bottom, right: o.right }; }; return o; } catch (e) { return r; } });',
+    '}',
+    '} catch (e) {}',
+    'try {',
+    'if (window.speechSynthesis && speechSynthesis.getVoices) {',
+    'var origVoices = speechSynthesis.getVoices.bind(speechSynthesis);',
+    'speechSynthesis.getVoices = mark(function getVoices() { try { var list = origVoices() || []; if (list.length > 2) { var off = SEED % list.length; return list.slice(off).concat(list.slice(0, off)); } return list; } catch (e) { return origVoices(); } });',
+    '}',
+    '} catch (e) {}',
     'try {',
     'var navProto = Object.getPrototypeOf(window.navigator);',
     'if (navProto) {',
@@ -185,6 +237,8 @@ module.exports = {
   hashSeed,
   mulberry32,
   GPU_PROFILES,
+  SCREEN_PROFILES,
   profileFromSeed,
+  acceptLanguageFor,
   buildFingerprintScript,
 };

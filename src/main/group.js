@@ -163,6 +163,120 @@ function buildComposerProbeScript() {
 })()`;
 }
 
+function buildFocusComposerScript() {
+  return `(() => {
+  const selectors = ${jsString(COMPOSER_SELECTORS)};
+  const visible = (el) => {
+    if (!el || !el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 24 || rect.height < 12) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0;
+  };
+  const find = (selectors, extra) => {
+    for (const selector of selectors) {
+      let nodes = [];
+      try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+      const hit = nodes.filter((node) => visible(node) && (!extra || extra(node))).pop();
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const composer = find(selectors, (node) => !node.disabled && !node.readOnly);
+  if (!composer) return { ok: false };
+  try { composer.scrollIntoView({ block: 'center' }); } catch {}
+  composer.focus();
+  const tag = composer.tagName;
+  try {
+    if (tag === 'TEXTAREA' || tag === 'INPUT') {
+      const proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(composer, ''); else composer.value = '';
+      composer.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(composer);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      try { document.execCommand('delete', false, null); } catch {}
+      if ((composer.innerText || '').trim()) composer.textContent = '';
+      composer.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  } catch {}
+  return { ok: true, tag };
+})()`;
+}
+
+function buildComposerValueScript() {
+  return `(() => {
+  const selectors = ${jsString(COMPOSER_SELECTORS)};
+  const visible = (el) => {
+    if (!el || !el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 24 || rect.height < 12) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0;
+  };
+  for (const selector of selectors) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+    const hit = nodes.filter((node) => visible(node) && !node.disabled && !node.readOnly).pop();
+    if (hit) {
+      return hit.tagName === 'TEXTAREA' || hit.tagName === 'INPUT'
+        ? String(hit.value || '')
+        : String(hit.innerText || hit.textContent || '');
+    }
+  }
+  return '';
+})()`;
+}
+
+function buildSendButtonRectScript() {
+  return `(() => {
+  const selectors = ${jsString(SEND_SELECTORS)};
+  const visible = (el) => {
+    if (!el || !el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0;
+  };
+  for (const selector of selectors) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+    const hit = nodes.filter((node) => visible(node) && !node.disabled && node.getAttribute('aria-disabled') !== 'true').pop();
+    if (hit) {
+      const rect = hit.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+  }
+  return { x: null, y: null };
+})()`;
+}
+
+// Splits text into typing chunks with human-ish pauses. Short prompts are
+// typed in small bursts; long prompts use larger chunks so total typing
+// time stays within a few seconds.
+function planTyping(text) {
+  const value = String(text || '');
+  if (!value) return [];
+  const rand = (min, max) => min + Math.random() * (max - min);
+  const tier = value.length <= 300
+    ? { min: 1, max: 4, dMin: 15, dMax: 45 }
+    : value.length <= 1500
+      ? { min: 4, max: 10, dMin: 6, dMax: 18 }
+      : { fixed: 20, dMin: 3, dMax: 8 };
+  const chunks = [];
+  let index = 0;
+  while (index < value.length) {
+    const size = tier.fixed || Math.floor(rand(tier.min, tier.max + 1));
+    chunks.push({ text: value.slice(index, index + size), delayMs: Math.round(rand(tier.dMin, tier.dMax)) });
+    index += size;
+  }
+  return chunks;
+}
+
 function buildCollectScript() {
   return `(() => {
   const assistantSelectors = ${jsString(ASSISTANT_SELECTORS)};
@@ -259,6 +373,86 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return { account };
   }
 
+  // Trusted-input send path: focus the composer, type via CDP
+  // Input.insertText in human-timed chunks, then dispatch real mouse
+  // events at the send button. Returns false (before anything was sent)
+  // when the CDP path is unavailable so callers can fall back to the
+  // script injection path. Once the mouse press is dispatched we never
+  // fall back, to avoid sending the message twice.
+  async function typeAndSendViaCdp(wc, prompt) {
+    if (!wc || wc.isDestroyed()) return false;
+    try {
+      if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    } catch {
+      return false;
+    }
+    const dbg = wc.debugger;
+    const focus = await wc.executeJavaScript(buildFocusComposerScript(), true).catch(() => null);
+    if (!focus || !focus.ok) return false;
+
+    for (const chunk of planTyping(prompt)) {
+      if (wc.isDestroyed()) return false;
+      if (chunk.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, chunk.delayMs));
+      await dbg.sendCommand('Input.insertText', { text: chunk.text });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 250));
+
+    const value = await wc.executeJavaScript(buildComposerValueScript(), true).catch(() => null);
+    if (typeof value !== 'string' || !value.trim()) return false;
+
+    const rect = await wc.executeJavaScript(buildSendButtonRectScript(), true).catch(() => null);
+    if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.y)) {
+      const startX = rect.x - 42 - Math.random() * 30;
+      const startY = rect.y - 8 - Math.random() * 8;
+      for (let step = 1; step <= 3; step += 1) {
+        const t = step / 3;
+        await dbg.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: startX + (rect.x - startX) * t,
+          y: startY + (rect.y - startY) * t,
+          button: 'none',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 25 + Math.random() * 35));
+      }
+      let pressed = false;
+      try {
+        await dbg.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1,
+        });
+        pressed = true;
+        await new Promise((resolve) => setTimeout(resolve, 60 + Math.random() * 50));
+        await dbg.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1,
+        });
+      } catch {
+        if (!pressed) throw new Error('鼠标点击失败');
+      }
+      return true;
+    }
+
+    // No visible send button: trusted Enter key as the send gesture.
+    await dbg.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+    await dbg.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+    return true;
+  }
+
+  async function sendPromptViaAnyPath(wc, prompt) {
+    try {
+      if (await typeAndSendViaCdp(wc, prompt)) return { ok: true, clicked: true, via: 'cdp' };
+    } catch {
+      // fall through to the script injection path (nothing was sent yet)
+    }
+    const injected = await wc.executeJavaScript(buildInjectionScript(prompt), true);
+    if (!injected || !injected.ok) {
+      return { ok: false, reason: injected && injected.reason };
+    }
+    return { ok: true, clicked: Boolean(injected.clicked), via: 'script' };
+  }
+
   async function runMember(account, prompt, timeoutMs) {
     const id = account.id;
     const wc = windows.getWebContents(id);
@@ -278,18 +472,18 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       // baseline is optional
     }
 
-    let injected = null;
+    let sent = null;
     try {
-      injected = await wc.executeJavaScript(buildInjectionScript(prompt), true);
+      sent = await sendPromptViaAnyPath(wc, prompt);
     } catch (err) {
       return { id, name: account.name, ok: false, error: `输入问题失败：${err.message}` };
     }
-    if (!injected || !injected.ok) {
+    if (!sent || !sent.ok) {
       return {
         id,
         name: account.name,
         ok: false,
-        error: injected && injected.reason === 'composer-missing'
+        error: sent && sent.reason === 'composer-missing'
           ? '没有找到输入框，请确认已登录'
           : '无法把问题写入输入框',
       };
@@ -402,7 +596,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       // Stagger member starts so accounts do not act in lockstep from the
       // same machine (borrowed from wake-task scheduling in multi-account
       // managers); members still run in parallel once started.
-      const staggerMs = index === 0 ? 0 : Math.min(6000, index * 450 + Math.random() * 600);
+      const staggerMs = index === 0 ? 0 : Math.min(15000, index * 900 + Math.random() * 900);
       if (staggerMs > 0) await new Promise((resolve) => setTimeout(resolve, staggerMs));
       const result = await runMember(account, promptFor(account), wait);
       progress({ phase: result.ok ? 'done' : 'error', id: account.id, name: account.name, error: result.error || '' });
@@ -424,17 +618,17 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
     const wc = windows.getWebContents(id);
     if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号页面已关闭' };
-    let injected = null;
+    let sent = null;
     try {
-      injected = await wc.executeJavaScript(buildInjectionScript(cleanPrompt), true);
+      sent = await sendPromptViaAnyPath(wc, cleanPrompt);
     } catch (err) {
       return { id, name: account.name, ok: false, error: `发送失败：${err.message}` };
     }
-    if (!injected || !injected.ok) {
+    if (!sent || !sent.ok) {
       return { id, name: account.name, ok: false, error: '无法把内容写入输入框' };
     }
     progress({ phase: 'sent', id, name: account.name });
-    return { id, name: account.name, ok: true, clicked: Boolean(injected.clicked) };
+    return { id, name: account.name, ok: true, clicked: Boolean(sent.clicked) };
   }
 
   async function turn({ id, prompt, timeoutMs } = {}) {
@@ -453,7 +647,11 @@ module.exports = {
   createGroupManager,
   buildInjectionScript,
   buildComposerProbeScript,
+  buildFocusComposerScript,
+  buildComposerValueScript,
+  buildSendButtonRectScript,
   buildCollectScript,
+  planTyping,
   clampPrompt,
   MAX_MEMBERS,
   MAX_PROMPT,

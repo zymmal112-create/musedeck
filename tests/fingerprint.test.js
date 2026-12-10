@@ -9,6 +9,7 @@ const {
   suggestionFromGeo,
   hashSeed,
   profileFromSeed,
+  acceptLanguageFor,
   buildFingerprintScript,
 } = require('../src/main/lib/fingerprint');
 const { normalizeAccount, normalizeSettings } = require('../src/main/lib/validation');
@@ -80,6 +81,19 @@ test('指纹脚本带种子派生的 GPU 与硬件值并防重复注入', () => 
   assert.ok(script.includes(`"hardwareConcurrency"`));
   assert.ok(script.includes(String(profile.hardwareConcurrency)));
   assert.ok(script.includes('[native code]'));
+  assert.ok(script.includes('measureText'));
+  assert.ok(script.includes('getFloatFrequencyData'));
+  assert.ok(script.includes('getBoundingClientRect'));
+  assert.ok(script.includes('getVoices'));
+  assert.ok(script.includes(String(profile.screenWidth)));
+});
+
+test('Accept-Language 按语言拼出回退链', () => {
+  assert.equal(acceptLanguageFor('zh-CN'), 'zh-CN,zh;q=0.9,en;q=0.8');
+  assert.equal(acceptLanguageFor('en-US'), 'en-US,en;q=0.9');
+  assert.equal(acceptLanguageFor('en'), 'en');
+  assert.equal(acceptLanguageFor(''), '');
+  assert.equal(acceptLanguageFor('bad locale'), '');
 });
 
 test('账号保留合法地理坐标，越界清空；指纹开关默认开启', () => {

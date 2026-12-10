@@ -66,6 +66,8 @@ async function enrichAuditGeo(accounts, results) {
     const account = byId.get(item.id);
     item.currentTimezone = account ? account.timezone || '' : '';
     item.currentLocale = account ? account.locale || '' : '';
+    item.currentGeoLat = account && Number.isFinite(account.geoLat) ? account.geoLat : null;
+    item.currentGeoLon = account && Number.isFinite(account.geoLon) ? account.geoLon : null;
     const geo = item.ok && item.ip ? geoByIp.get(item.ip) || null : null;
     item.geo = geo;
     item.suggestion = geo ? suggestionFromGeo(geo) : null;

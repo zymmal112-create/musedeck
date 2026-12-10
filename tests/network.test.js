@@ -42,6 +42,24 @@ test('审计摘要区分独立、共享、失败与未知', () => {
   assert.equal(summary.unknown, 1);
 });
 
+test('风险评估区分共用出口、机房 IP、不一致与低风险账号', () => {
+  const results = [
+    { id: 'a', ok: true, ip: '9.9.9.9', mode: 'http', currentTimezone: 'Asia/Tokyo', currentLocale: 'ja-JP', currentGeoLat: 35.68, currentGeoLon: 139.69, suggestion: { timezone: 'Asia/Tokyo', locale: 'ja-JP' }, geo: { hosting: false, proxy: false, lat: 35.68, lon: 139.69 } },
+    { id: 'b', ok: true, ip: '1.1.1.1', mode: 'http', currentTimezone: 'Asia/Shanghai', currentLocale: 'zh-CN', suggestion: { timezone: 'Asia/Tokyo', locale: 'ja-JP' }, geo: { hosting: false, proxy: false, lat: 35.68, lon: 139.69, timezone: 'Asia/Tokyo' } },
+    { id: 'c', ok: true, ip: '1.1.1.1', mode: 'http', currentTimezone: '', currentLocale: '', currentGeoLat: null, currentGeoLon: null, suggestion: { timezone: 'Europe/Berlin', locale: 'de-DE' }, geo: { hosting: true, proxy: true, lat: 52.52, lon: 13.4 } },
+    { id: 'd', ok: false, unknown: true, mode: 'system' },
+  ];
+  const summary = summarizeAudit(results);
+  const byId = new Map(results.map((item) => [item.id, item.risk.level]));
+  assert.equal(byId.get('a'), 0);
+  assert.equal(byId.get('b'), 2);
+  assert.equal(byId.get('c'), 2);
+  assert.equal(byId.get('d'), 2);
+  assert.equal(summary.highRisk, 3);
+  assert.ok(results[2].risk.reasons.some((reason) => reason.includes('机房')));
+  assert.ok(results[2].risk.reasons.some((reason) => reason.includes('不一致')));
+});
+
 test('审计摘要会数出机房 IP 的账号', () => {
   const summary = summarizeAudit([
     { id: 'a', ok: true, ip: '1.1.1.1', geo: { hosting: true } },
