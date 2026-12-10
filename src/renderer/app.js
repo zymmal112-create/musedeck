@@ -4,6 +4,7 @@ const api = window.musedeck;
 const NS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#7c6cff', '#22d3ee', '#34d399', '#f59e0b', '#fb7185', '#a78bfa', '#60a5fa', '#f472b6'];
 const MAX_GROUP_MEMBERS = 8;
+const MAX_CHAT_MEMBERS = 6;
 
 const state = {
   data: null,
@@ -25,6 +26,23 @@ const state = {
   groupBusy: false,
   groupResults: null,
   groupProgress: {},
+  skillEditingId: null,
+  skillBusy: false,
+  networkAudit: null,
+  networkBusy: false,
+  wsSkillChoice: '__account__',
+  chat: {
+    mode: 'chat',
+    members: new Set(),
+    started: false,
+    busy: false,
+    stopped: false,
+    status: '',
+    messages: [],
+    topic: '',
+    rounds: 2,
+    runId: 0,
+  },
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -39,6 +57,7 @@ const els = {
   filters: $('#filters'),
   search: $('#search'),
   navCount: $('#nav-count'),
+  navSkillCount: $('#nav-skill-count'),
   statTotal: $('#stat-total'),
   statRunning: $('#stat-running'),
   statProxy: $('#stat-proxy'),
@@ -70,10 +89,17 @@ const els = {
   wsSleep: $('#ws-sleep'),
   wsSettings: $('#ws-settings'),
   wsVersion: $('#ws-version'),
+  wsQuick: $('#ws-quick'),
+  wsSkill: $('#ws-skill'),
+  wsSkillLabel: $('#ws-skill-label'),
+  wsQuickPrompt: $('#ws-quick-prompt'),
+  wsQuickSend: $('#ws-quick-send'),
+  wsQuickStatus: $('#ws-quick-status'),
 
   groupModal: $('#group-modal'),
   groupMembers: $('#group-members'),
   groupPrompt: $('#group-prompt'),
+  groupSkill: $('#group-skill'),
   groupTimeout: $('#group-timeout'),
   groupRun: $('#btn-group-run'),
   groupStatus: $('#group-status'),
@@ -106,6 +132,7 @@ const els = {
   name: $('#f-name'),
   note: $('#f-note'),
   tags: $('#f-tags'),
+  accountSkill: $('#f-skill'),
   proxyModes: $('#proxy-modes'),
   proxyFields: $('#proxy-fields'),
   proxySummary: $('#proxy-summary'),
@@ -128,6 +155,7 @@ const els = {
   sStartup: $('#s-startup'),
   sSingle: $('#s-single'),
   sAutoRelay: $('#s-autorelay'),
+  sPerAccountDownloads: $('#s-per-account-downloads'),
   sSleep: $('#s-sleep'),
   sMax: $('#s-max'),
   sDownload: $('#s-download'),
@@ -158,6 +186,44 @@ const els = {
   relaySub: $('#relay-sub'),
   relayUrl: $('#relay-url'),
   relayList: $('#relay-list'),
+
+  skillModal: $('#skill-modal'),
+  skillList: $('#skill-list'),
+  skillCount: $('#skill-count'),
+  skillForm: $('#skill-form'),
+  skillName: $('#skill-name'),
+  skillDesc: $('#skill-desc'),
+  skillContent: $('#skill-content'),
+  skillSave: $('#btn-skill-save'),
+  skillDelete: $('#btn-skill-delete'),
+  skillExport: $('#btn-skill-export'),
+  skillFoot: $('#skill-foot'),
+
+  networkModal: $('#network-modal'),
+  networkAuditBtn: $('#btn-network-audit'),
+  networkStatus: $('#network-status'),
+  networkSummary: $('#network-summary'),
+  networkWarnings: $('#network-warnings'),
+  networkList: $('#network-list'),
+
+  chatModal: $('#chat-modal'),
+  chatModes: $('#chat-modes'),
+  chatMembers: $('#chat-members'),
+  chatTopic: $('#chat-topic'),
+  chatRounds: $('#chat-rounds'),
+  chatRoundsField: $('.chat-rounds-field'),
+  chatStart: $('#btn-chat-start'),
+  chatStatus: $('#chat-status'),
+  chatStop: $('#btn-chat-stop'),
+  chatCopy: $('#btn-chat-copy'),
+  chatClear: $('#btn-chat-clear'),
+  chatMessages: $('#chat-messages'),
+  chatComposer: $('#chat-composer'),
+  chatInput: $('#chat-input'),
+  chatSend: $('#chat-send'),
+  chatRoomTitle: $('#chat-room-title'),
+  chatCost: $('#chat-cost'),
+  chatFoot: $('#chat-foot'),
 
   confirmModal: $('#confirm-modal'),
   confirmTitle: $('#confirm-title'),
@@ -359,6 +425,8 @@ function render() {
   const proxied = accounts.filter((account) => ['http', 'https', 'socks5'].includes(account.proxy.mode)).length;
 
   els.navCount.textContent = accounts.length;
+  els.navSkillCount.textContent = String((state.data.skills || []).length);
+  syncSkillSelects();
   els.statTotal.textContent = accounts.length;
   els.statRunning.textContent = running;
   els.statProxy.textContent = proxied;
@@ -444,6 +512,7 @@ function accountCard(account, index) {
     el('div', { class: `meta-row proxy${proxyRemote ? ' has-proxy' : ''}` },
       icon('globe'), el('span', {}, proxyLabel(account.proxy)),
     ),
+    skillMetaRow(account),
     el('div', { class: 'meta-row' },
       icon('clock'), el('span', {}, `上次打开：${timeAgo(account.lastOpenedAt)}`),
     ),
@@ -611,8 +680,16 @@ function formatPercent(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
-function quotaMetaRow(quota) {
-  const info = quotaInfo(quota);
+function skillMetaRow(account) {
+  const name = skillNameById(account.skillId);
+  if (!name) return null;
+  return el('div', { class: 'meta-row skill' },
+    icon('spark'),
+    el('span', {}, `技能：${name}`),
+  );
+}
+
+function quotaMetaRow(quota) {  const info = quotaInfo(quota);
   if (!info) return null;
   const row = el('div', { class: `meta-row quota-row ${info.tone}` },
     icon('spark'),
@@ -733,6 +810,7 @@ function renderWorkspace() {
     ),
   );
   els.wsCount.textContent = String(state.data.accounts.length);
+  renderQuickSend(active);
 
   const rows = state.data.accounts.map((account) => {
     const status = workspaceAccount(account);
@@ -798,6 +876,732 @@ async function sleepCurrent() {
       setStatus('当前账号已休眠，登录状态已保留');
       toast('success', '已释放这个账号占用的内存，再次点击即可唤醒');
     }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+/* ---------------- skills ---------------- */
+
+function skillNameById(id) {
+  const skill = (state.data && state.data.skills || []).find((item) => item.id === id);
+  return skill ? skill.name : '';
+}
+
+function fillSkillSelect(select, { value = '', accountLabel = '', noneLabel = '', placeholder = '' } = {}) {
+  if (!select) return;
+  const options = [];
+  if (accountLabel) options.push(el('option', { value: '__account__' }, accountLabel));
+  if (placeholder) options.push(el('option', { value: '' }, placeholder));
+  for (const skill of (state.data && state.data.skills) || []) {
+    options.push(el('option', { value: skill.id }, skill.name));
+  }
+  if (noneLabel) options.push(el('option', { value: 'none' }, noneLabel));
+  select.replaceChildren(...options);
+  const allowed = new Set(options.map((option) => option.value));
+  select.value = allowed.has(value) ? value : (accountLabel ? '__account__' : '');
+}
+
+let skillSelectSignature = null;
+function syncSkillSelects() {
+  const skills = (state.data && state.data.skills) || [];
+  const signature = skills.map((skill) => `${skill.id}:${skill.name}`).join('|');
+  if (signature === skillSelectSignature) return;
+  skillSelectSignature = signature;
+  fillSkillSelect(els.groupSkill, {
+    value: els.groupSkill.value || '__account__',
+    accountLabel: '按账号绑定',
+    noneLabel: '不使用技能',
+  });
+  fillSkillSelect(els.wsSkill, {
+    value: state.wsSkillChoice,
+    accountLabel: '按账号绑定',
+    noneLabel: '不使用技能',
+  });
+  if (!els.accountModal.hidden) {
+    fillSkillSelect(els.accountSkill, { value: els.accountSkill.value || '', placeholder: '不绑定技能' });
+  }
+  els.navSkillCount.textContent = String(skills.length);
+}
+
+function openSkillModal() {
+  const skills = (state.data && state.data.skills) || [];
+  if (!skills.some((skill) => skill.id === state.skillEditingId)) {
+    state.skillEditingId = skills.length ? skills[0].id : null;
+  }
+  renderSkillList();
+  fillSkillEditor(skills.find((skill) => skill.id === state.skillEditingId) || null);
+  showModal(els.skillModal);
+}
+
+function renderSkillList() {
+  const skills = (state.data && state.data.skills) || [];
+  els.skillCount.textContent = String(skills.length);
+  els.navSkillCount.textContent = String(skills.length);
+  if (!skills.length) {
+    els.skillList.replaceChildren(el('div', { class: 'skill-empty' }, '还没有技能，点“载入示例”快速开始。'));
+    return;
+  }
+  const items = skills.map((skill) => {
+    const button = el('button', {
+      type: 'button',
+      class: `skill-item${skill.id === state.skillEditingId ? ' active' : ''}`,
+    },
+      el('strong', {}, skill.name),
+      el('span', {}, skill.description || '未填写说明'),
+    );
+    button.addEventListener('click', () => {
+      state.skillEditingId = skill.id;
+      fillSkillEditor(skill);
+      renderSkillList();
+    });
+    return button;
+  });
+  els.skillList.replaceChildren(...items);
+}
+
+function fillSkillEditor(skill) {
+  els.skillName.value = skill ? skill.name : '';
+  els.skillDesc.value = skill ? skill.description : '';
+  els.skillContent.value = skill ? skill.content : '';
+  els.skillDelete.hidden = !skill;
+  els.skillExport.hidden = !skill;
+  els.skillSave.textContent = skill ? '保存修改' : '创建技能';
+  els.skillFoot.textContent = skill ? `最后修改：${new Date(skill.updatedAt || skill.createdAt).toLocaleString('zh-CN')}` : '技能只保存在本机，不会上传';
+}
+
+function newSkill() {
+  state.skillEditingId = null;
+  fillSkillEditor(null);
+  renderSkillList();
+  els.skillName.focus();
+}
+
+async function saveSkill(event) {
+  event.preventDefault();
+  if (state.skillBusy) return;
+  const name = els.skillName.value.trim();
+  const content = els.skillContent.value.trim();
+  if (!name) {
+    toast('error', '请填写技能名称');
+    els.skillName.focus();
+    return;
+  }
+  if (!content) {
+    toast('error', '技能指令不能为空');
+    els.skillContent.focus();
+    return;
+  }
+  const payload = {
+    name,
+    description: els.skillDesc.value.trim(),
+    content,
+  };
+  state.skillBusy = true;
+  els.skillSave.disabled = true;
+  try {
+    let saved;
+    if (state.skillEditingId) {
+      saved = await api.updateSkill(state.skillEditingId, payload);
+      toast('success', '技能已更新');
+    } else {
+      saved = await api.createSkill(payload);
+      toast('success', `已创建「${saved.name}」`);
+    }
+    state.skillEditingId = saved.id;
+    await refresh();
+    renderSkillList();
+    fillSkillEditor(saved);
+  } catch (err) {
+    toast('error', err.message);
+  } finally {
+    state.skillBusy = false;
+    els.skillSave.disabled = false;
+  }
+}
+
+async function deleteSkill() {
+  const skill = (state.data.skills || []).find((item) => item.id === state.skillEditingId);
+  if (!skill) return;
+  const ok = await confirmDialog({
+    title: `删除「${skill.name}」？`,
+    sub: '使用这个技能的账号会自动解除绑定',
+    message: '技能内容会被删除，正在运行的群聊不会受到影响。',
+    okText: '删除技能',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteSkill(skill.id);
+    state.skillEditingId = null;
+    await refresh();
+    renderSkillList();
+    fillSkillEditor(null);
+    toast('success', '技能已删除');
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function addSkillExamples() {
+  try {
+    const result = await api.addSkillExamples();
+    await refresh();
+    if (result.added) {
+      const last = result.skills[result.skills.length - 1];
+      state.skillEditingId = last.id;
+      renderSkillList();
+      fillSkillEditor(last);
+      toast('success', `已载入 ${result.added} 个示例技能`);
+    } else {
+      toast('info', '示例技能已经在技能库里了');
+    }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function importSkills() {
+  try {
+    const result = await api.importSkills();
+    if (!result.imported && !result.skipped) return;
+    await refresh();
+    const first = state.data.skills[state.data.skills.length - 1];
+    state.skillEditingId = first ? first.id : null;
+    renderSkillList();
+    fillSkillEditor(first || null);
+    toast(result.imported ? 'success' : 'info', `已导入 ${result.imported} 个技能${result.skipped ? `，跳过 ${result.skipped} 个` : ''}`);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function exportSkill() {
+  const skill = (state.data.skills || []).find((item) => item.id === state.skillEditingId);
+  if (!skill) return;
+  try {
+    const result = await api.exportSkill(skill.id);
+    if (result) toast('success', `已导出到 ${result.filePath}`);
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+/* ---------------- quick send ---------------- */
+
+let wsSkillSignature = '';
+function renderQuickSend(active) {
+  const skills = (state.data && state.data.skills) || [];
+  const signature = `${skills.map((skill) => `${skill.id}:${skill.name}`).join('|')}::${state.wsSkillChoice}::${active ? active.skillId : ''}`;
+  if (signature !== wsSkillSignature) {
+    wsSkillSignature = signature;
+    fillSkillSelect(els.wsSkill, {
+      value: state.wsSkillChoice,
+      accountLabel: '按账号绑定',
+      noneLabel: '不使用技能',
+    });
+  }
+  const bound = active ? skillNameById(active.skillId) : '';
+  const label = state.wsSkillChoice === '__account__'
+    ? (bound || '未绑定技能')
+    : state.wsSkillChoice === 'none'
+      ? '不使用技能'
+      : (skillNameById(state.wsSkillChoice) || '技能已删除');
+  els.wsSkillLabel.textContent = label;
+}
+
+async function sendQuick() {
+  const id = state.workspace && state.workspace.activeId;
+  if (!id) {
+    toast('info', '先打开一个账号再使用快捷发送');
+    return;
+  }
+  const account = state.data.accounts.find((item) => item.id === id);
+  const prompt = els.wsQuickPrompt.value.trim();
+  if (!prompt) {
+    els.wsQuickPrompt.focus();
+    return;
+  }
+  els.wsQuickSend.disabled = true;
+  els.wsQuickStatus.textContent = '发送中…';
+  try {
+    const result = await api.sendToAccount({
+      id,
+      prompt,
+      skillId: state.wsSkillChoice,
+    });
+    if (!result || !result.ok) throw new Error((result && result.error) || '发送失败');
+    els.wsQuickPrompt.value = '';
+    els.wsQuickStatus.textContent = '已发送';
+    toast('success', `已发送到「${result.name || (account && account.name) || '当前账号'}」`);
+    setTimeout(() => {
+      if (els.wsQuickStatus.textContent === '已发送') els.wsQuickStatus.textContent = '';
+    }, 4000);
+  } catch (err) {
+    els.wsQuickStatus.textContent = '发送失败';
+    toast('error', err.message);
+  } finally {
+    els.wsQuickSend.disabled = false;
+  }
+}
+
+/* ---------------- network ---------------- */
+
+function openNetworkModal() {
+  renderNetwork();
+  showModal(els.networkModal);
+}
+
+function duplicateProxyGroups() {
+  const map = new Map();
+  for (const account of (state.data && state.data.accounts) || []) {
+    const proxy = account.proxy;
+    if (!proxy || !['http', 'https', 'socks5'].includes(proxy.mode)) continue;
+    const key = `${proxy.mode}://${String(proxy.host || '').toLowerCase()}:${proxy.port || 0}`;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(account);
+  }
+  return [...map.entries()]
+    .filter(([, accounts]) => accounts.length > 1)
+    .map(([proxy, accounts]) => ({ proxy, accounts }));
+}
+
+function renderNetwork() {
+  const audit = state.networkAudit;
+  if (!audit) {
+    els.networkStatus.textContent = '还没有检测';
+    els.networkSummary.replaceChildren(el('p', { class: 'hint' }, '点击“检测出口 IP”，应用会访问 ipify 查看每个账号当前的出口地址。'));
+    els.networkWarnings.replaceChildren();
+    els.networkList.replaceChildren();
+    return;
+  }
+
+  els.networkStatus.textContent = `检测于 ${new Date(audit.checkedAt).toLocaleString('zh-CN')}`;
+  const chips = [
+    ['账号', audit.total, ''],
+    ['检测成功', audit.ok, 'good'],
+    ['独立出口', audit.independent, audit.independent ? 'good' : ''],
+    ['共享出口', audit.sharedAccounts, audit.sharedAccounts ? 'bad' : 'good'],
+    ['检测失败', audit.failed, audit.failed ? 'bad' : ''],
+  ];
+  els.networkSummary.replaceChildren(...chips.map(([label, value, tone]) => el('div', { class: `network-chip ${tone}` },
+    el('strong', {}, String(value)),
+    el('span', {}, label),
+  )));
+
+  const warnings = [];
+  for (const group of audit.shared) {
+    warnings.push(el('div', { class: 'network-warning' },
+      icon('alert'),
+      el('div', {}, el('strong', {}, `${group.count} 个账号共用出口 IP ${group.ip}`), el('span', {}, group.names.join('、'))),
+    ));
+  }
+  for (const duplicate of duplicateProxyGroups()) {
+    warnings.push(el('div', { class: 'network-warning' },
+      icon('alert'),
+      el('div', {},
+        el('strong', {}, `${duplicate.accounts.length} 个账号填写了同一个代理`),
+        el('span', {}, `${duplicate.proxy} · ${duplicate.accounts.map((account) => account.name).join('、')}`),
+      ),
+    ));
+  }
+  if (audit.unknown) {
+    warnings.push(el('div', { class: 'network-warning muted' },
+      icon('globe'),
+      el('div', {}, el('strong', {}, `${audit.unknown} 个账号跟随系统代理`), el('span', {}, '无法单独检测出口，也无法在应用内与其它账号隔离。')),
+    ));
+  }
+  if (!warnings.length && audit.ok) {
+    warnings.push(el('div', { class: 'network-ok' },
+      icon('check'),
+      el('span', {}, '没有发现共享出口或重复代理配置。仍然建议每个账号使用固定的独立出口。'),
+    ));
+  }
+  els.networkWarnings.replaceChildren(...warnings);
+
+  const sharedIps = new Set(audit.shared.map((group) => group.ip));
+  const rows = audit.results.map((item) => {
+    const account = state.data.accounts.find((entry) => entry.id === item.id);
+    const shared = item.ok && item.ip && sharedIps.has(item.ip);
+    const row = el('div', { class: `network-row${item.ok ? ' ok' : ' fail'}${shared ? ' shared' : ''}${item.unknown ? ' unknown' : ''}` },
+      account ? buildAvatar(account) : el('div', { class: 'avatar' }, el('span', {}, (item.name || '?').slice(0, 1))),
+      el('div', { class: 'network-row-copy' },
+        el('strong', {}, item.name || (account && account.name) || '已删除账号'),
+        el('span', {}, item.proxy || ''),
+      ),
+      el('div', { class: 'network-row-result' },
+        item.ok
+          ? el('strong', { class: shared ? 'bad' : 'good' }, item.ip || '未知')
+          : el('span', { class: 'bad' }, item.error || '检测失败'),
+        item.ok && item.latencyMs ? el('em', {}, `${item.latencyMs} ms`) : null,
+      ),
+      shared ? el('span', { class: 'network-tag bad' }, '共享') : (item.ok ? el('span', { class: 'network-tag good' }, '独立') : null),
+    );
+    return row;
+  });
+  els.networkList.replaceChildren(...rows);
+}
+
+async function runNetworkAudit() {
+  if (state.networkBusy) return;
+  if (!state.data.accounts.length) {
+    toast('info', '先添加账号再检测出口 IP');
+    return;
+  }
+  state.networkBusy = true;
+  els.networkAuditBtn.disabled = true;
+  els.networkStatus.textContent = '正在检测…';
+  try {
+    const audit = await api.auditNetwork();
+    state.networkAudit = audit;
+    renderNetwork();
+    if (audit.sharedAccounts) {
+      toast('error', `发现 ${audit.sharedAccounts} 个账号共用出口 IP`);
+    } else if (audit.failed) {
+      toast('info', `检测完成，${audit.failed} 个账号检测失败`);
+    } else {
+      toast('success', '检测完成，没有发现共享出口');
+    }
+  } catch (err) {
+    els.networkStatus.textContent = '检测失败';
+    toast('error', err.message);
+  } finally {
+    state.networkBusy = false;
+    els.networkAuditBtn.disabled = false;
+  }
+}
+
+/* ---------------- chat ---------------- */
+
+function chatMembers() {
+  const accounts = state.data.accounts;
+  return [...state.chat.members]
+    .map((id) => accounts.find((account) => account.id === id))
+    .filter(Boolean);
+}
+
+function renderChatMembers() {
+  const accounts = state.data.accounts;
+  const selected = new Set([...state.chat.members].filter((id) => accounts.some((account) => account.id === id)));
+  if (!selected.size) {
+    const seeds = accounts.slice(0, Math.min(4, MAX_CHAT_MEMBERS));
+    for (const account of seeds) selected.add(account.id);
+  }
+  state.chat.members = selected;
+  els.chatMembers.replaceChildren(...accounts.map((account) => {
+    const status = workspaceAccount(account);
+    const role = skillNameById(account.skillId);
+    const checkbox = el('input', { type: 'checkbox', value: account.id });
+    checkbox.checked = selected.has(account.id);
+    checkbox.disabled = state.chat.busy;
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) {
+        if (selected.size >= MAX_CHAT_MEMBERS) {
+          checkbox.checked = false;
+          toast('info', `群聊最多同时选择 ${MAX_CHAT_MEMBERS} 个账号`);
+          return;
+        }
+        selected.add(account.id);
+      } else {
+        selected.delete(account.id);
+      }
+      updateChatCost();
+    });
+    return el('label', { class: 'group-member' },
+      checkbox,
+      buildAvatar(account),
+      el('span', { class: 'group-member-copy' },
+        el('strong', {}, account.name),
+        el('small', { class: status.cls }, `${status.text}${role ? ` · ${role}` : ''}`),
+      ),
+    );
+  }));
+  updateChatCost();
+}
+
+function setChatMode(mode) {
+  state.chat.mode = mode === 'roundtable' ? 'roundtable' : 'chat';
+  for (const button of $$('button', els.chatModes)) {
+    button.classList.toggle('active', button.dataset.mode === state.chat.mode);
+  }
+  els.chatRoundsField.hidden = state.chat.mode !== 'roundtable';
+  updateChatCost();
+}
+
+function updateChatCost() {
+  const count = state.chat.members ? state.chat.members.size : 0;
+  const rounds = Number(els.chatRounds.value) || state.chat.rounds || 2;
+  state.chat.rounds = rounds;
+  if (state.chat.mode === 'roundtable') {
+    els.chatCost.textContent = count < 2
+      ? '至少选择 2 个账号，再开始圆桌。'
+      : `预计 ${count} × ${rounds} = ${count * rounds} 次请求；每个账号的默认技能会作为它的角色。`;
+  } else {
+    els.chatCost.textContent = count < 2
+      ? '至少选择 2 个账号，再开始群聊。'
+      : `每次你发一条消息，${count} 个账号会依次回复；每个账号的默认技能会作为它的角色。`;
+  }
+}
+
+function setChatStatus(text) {
+  state.chat.status = text || '';
+  els.chatStatus.textContent = state.chat.status;
+}
+
+function renderChatRoom() {
+  const chat = state.chat;
+  els.chatStart.disabled = chat.busy;
+  els.chatStart.replaceChildren(icon(chat.busy ? 'clock' : 'play'), chat.busy ? '进行中…' : '开始');
+  els.chatStop.hidden = !chat.busy;
+  els.chatStop.disabled = chat.stopped;
+  els.chatComposer.hidden = !(chat.started && chat.mode === 'chat');
+  els.chatSend.disabled = chat.busy;
+  els.chatInput.disabled = chat.busy;
+  els.chatCopy.disabled = !chat.messages.some((message) => message.role === 'user' || message.role === 'member');
+  els.chatClear.disabled = chat.busy;
+  els.chatRoomTitle.textContent = chat.started
+    ? `${chat.mode === 'roundtable' ? '自动圆桌' : '群聊'}${chat.topic ? ` · ${chat.topic}` : ''}`
+    : '还没有开始';
+  els.chatStatus.textContent = chat.status || '';
+  els.chatFoot.textContent = chat.messages.length
+    ? `${chat.messages.filter((message) => message.role === 'user' || message.role === 'member').length} 条对话 · 会真实消耗账号额度`
+    : '群聊会真实发送消息并消耗各账号额度';
+  updateChatCost();
+}
+
+function renderChatMessages() {
+  const messages = state.chat.messages;
+  if (!messages.length) {
+    els.chatMessages.replaceChildren(el('p', { class: 'hint chat-empty' }, '开始后，消息会显示在这里。'));
+    return;
+  }
+  const nodes = messages.map((message) => {
+    if (message.role === 'system') {
+      return el('div', { class: 'chat-system' }, message.text);
+    }
+    if (message.role === 'error') {
+      return el('div', { class: 'chat-msg error' },
+        el('div', { class: 'chat-msg-head' }, el('strong', {}, message.name || '成员'), el('span', {}, '失败')),
+        el('div', { class: 'chat-bubble' }, message.text || '没有收到回复'),
+      );
+    }
+    if (message.role === 'user') {
+      return el('div', { class: 'chat-msg user' },
+        el('div', { class: 'chat-msg-head' }, el('strong', {}, '我')),
+        el('div', { class: 'chat-bubble' }, message.text),
+      );
+    }
+    const account = state.data.accounts.find((entry) => entry.id === message.id);
+    return el('div', { class: 'chat-msg member' },
+      el('div', { class: 'chat-msg-head' },
+        account ? buildAvatar(account) : null,
+        el('strong', {}, message.name || (account && account.name) || '成员'),
+        message.estimated ? el('span', {}, '估算') : null,
+      ),
+      el('div', { class: 'chat-bubble' }, message.text),
+    );
+  });
+  els.chatMessages.replaceChildren(...nodes);
+  els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+}
+
+function openChatModal() {
+  if (state.data.accounts.length < 2) {
+    toast('info', '至少需要 2 个账号才能使用群聊');
+    return;
+  }
+  renderChatMembers();
+  setChatMode(state.chat.mode);
+  renderChatMessages();
+  renderChatRoom();
+  showModal(els.chatModal);
+}
+
+async function chatTurnFor(runId, account, options) {
+  if (runId !== state.chat.runId || state.chat.stopped) return false;
+  setChatStatus(`「${account.name}」正在回复…`);
+  const messages = state.chat.messages
+    .filter((message) => message.role === 'user' || message.role === 'member')
+    .map((message) => ({ role: message.role, name: message.name, text: message.text }));
+  if (options.mode === 'chat' && options.userMessage) {
+    const last = messages[messages.length - 1];
+    if (last && last.role === 'user' && last.text === options.userMessage) messages.pop();
+  }
+  let response = null;
+  try {
+    response = await api.chatTurn({
+      id: account.id,
+      mode: options.mode,
+      topic: state.chat.topic,
+      userMessage: options.userMessage || '',
+      messages,
+      round: options.round,
+      rounds: options.rounds,
+      timeoutMs: 180000,
+    });
+  } catch (err) {
+    if (runId !== state.chat.runId) return false;
+    state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
+    renderChatMessages();
+    return false;
+  }
+  if (runId !== state.chat.runId) return false;
+  const result = response && response.result;
+  if (result && result.ok && result.text) {
+    state.chat.messages.push({
+      role: 'member',
+      id: account.id,
+      name: account.name,
+      text: result.text,
+      estimated: Boolean(result.estimated),
+    });
+  } else {
+    state.chat.messages.push({
+      role: 'error',
+      id: account.id,
+      name: account.name,
+      text: (result && result.error) || '没有收到回复',
+    });
+  }
+  renderChatMessages();
+  return Boolean(result && result.ok);
+}
+
+async function runRoundtable(runId) {
+  const members = chatMembers();
+  const rounds = Math.max(1, Math.min(5, state.chat.rounds || 2));
+  state.chat.messages.push({ role: 'system', text: `圆桌开始 · ${members.length} 个账号 · ${rounds} 轮` });
+  renderChatMessages();
+  for (let round = 1; round <= rounds; round += 1) {
+    if (runId !== state.chat.runId || state.chat.stopped) break;
+    state.chat.messages.push({ role: 'system', text: `第 ${round} / ${rounds} 轮` });
+    renderChatMessages();
+    for (const account of members) {
+      if (runId !== state.chat.runId || state.chat.stopped) break;
+      await chatTurnFor(runId, account, {
+        mode: 'roundtable',
+        round,
+        rounds,
+      });
+    }
+  }
+  if (runId !== state.chat.runId) return;
+  const stopped = state.chat.stopped;
+  state.chat.busy = false;
+  state.chat.stopped = false;
+  state.chat.messages.push({ role: 'system', text: stopped ? '讨论已停止' : '讨论结束' });
+  renderChatMessages();
+  setChatStatus(stopped ? '已停止' : '讨论结束');
+  renderChatRoom();
+}
+
+async function startChat() {
+  if (state.chat.busy) return;
+  const members = chatMembers();
+  if (members.length < 2) {
+    toast('error', '请至少选择 2 个账号');
+    return;
+  }
+  const mode = state.chat.mode;
+  const topic = els.chatTopic.value.trim();
+  if (mode === 'roundtable' && !topic) {
+    toast('error', '自动圆桌需要先填写议题');
+    els.chatTopic.focus();
+    return;
+  }
+  state.chat.topic = topic;
+  state.chat.rounds = Number(els.chatRounds.value) || 2;
+  state.chat.messages = [];
+  state.chat.started = true;
+  state.chat.stopped = false;
+  state.chat.busy = mode === 'roundtable';
+  const runId = ++state.chat.runId;
+  setChatStatus(mode === 'roundtable' ? '准备开始…' : '等待你发言');
+  renderChatMessages();
+  renderChatRoom();
+  if (mode !== 'roundtable') {
+    setTimeout(() => els.chatInput.focus(), 80);
+    return;
+  }
+  try {
+    await runRoundtable(runId);
+  } catch (err) {
+    if (runId !== state.chat.runId) return;
+    state.chat.busy = false;
+    state.chat.stopped = false;
+    state.chat.messages.push({ role: 'error', name: '系统', text: err.message });
+    renderChatMessages();
+    setChatStatus('讨论中断');
+    renderChatRoom();
+  }
+}
+
+async function sendChatMessage() {
+  if (state.chat.busy || !state.chat.started || state.chat.mode !== 'chat') return;
+  const prompt = els.chatInput.value.trim();
+  if (!prompt) {
+    els.chatInput.focus();
+    return;
+  }
+  const members = chatMembers();
+  if (members.length < 2) {
+    toast('error', '请至少选择 2 个账号');
+    return;
+  }
+  els.chatInput.value = '';
+  state.chat.messages.push({ role: 'user', name: '我', text: prompt });
+  state.chat.busy = true;
+  state.chat.stopped = false;
+  const runId = ++state.chat.runId;
+  setChatStatus('正在发送…');
+  renderChatMessages();
+  renderChatRoom();
+  for (const account of members) {
+    if (runId !== state.chat.runId || state.chat.stopped) break;
+    await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+  }
+  if (runId !== state.chat.runId) return;
+  const stopped = state.chat.stopped;
+  state.chat.busy = false;
+  state.chat.stopped = false;
+  setChatStatus(stopped ? '已停止' : '本轮回复完成');
+  renderChatRoom();
+}
+
+function stopChat() {
+  if (!state.chat.busy) return;
+  state.chat.stopped = true;
+  setChatStatus('将在当前账号回复后停止…');
+  renderChatRoom();
+}
+
+function clearChat() {
+  state.chat.runId += 1;
+  state.chat.messages = [];
+  state.chat.started = false;
+  state.chat.busy = false;
+  state.chat.stopped = false;
+  state.chat.topic = '';
+  els.chatInput.value = '';
+  setChatStatus('');
+  renderChatMessages();
+  renderChatRoom();
+}
+
+async function copyChat() {
+  const chat = state.chat;
+  const lines = [];
+  const title = chat.mode === 'roundtable' ? '自动圆桌' : '群聊';
+  lines.push(`${title}${chat.topic ? `：${chat.topic}` : ''}`, '');
+  for (const message of chat.messages) {
+    if (message.role !== 'user' && message.role !== 'member') continue;
+    lines.push(`${message.role === 'user' ? '我' : message.name || '成员'}：${message.text}`, '');
+  }
+  const text = lines.join('\n').trim();
+  if (!text) return;
+  try {
+    await api.copyText(text);
+    toast('success', '已复制群聊记录');
   } catch (err) {
     toast('error', err.message);
   }
@@ -884,6 +1688,7 @@ async function runGroupBroadcast() {
     const result = await api.broadcastGroup({
       ids,
       prompt,
+      skillId: els.groupSkill.value || '__account__',
       timeoutMs: Number(els.groupTimeout.value) || 120000,
     });
     state.groupResults = result;
@@ -1093,6 +1898,10 @@ function openAccountModal(account = null) {
   els.name.value = account ? account.name : '';
   els.note.value = account ? account.note : '';
   els.tags.value = account ? account.tags.join(', ') : '';
+  fillSkillSelect(els.accountSkill, {
+    value: account ? account.skillId : '',
+    placeholder: '不绑定技能',
+  });
   els.host.value = account ? account.proxy.host : '';
   els.port.value = account && account.proxy.port ? String(account.proxy.port) : '';
   els.user.value = account ? account.proxy.username : '';
@@ -1213,6 +2022,7 @@ async function saveAccount(event) {
     tags: els.tags.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
     color: state.edit.color,
     avatar: state.edit.avatar,
+    skillId: els.accountSkill.value || '',
     proxy,
   };
 
@@ -1268,6 +2078,7 @@ function openSettings() {
   els.sStartup.checked = settings.startWithWindows;
   els.sSingle.checked = settings.singleWindow;
   els.sAutoRelay.checked = settings.autoRelayQuota;
+  els.sPerAccountDownloads.checked = settings.perAccountDownloads !== false;
   els.sSleep.value = String(settings.sleepAfterMinutes);
   els.sMax.value = String(settings.maxOpenWindows);
   els.sDownload.value = settings.downloadDir || '';
@@ -1295,6 +2106,7 @@ async function saveSettings(event) {
       startWithWindows: els.sStartup.checked,
       singleWindow: els.sSingle.checked,
       autoRelayQuota: els.sAutoRelay.checked,
+      perAccountDownloads: els.sPerAccountDownloads.checked,
       sleepAfterMinutes: Math.min(240, Math.max(0, Number(els.sSleep.value) || 0)),
       maxOpenWindows: Math.min(16, Math.max(1, max)),
       downloadDir: els.sDownload.value.trim(),
@@ -1415,6 +2227,9 @@ const modalKeys = {
   password: () => els.passwordModal,
   relay: () => els.relayModal,
   group: () => els.groupModal,
+  skill: () => els.skillModal,
+  network: () => els.networkModal,
+  chat: () => els.chatModal,
   confirm: () => els.confirmModal,
 };
 
@@ -1458,6 +2273,9 @@ function bindEvents() {
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
   $('#nav-group').addEventListener('click', openGroupModal);
+  $('#nav-skills').addEventListener('click', openSkillModal);
+  $('#nav-network').addEventListener('click', openNetworkModal);
+  $('#nav-chat').addEventListener('click', openChatModal);
   els.refreshQuota.addEventListener('click', refreshAllQuotas);
 
   els.wsBack.addEventListener('click', backToDashboard);
@@ -1470,6 +2288,45 @@ function bindEvents() {
   els.wsGroup.addEventListener('click', openGroupModal);
   els.wsSleep.addEventListener('click', sleepCurrent);
   els.wsSettings.addEventListener('click', openSettings);
+  els.wsSkill.addEventListener('change', () => {
+    state.wsSkillChoice = els.wsSkill.value || '__account__';
+    const id = state.workspace && state.workspace.activeId;
+    const account = id && state.data.accounts.find((entry) => entry.id === id);
+    renderQuickSend(account || null);
+  });
+  els.wsQuickSend.addEventListener('click', sendQuick);
+  els.wsQuickPrompt.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      sendQuick();
+    }
+  });
+
+  els.skillForm.addEventListener('submit', saveSkill);
+  els.skillDelete.addEventListener('click', deleteSkill);
+  els.skillExport.addEventListener('click', exportSkill);
+  $('#btn-skill-new').addEventListener('click', newSkill);
+  $('#btn-skill-examples').addEventListener('click', addSkillExamples);
+  $('#btn-skill-import').addEventListener('click', importSkills);
+
+  els.networkAuditBtn.addEventListener('click', runNetworkAudit);
+
+  els.chatModes.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mode]');
+    if (button) setChatMode(button.dataset.mode);
+  });
+  els.chatRounds.addEventListener('change', updateChatCost);
+  els.chatStart.addEventListener('click', startChat);
+  els.chatStop.addEventListener('click', stopChat);
+  els.chatSend.addEventListener('click', sendChatMessage);
+  els.chatCopy.addEventListener('click', copyChat);
+  els.chatClear.addEventListener('click', clearChat);
+  els.chatInput.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      sendChatMessage();
+    }
+  });
 
   els.groupRun.addEventListener('click', runGroupBroadcast);
   els.groupCopy.addEventListener('click', copyGroupResults);

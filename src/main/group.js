@@ -249,6 +249,16 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return false;
   }
 
+  async function prepareAccount(id) {
+    const account = getAccount(id);
+    if (!account) throw new Error('账号不存在或已被删除');
+    if (!windows.isLive(id)) await ensureOpen(id);
+    if (!(await waitForOpen(id))) {
+      return { account, error: '页面没有加载到 muse.ai，请检查网络或代理' };
+    }
+    return { account };
+  }
+
   async function runMember(account, prompt, timeoutMs) {
     const id = account.id;
     const wc = windows.getWebContents(id);
@@ -352,7 +362,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     };
   }
 
-  async function broadcast({ ids, prompt, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  async function broadcast({ ids, prompt, prompts, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     const cleanPrompt = clampPrompt(prompt);
     if (!cleanPrompt) throw new Error('请输入要广播的问题');
     const members = Array.from(new Set(Array.isArray(ids) ? ids : []))
@@ -361,6 +371,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       .slice(0, MAX_MEMBERS);
     if (!members.length) throw new Error('请至少选择一个账号');
     const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+    const promptFor = (account) => clampPrompt((prompts && prompts[account.id]) || cleanPrompt);
 
     progress({ phase: 'start', total: members.length, prompt: cleanPrompt });
     const prepared = await Promise.all(members.map(async (account) => {
@@ -388,7 +399,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     progress({ phase: 'sending', total: opened.length });
     const results = await Promise.all(opened.map(async ({ account, error }) => {
       if (error) return { id: account.id, name: account.name, ok: false, error };
-      const result = await runMember(account, cleanPrompt, wait);
+      const result = await runMember(account, promptFor(account), wait);
       progress({ phase: result.ok ? 'done' : 'error', id: account.id, name: account.name, error: result.error || '' });
       return result;
     }));
@@ -397,7 +408,40 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return { prompt: cleanPrompt, results };
   }
 
-  return { broadcast };
+  async function send({ id, prompt } = {}) {
+    const { account, error } = await prepareAccount(id);
+    if (error) return { id, name: account.name, ok: false, error };
+    const cleanPrompt = clampPrompt(prompt);
+    if (!cleanPrompt) return { id, name: account.name, ok: false, error: '没有可发送的内容' };
+    const probe = await waitForComposer(id);
+    if (!probe) {
+      return { id, name: account.name, ok: false, error: '没有找到输入框，请确认已登录且停留在 muse.ai 对话页' };
+    }
+    const wc = windows.getWebContents(id);
+    if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号页面已关闭' };
+    let injected = null;
+    try {
+      injected = await wc.executeJavaScript(buildInjectionScript(cleanPrompt), true);
+    } catch (err) {
+      return { id, name: account.name, ok: false, error: `发送失败：${err.message}` };
+    }
+    if (!injected || !injected.ok) {
+      return { id, name: account.name, ok: false, error: '无法把内容写入输入框' };
+    }
+    progress({ phase: 'sent', id, name: account.name });
+    return { id, name: account.name, ok: true, clicked: Boolean(injected.clicked) };
+  }
+
+  async function turn({ id, prompt, timeoutMs } = {}) {
+    const { account, error } = await prepareAccount(id);
+    if (error) return { id, name: account.name, ok: false, error };
+    const cleanPrompt = clampPrompt(prompt);
+    if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
+    const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+    return runMember(account, cleanPrompt, wait);
+  }
+
+  return { broadcast, send, turn };
 }
 
 module.exports = {

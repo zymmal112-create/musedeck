@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { normalizeQuota } = require('./quota');
+const { normalizeSkills } = require('./skills');
 
 const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -19,6 +20,7 @@ const DEFAULT_SETTINGS = {
   singleWindow: true,
   sleepAfterMinutes: 20,
   autoRelayQuota: false,
+  perAccountDownloads: true,
 };
 
 const DEFAULT_PROXY = {
@@ -98,6 +100,7 @@ function normalizeAccount(input, { now = new Date().toISOString(), fallbackName 
     avatar: normalizeAvatar(raw.avatar),
     proxy: normalizeProxy(raw.proxy),
     quota: normalizeQuota(raw.quota),
+    skillId: typeof raw.skillId === 'string' ? text(raw.skillId, 64) : '',
     createdAt: raw.createdAt || now,
     updatedAt: now,
     lastOpenedAt: raw.lastOpenedAt || '',
@@ -116,6 +119,7 @@ function normalizeSettings(input) {
   if (Number.isInteger(max)) settings.maxOpenWindows = Math.min(16, Math.max(1, max));
   if (typeof raw.singleWindow === 'boolean') settings.singleWindow = raw.singleWindow;
   if (typeof raw.autoRelayQuota === 'boolean') settings.autoRelayQuota = raw.autoRelayQuota;
+  if (typeof raw.perAccountDownloads === 'boolean') settings.perAccountDownloads = raw.perAccountDownloads;
   const sleep = Number.parseInt(raw.sleepAfterMinutes, 10);
   if (Number.isInteger(sleep)) settings.sleepAfterMinutes = Math.min(240, Math.max(0, sleep));
   return settings;
@@ -136,10 +140,16 @@ function normalizeState(raw) {
       // Skip invalid entries instead of breaking the whole state.
     }
   }
+  const skills = normalizeSkills(input.skills);
+  const skillIds = new Set(skills.map((skill) => skill.id));
+  for (const account of accounts) {
+    if (account.skillId && !skillIds.has(account.skillId)) account.skillId = '';
+  }
   return {
     version: 1,
     settings: normalizeSettings(input.settings),
     accounts,
+    skills,
   };
 }
 

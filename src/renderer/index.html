@@ -34,6 +34,7 @@
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.6c2.6.2 4.5 2.2 4.5 5.4"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z"/><path d="M8 9h8"/><path d="M8 13h5"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 6.4"/><path d="M20 4v7h-7"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
     <symbol id="i-forward" viewBox="0 0 24 24"><path d="m4 12 16-7-7 16-2-7z"/></symbol>
@@ -52,9 +53,23 @@
           <span>账号工作台</span>
           <em id="nav-count">0</em>
         </button>
+        <button type="button" class="nav-item" id="nav-skills">
+          <svg class="icon"><use href="#i-spark"/></svg>
+          <span>技能库</span>
+          <em id="nav-skill-count">0</em>
+        </button>
+        <button type="button" class="nav-item" id="nav-chat">
+          <svg class="icon"><use href="#i-message"/></svg>
+          <span>群聊与圆桌</span>
+          <em class="nav-badge">实验</em>
+        </button>
+        <button type="button" class="nav-item" id="nav-network">
+          <svg class="icon"><use href="#i-shield"/></svg>
+          <span>网络隔离</span>
+        </button>
         <button type="button" class="nav-item" id="nav-group">
           <svg class="icon"><use href="#i-users"/></svg>
-          <span>联合工作组</span>
+          <span>并行广播</span>
           <em class="nav-badge">实验</em>
         </button>
         <button type="button" class="nav-item" id="nav-settings">
@@ -70,6 +85,15 @@
           <kbd>Esc</kbd>
         </button>
         <div class="ws-current" id="ws-current"></div>
+        <div class="ws-quick" id="ws-quick">
+          <div class="ws-quick-head"><span>快捷发送</span><em id="ws-skill-label">未绑定技能</em></div>
+          <select id="ws-skill" aria-label="选择技能"></select>
+          <textarea id="ws-quick-prompt" rows="2" maxlength="4000" placeholder="输入问题，Ctrl+Enter 发送"></textarea>
+          <div class="ws-quick-foot">
+            <span id="ws-quick-status"></span>
+            <button type="button" id="ws-quick-send">发送</button>
+          </div>
+        </div>
         <div class="ws-list-head">
           <span>账号</span>
           <em id="ws-count">0</em>
@@ -83,7 +107,7 @@
             <svg class="icon"><use href="#i-forward"/></svg><span>择优接力</span>
           </button>
           <button type="button" class="ws-action" id="ws-group">
-            <svg class="icon"><use href="#i-users"/></svg><span>联合工作组</span>
+            <svg class="icon"><use href="#i-users"/></svg><span>并行广播</span>
           </button>
           <button type="button" class="ws-action" id="ws-sleep">
             <svg class="icon"><use href="#i-moon"/></svg><span>休眠当前</span>
@@ -94,7 +118,7 @@
         </div>
         <div class="ws-foot">
           <span>Ctrl+Tab 切换</span>
-          <span id="ws-version">v1.2.0</span>
+          <span id="ws-version">v1.3.0</span>
         </div>
       </div>
 
@@ -123,7 +147,7 @@
           <svg class="icon"><use href="#i-folder"/></svg>
           <span id="side-data-label">数据目录</span>
         </button>
-        <span class="version" id="side-version">v1.2.0</span>
+        <span class="version" id="side-version">v1.3.0</span>
       </div>
     </aside>
 
@@ -205,7 +229,7 @@
             <svg class="icon"><use href="#i-folder"/></svg><span id="status-data">数据目录</span>
           </button>
           <span class="sep"></span>
-          <span id="status-version">MuseDeck v1.2.0</span>
+          <span id="status-version">MuseDeck v1.3.0</span>
         </div>
       </footer>
     </main>
@@ -248,6 +272,11 @@
           <div class="field">
             <label for="f-tags">标签</label>
             <input id="f-tags" maxlength="140" placeholder="用逗号分隔，例如：主力, 创作" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="f-skill">默认技能</label>
+            <select id="f-skill"></select>
+            <span class="hint">快捷发送、并行广播和群聊会优先使用这个技能。</span>
           </div>
 
           <div class="field">
@@ -362,6 +391,10 @@
             <div><strong>额度用尽自动接力</strong><span>当前账号额度耗尽时，自动切换到最后识别到剩余额度最多的账号（实验性）</span></div>
             <label class="switch"><input type="checkbox" id="s-autorelay"><i></i></label>
           </div>
+          <div class="switch-row">
+            <div><strong>下载按账号分目录</strong><span>下载文件放到下载目录下对应的账号子文件夹，避免互相混在一起</span></div>
+            <label class="switch"><input type="checkbox" id="s-per-account-downloads"><i></i></label>
+          </div>
 
           <div class="grid-2 tight">
             <div class="field">
@@ -434,7 +467,7 @@
             <div class="update-panel-head">
               <div>
                 <strong>应用更新</strong>
-                <span id="update-sub">当前版本 v1.2.0</span>
+                <span id="update-sub">当前版本 v1.3.0</span>
               </div>
               <span class="update-chip" id="update-chip" hidden>有新版本</span>
             </div>
@@ -465,7 +498,7 @@
     <div class="modal wide group-modal" role="dialog" aria-modal="true" aria-labelledby="group-title">
       <div class="modal-head">
         <div>
-          <h2 id="group-title">联合工作组</h2>
+          <h2 id="group-title">并行广播</h2>
           <p>把同一个问题同时发到多个账号，收集各自回答（实验性）</p>
         </div>
         <button type="button" class="icon-btn" data-close="group" aria-label="关闭">
@@ -486,6 +519,12 @@
           <textarea id="group-prompt" rows="4" maxlength="4000" placeholder="例如：请用三点总结这个选题的受众痛点，并给出三个标题。"></textarea>
         </div>
         <div class="group-controls">
+          <label class="group-timeout">技能
+            <select id="group-skill">
+              <option value="__account__">按账号绑定</option>
+              <option value="none">不使用技能</option>
+            </select>
+          </label>
           <label class="group-timeout">等待回复
             <select id="group-timeout">
               <option value="60000">60 秒</option>
@@ -506,6 +545,172 @@
         <div class="foot-actions">
           <button type="button" class="btn ghost" id="btn-group-copy" disabled>复制全部回答</button>
           <button type="button" class="btn ghost" data-close="group">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 技能库 -->
+  <div class="modal-layer" id="skill-modal" hidden>
+    <div class="modal-backdrop" data-close="skill"></div>
+    <div class="modal wide skill-modal" role="dialog" aria-modal="true" aria-labelledby="skill-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="skill-title">技能库</h2>
+          <p>把常用的角色和指令保存下来，发送时自动附加到问题前面</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="skill" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body skill-body">
+        <div class="skill-side">
+          <div class="skill-side-head"><span>我的技能</span><em id="skill-count">0</em></div>
+          <div class="skill-list" id="skill-list"></div>
+          <div class="skill-side-actions">
+            <button type="button" class="btn small ghost" id="btn-skill-new">新建</button>
+            <button type="button" class="btn small text" id="btn-skill-examples">载入示例</button>
+            <button type="button" class="btn small text" id="btn-skill-import">导入 .md</button>
+          </div>
+        </div>
+        <form class="skill-editor" id="skill-form">
+          <div class="field">
+            <label for="skill-name">名称</label>
+            <input id="skill-name" maxlength="40" placeholder="例如：编剧顾问" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="skill-desc">说明</label>
+            <input id="skill-desc" maxlength="160" placeholder="一句话说明这个技能的用途" autocomplete="off">
+          </div>
+          <div class="field skill-content-field">
+            <label for="skill-content">技能指令</label>
+            <textarea id="skill-content" maxlength="8000" rows="12" placeholder="例如：你是一位短剧编剧顾问，请优先检查主角目标、前三集钩子和每集结尾的悬念。"></textarea>
+            <span class="hint">可用变量：<code>{{topic}}</code> 问题内容、<code>{{account}}</code> 账号名、<code>{{date}}</code> 日期。</span>
+          </div>
+          <div class="skill-editor-foot">
+            <button type="button" class="btn small danger ghost" id="btn-skill-delete" hidden>删除</button>
+            <button type="button" class="btn small ghost" id="btn-skill-export" hidden>导出 .md</button>
+            <button type="submit" class="btn primary" id="btn-skill-save">保存技能</button>
+          </div>
+        </form>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-hint" id="skill-foot">技能只保存在本机，不会上传</span>
+        <div class="foot-actions">
+          <button type="button" class="btn ghost" data-close="skill">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 网络隔离 -->
+  <div class="modal-layer" id="network-modal" hidden>
+    <div class="modal-backdrop" data-close="network"></div>
+    <div class="modal wide network-modal" role="dialog" aria-modal="true" aria-labelledby="network-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="network-title">网络隔离</h2>
+          <p>会话隔离不等于 IP 隔离：服务端仍然能看到每个账号的出口 IP</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="network" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="network-note">
+          <svg class="icon"><use href="#i-shield"/></svg>
+          <div>
+            <strong>先看真相</strong>
+            <span>同一个公网 IP 下的多个账号，服务端仍可能被关联。独立出口、粘性代理和错峰使用，比“指纹伪装”更可靠；应用内只能降低泄漏和暴露风险，不能把一条 IP 变成很多条。</span>
+          </div>
+        </div>
+        <div class="network-toolbar">
+          <button type="button" class="btn primary" id="btn-network-audit">
+            <svg class="icon"><use href="#i-globe"/></svg>检测出口 IP
+          </button>
+          <span id="network-status">还没有检测</span>
+        </div>
+        <div class="network-summary" id="network-summary"></div>
+        <div class="network-warnings" id="network-warnings"></div>
+        <div class="network-list" id="network-list"></div>
+        <p class="hint">独立代理账号会自动启用 WebRTC 防泄漏（disable_non_proxied_udp）；「跟随系统」和「直连」账号共享本机出口，无法在应用内单独隔离。</p>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-hint">检测只访问 ipify，不会上传账号信息</span>
+        <div class="foot-actions">
+          <button type="button" class="btn ghost" data-close="network">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 群聊与圆桌 -->
+  <div class="modal-layer" id="chat-modal" hidden>
+    <div class="modal-backdrop" data-close="chat"></div>
+    <div class="modal wide chat-modal" role="dialog" aria-modal="true" aria-labelledby="chat-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="chat-title">群聊与圆桌</h2>
+          <p>多个账号共享一段对话：你发言，或让它们按轮次自动讨论</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="chat" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body chat-body">
+        <div class="chat-setup" id="chat-setup">
+          <div class="segmented" id="chat-modes" role="group" aria-label="群聊模式">
+            <button type="button" data-mode="chat" class="active">群聊（我参与）</button>
+            <button type="button" data-mode="roundtable">自动圆桌</button>
+          </div>
+          <div class="field">
+            <label>参与账号 <i>*</i></label>
+            <div class="chat-members" id="chat-members"></div>
+          </div>
+          <div class="chat-setup-row">
+            <div class="field chat-topic-field">
+              <label for="chat-topic">议题 / 房间主题</label>
+              <input id="chat-topic" maxlength="800" placeholder="例如：短剧前三集怎么留钩子" autocomplete="off">
+            </div>
+            <div class="field chat-rounds-field">
+              <label for="chat-rounds">轮数</label>
+              <select id="chat-rounds">
+                <option value="1">1 轮</option>
+                <option value="2" selected>2 轮</option>
+                <option value="3">3 轮</option>
+                <option value="4">4 轮</option>
+                <option value="5">5 轮</option>
+              </select>
+            </div>
+            <button type="button" class="btn primary" id="btn-chat-start">
+              <svg class="icon"><use href="#i-play"/></svg>开始
+            </button>
+          </div>
+          <p class="hint" id="chat-cost">选择 2–6 个账号；每个账号的默认技能会作为它的角色。</p>
+        </div>
+        <div class="chat-room">
+          <div class="chat-room-head">
+            <div class="chat-room-title" id="chat-room-title">还没有开始</div>
+            <div class="chat-room-actions">
+              <span id="chat-status"></span>
+              <button type="button" class="btn small text" id="btn-chat-stop" hidden>停止</button>
+              <button type="button" class="btn small text" id="btn-chat-copy" disabled>复制记录</button>
+              <button type="button" class="btn small text" id="btn-chat-clear">清空</button>
+            </div>
+          </div>
+          <div class="chat-messages" id="chat-messages">
+            <p class="hint chat-empty" id="chat-empty">开始后，消息会显示在这里。</p>
+          </div>
+          <div class="chat-composer" id="chat-composer" hidden>
+            <textarea id="chat-input" rows="2" maxlength="4000" placeholder="作为“我”发一条消息，Ctrl+Enter 发送"></textarea>
+            <button type="button" class="btn primary" id="chat-send">发送</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-hint" id="chat-foot">群聊会真实发送消息并消耗各账号额度</span>
+        <div class="foot-actions">
+          <button type="button" class="btn ghost" data-close="chat">关闭</button>
         </div>
       </div>
     </div>

@@ -19,6 +19,7 @@ function publicState(state, runtime) {
     version: state.version,
     settings: state.settings,
     accounts: state.accounts.map(publicAccount),
+    skills: state.skills,
     runtime: runtime || {},
   };
 }

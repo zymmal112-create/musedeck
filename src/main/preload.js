@@ -46,6 +46,15 @@ contextBridge.exposeInMainWorld('musedeck', {
   relayBestQuota: (id) => call('quota:relay', id),
 
   broadcastGroup: (payload) => call('group:broadcast', payload),
+  sendToAccount: (payload) => call('group:send', payload),
+  chatTurn: (payload) => call('chat:turn', payload),
+  auditNetwork: () => call('network:audit'),
+  createSkill: (payload) => call('skill:create', payload),
+  updateSkill: (id, patch) => call('skill:update', id, patch),
+  deleteSkill: (id) => call('skill:delete', id),
+  addSkillExamples: () => call('skill:examples'),
+  importSkills: () => call('skill:import'),
+  exportSkill: (id) => call('skill:export', id),
   copyText: (text) => call('clipboard:write', text),
 
   testProxy: (proxy) => call('proxy:test', proxy),

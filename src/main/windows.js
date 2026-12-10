@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, session, shell, WebContentsView } = require('electron');
-const { buildProxyConfig } = require('./lib/proxy');
+const { buildProxyConfig, isRemote } = require('./lib/proxy');
+const { downloadDirFor } = require('./lib/network');
 
 const AUTH_HOSTS = [
   'muse.ai',
@@ -216,19 +217,35 @@ class AccountWindows {
     if (!ses.__musedeckDownloadHook) {
       ses.__musedeckDownloadHook = true;
       ses.on('will-download', (_event, item) => {
-        const dir = this.getSettings().downloadDir;
+        const settings = this.getSettings();
+        const dir = settings.downloadDir;
         if (!dir) return;
         try {
-          if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
-            const name = path.basename(item.getFilename() || 'download');
-            item.setSavePath(path.join(dir, name));
-          }
+          if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
+          const current = this.getAccount(account.id) || account;
+          const target = downloadDirFor({
+            baseDir: dir,
+            account: current,
+            perAccount: settings.perAccountDownloads !== false,
+          });
+          fs.mkdirSync(target, { recursive: true });
+          const name = path.basename(item.getFilename() || 'download');
+          item.setSavePath(path.join(target, name));
         } catch {
           // fall back to the default save dialog
         }
       });
     }
     return { partition, ses };
+  }
+
+  #applyWebRtcPolicy(proxy, wc) {
+    if (!wc || wc.isDestroyed()) return;
+    try {
+      wc.setWebRTCIPHandlingPolicy(isRemote(proxy) ? 'disable_non_proxied_udp' : 'default');
+    } catch {
+      // older Electron builds may not expose this
+    }
   }
 
   /* ---------------- open / focus ---------------- */
@@ -408,6 +425,8 @@ class AccountWindows {
     const partition = entry.partition;
     const notify = (type, extra = {}) => this.onStatus({ type, id: account.id, ...extra });
 
+    this.#applyWebRtcPolicy(account.proxy, wc);
+
     wc.setWindowOpenHandler(({ url: target }) => {
       const safeExternal = target && /^(https?:|mailto:|tel:)/i.test(target);
       if (!target || !/^https?:/i.test(target)) {
@@ -439,6 +458,7 @@ class AccountWindows {
 
     wc.on('did-create-window', (child) => {
       child.setMenuBarVisibility(false);
+      this.#applyWebRtcPolicy(account.proxy, child.webContents);
       child.webContents.setWindowOpenHandler(({ url: target }) => {
         if (target && /^https?:/i.test(target)) shell.openExternal(target).catch(() => {});
         return { action: 'deny' };
@@ -900,6 +920,8 @@ class AccountWindows {
   async applyProxy(id, proxy) {
     const ses = session.fromPartition(partitionFor(id));
     await ses.setProxy(buildProxyConfig(proxy));
+    const wc = this.getWebContents(id);
+    if (wc) this.#applyWebRtcPolicy(proxy, wc);
     try {
       await ses.closeAllConnections();
     } catch {

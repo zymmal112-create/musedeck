@@ -5,7 +5,18 @@ const fs = require('node:fs');
 const { dialog, shell, nativeImage, clipboard } = require('electron');
 const { createAccount, updateAccount, deleteAccount, reorderAccounts, touchOpened, findAccount } = require('./lib/accounts');
 const { normalizeProxy, normalizeSettings, MAX_AVATAR_BYTES } = require('./lib/validation');
-const { testProxy } = require('./lib/proxy');
+const { testProxy, describeProxy, isRemote } = require('./lib/proxy');
+const {
+  normalizeSkill,
+  parseSkillMarkdown,
+  serializeSkillMarkdown,
+  exampleSkills,
+  composeSkillPrompt,
+  clampPrompt,
+  MAX_SKILLS,
+} = require('./lib/skills');
+const { buildTurnPrompt } = require('./lib/chatroom');
+const { summarizeAudit } = require('./lib/network');
 const { exportBackup, importBackup } = require('./backup');
 const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
@@ -49,6 +60,17 @@ function registerIpc(ctx) {
     const account = findAccount(ctx.state, id);
     if (!account) throw new Error('账号不存在或已被删除');
     return account;
+  }
+
+  function skillById(id) {
+    if (!id) return null;
+    return ctx.state.skills.find((skill) => skill.id === id) || null;
+  }
+
+  function resolveSkill(requested, account) {
+    if (requested === 'none') return null;
+    const id = !requested || requested === '__account__' ? account && account.skillId : requested;
+    return skillById(id);
   }
 
   handle('state:get', () => publicState(ctx.state, windows.listOpen()));
@@ -248,12 +270,224 @@ function registerIpc(ctx) {
   handle('group:broadcast', async (payload) => {
     if (!ctx.group) throw new Error('联合工作组尚未就绪');
     const ids = payload && Array.isArray(payload.ids) ? payload.ids : [];
-    for (const id of ids) requireAccount(id);
+    const prompt = clampPrompt(payload && payload.prompt);
+    if (!prompt) throw new Error('请输入要广播的问题');
+    const prompts = {};
+    for (const id of ids) {
+      const account = requireAccount(id);
+      const skill = resolveSkill(payload.skillId, account);
+      prompts[account.id] = composeSkillPrompt({
+        skill,
+        prompt,
+        accountName: account.name,
+      });
+    }
     return ctx.group.broadcast({
       ids,
-      prompt: payload && payload.prompt,
+      prompt,
+      prompts,
       timeoutMs: payload && payload.timeoutMs,
     });
+  });
+
+  handle('group:send', async (payload) => {
+    if (!ctx.group) throw new Error('发送模块尚未就绪');
+    const account = requireAccount(payload && payload.id);
+    const skill = resolveSkill(payload.skillId, account);
+    const prompt = composeSkillPrompt({
+      skill,
+      prompt: payload && payload.prompt,
+      accountName: account.name,
+    });
+    if (!prompt) throw new Error('请输入要发送的内容');
+    return ctx.group.send({ id: account.id, prompt });
+  });
+
+  handle('chat:turn', async (payload) => {
+    if (!ctx.group) throw new Error('群聊模块尚未就绪');
+    const account = requireAccount(payload && payload.id);
+    const skill = skillById(account.skillId);
+    const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
+    const prompt = buildTurnPrompt({
+      mode: payload.mode,
+      topic: payload.topic,
+      userMessage: payload.userMessage,
+      member: { id: account.id, name: account.name },
+      skill,
+      transcript: messages,
+      round: payload.round,
+      rounds: payload.rounds,
+    });
+    const result = await ctx.group.turn({
+      id: account.id,
+      prompt,
+      timeoutMs: payload.timeoutMs,
+    });
+    return { prompt, result };
+  });
+
+  handle('skill:create', (payload) => {
+    if (ctx.state.skills.length >= MAX_SKILLS) throw new Error(`技能数量已达上限（${MAX_SKILLS} 个）`);
+    const skill = normalizeSkill(payload || {});
+    if (!skill.content.trim()) throw new Error('技能内容不能为空');
+    ctx.state.skills.push(skill);
+    persist('skill-created');
+    return skill;
+  });
+
+  handle('skill:update', (id, payload) => {
+    const index = ctx.state.skills.findIndex((skill) => skill.id === id);
+    if (index < 0) throw new Error('技能不存在或已被删除');
+    const current = ctx.state.skills[index];
+    const next = normalizeSkill({
+      ...current,
+      ...(payload || {}),
+      id: current.id,
+      createdAt: current.createdAt,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!next.content.trim()) throw new Error('技能内容不能为空');
+    ctx.state.skills[index] = next;
+    persist('skill-updated');
+    return next;
+  });
+
+  handle('skill:delete', (id) => {
+    const index = ctx.state.skills.findIndex((skill) => skill.id === id);
+    if (index < 0) throw new Error('技能不存在或已被删除');
+    const [removed] = ctx.state.skills.splice(index, 1);
+    for (const account of ctx.state.accounts) {
+      if (account.skillId === id) account.skillId = '';
+    }
+    persist('skill-deleted');
+    return { id: removed.id, name: removed.name };
+  });
+
+  handle('skill:examples', () => {
+    const existing = new Set(ctx.state.skills.map((skill) => skill.name));
+    const added = [];
+    for (const skill of exampleSkills()) {
+      if (existing.has(skill.name)) continue;
+      if (ctx.state.skills.length >= MAX_SKILLS) break;
+      ctx.state.skills.push(skill);
+      added.push(skill);
+    }
+    if (added.length) persist('skill-examples');
+    return { added: added.length, skills: added };
+  });
+
+  handle('skill:import', async () => {
+    const win = ctx.dashboard();
+    const options = {
+      title: '导入技能（Markdown）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }],
+    };
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths.length) return { imported: 0, skipped: 0 };
+    let imported = 0;
+    let skipped = 0;
+    for (const filePath of result.filePaths) {
+      if (ctx.state.skills.length >= MAX_SKILLS) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const content = fs.readFileSync(filePath, 'utf8');
+        const skill = parseSkillMarkdown(path.basename(filePath), content);
+        if (!skill.content.trim()) {
+          skipped += 1;
+          continue;
+        }
+        if (ctx.state.skills.some((entry) => entry.name === skill.name)) {
+          skill.name = `${skill.name} (${ctx.state.skills.length + 1})`.slice(0, 40);
+        }
+        ctx.state.skills.push(skill);
+        imported += 1;
+      } catch {
+        skipped += 1;
+      }
+    }
+    if (imported) persist('skill-imported');
+    return { imported, skipped };
+  });
+
+  handle('skill:export', async (id) => {
+    const skill = skillById(id);
+    if (!skill) throw new Error('技能不存在或已被删除');
+    const win = ctx.dashboard();
+    const safeName = String(skill.name).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || 'skill';
+    const options = {
+      title: '导出技能',
+      defaultPath: path.join(app.getPath('documents'), `${safeName}.md`),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    };
+    const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
+    fs.writeFileSync(result.filePath, serializeSkillMarkdown(skill), 'utf8');
+    return { filePath: result.filePath };
+  });
+
+  handle('network:audit', async () => {
+    const accounts = ctx.state.accounts;
+    const results = [];
+    const directAccounts = accounts.filter((account) => account.proxy.mode === 'direct');
+    let directResult = null;
+    if (directAccounts.length) {
+      directResult = await testProxy({ mode: 'direct' }, { timeoutMs: 12000 });
+    }
+    const remoteAccounts = accounts.filter((account) => isRemote(account.proxy));
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, remoteAccounts.length) }, async () => {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= remoteAccounts.length) return;
+        const account = remoteAccounts[index];
+        const res = await testProxy(account.proxy, { timeoutMs: 12000 });
+        results.push({
+          id: account.id,
+          name: account.name,
+          mode: account.proxy.mode,
+          proxy: describeProxy(account.proxy),
+          ok: Boolean(res.ok),
+          ip: res.ok ? res.ip || '' : '',
+          latencyMs: res.latencyMs || 0,
+          error: res.ok ? '' : res.error || '检测失败',
+        });
+      }
+    });
+    await Promise.all(workers);
+    for (const account of accounts) {
+      if (account.proxy.mode === 'system') {
+        results.push({
+          id: account.id,
+          name: account.name,
+          mode: 'system',
+          proxy: '跟随系统',
+          ok: false,
+          unknown: true,
+          ip: '',
+          latencyMs: 0,
+          error: '跟随系统代理，无法单独检测出口',
+        });
+      } else if (account.proxy.mode === 'direct') {
+        const ok = Boolean(directResult && directResult.ok);
+        results.push({
+          id: account.id,
+          name: account.name,
+          mode: 'direct',
+          proxy: '直连',
+          ok,
+          ip: ok ? directResult.ip || '' : '',
+          latencyMs: ok ? directResult.latencyMs || 0 : 0,
+          error: ok ? '' : (directResult && directResult.error) || '直连检测失败',
+        });
+      }
+    }
+    const order = new Map(accounts.map((account, index) => [account.id, index]));
+    results.sort((a, b) => (order.get(a.id) || 0) - (order.get(b.id) || 0));
+    return { checkedAt: new Date().toISOString(), results, ...summarizeAudit(results) };
   });
 
   handle('clipboard:write', (text) => {

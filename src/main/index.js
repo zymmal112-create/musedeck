@@ -96,7 +96,7 @@ async function start() {
 
   app.userAgentFallback = buildUserAgent();
 
-  const defaults = { version: 1, settings: normalizeSettings({}), accounts: [] };
+  const defaults = { version: 1, settings: normalizeSettings({}), accounts: [], skills: [] };
   store = new JsonStore(paths.stateFile, { defaults, normalize: normalizeWithSecrets });
   try {
     state = store.load();
@@ -721,6 +721,79 @@ async function runSmoke() {
   }
 
   try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-skills').click()`, true);
+    await delay(360);
+    result.skillModal = await win.webContents.executeJavaScript(`(() => {
+      const modal = document.getElementById('skill-modal');
+      const list = document.getElementById('skill-list');
+      return {
+        open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
+        items: list ? list.children.length : 0,
+        hasEditor: Boolean(document.getElementById('skill-content')),
+      };
+    })()`, true);
+    const skillImage = await win.webContents.capturePage();
+    const skillFile = path.join(outDir, 'smoke-skills.png');
+    fs.writeFileSync(skillFile, skillImage.toPNG());
+    result.skillScreenshot = skillFile;
+    await win.webContents.executeJavaScript(`document.querySelector('#skill-modal [data-close="skill"]').click()`, true);
+    await delay(240);
+  } catch (err) {
+    result.consoleErrors.push(`skill modal check failed: ${err.message}`);
+  }
+
+  try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-network').click()`, true);
+    await delay(360);
+    result.networkModal = await win.webContents.executeJavaScript(`(() => {
+      const modal = document.getElementById('network-modal');
+      return {
+        open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
+        hasAudit: Boolean(document.getElementById('btn-network-audit')),
+        note: Boolean(document.querySelector('.network-note')),
+      };
+    })()`, true);
+    const networkImage = await win.webContents.capturePage();
+    const networkFile = path.join(outDir, 'smoke-network.png');
+    fs.writeFileSync(networkFile, networkImage.toPNG());
+    result.networkScreenshot = networkFile;
+    await win.webContents.executeJavaScript(`document.querySelector('#network-modal [data-close="network"]').click()`, true);
+    await delay(240);
+  } catch (err) {
+    result.consoleErrors.push(`network modal check failed: ${err.message}`);
+  }
+
+  try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-chat').click()`, true);
+    await delay(360);
+    result.chatModal = await win.webContents.executeJavaScript(`(() => {
+      const modal = document.getElementById('chat-modal');
+      const members = document.querySelectorAll('#chat-members input');
+      const cost = document.getElementById('chat-cost');
+      return {
+        open: Boolean(modal && !modal.hidden && modal.classList.contains('open')),
+        members: members.length,
+        selected: Array.from(members).filter((input) => input.checked).length,
+        cost: cost ? cost.textContent : '',
+      };
+    })()`, true);
+    await win.webContents.executeJavaScript(`document.querySelector('#chat-modes button[data-mode="roundtable"]').click()`, true);
+    await delay(220);
+    result.chatRoundtable = await win.webContents.executeJavaScript(`(() => ({
+      roundsVisible: Boolean(document.getElementById('chat-rounds').offsetParent),
+      cost: document.getElementById('chat-cost').textContent,
+    }))()`, true);
+    const chatImage = await win.webContents.capturePage();
+    const chatFile = path.join(outDir, 'smoke-chat.png');
+    fs.writeFileSync(chatFile, chatImage.toPNG());
+    result.chatScreenshot = chatFile;
+    await win.webContents.executeJavaScript(`document.querySelector('#chat-modal [data-close="chat"]').click()`, true);
+    await delay(240);
+  } catch (err) {
+    result.consoleErrors.push(`chat modal check failed: ${err.message}`);
+  }
+
+  try {
     result.workspace = await win.webContents.executeJavaScript(`(async () => {
       const data = await window.musedeck.getState();
       const id = data.accounts[0] && data.accounts[0].id;
@@ -732,6 +805,8 @@ async function runSmoke() {
         bodyClass: document.body.className,
         sideHidden: document.getElementById('workspace-side').hidden,
         rows: document.getElementById('ws-list').children.length,
+        quickVisible: Boolean(document.getElementById('ws-quick') && document.getElementById('ws-quick').offsetParent),
+        quickSkills: document.getElementById('ws-skill') ? document.getElementById('ws-skill').options.length : 0,
       };
       const slept = await window.musedeck.sleepAccount(id);
       await new Promise((resolve) => setTimeout(resolve, 350));
