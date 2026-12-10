@@ -11,6 +11,7 @@ const {
   profileFromSeed,
   acceptLanguageFor,
   buildFingerprintScript,
+  userAgentMetadataFor,
 } = require('../src/main/lib/fingerprint');
 const { normalizeAccount, normalizeSettings } = require('../src/main/lib/validation');
 
@@ -105,4 +106,17 @@ test('账号保留合法地理坐标，越界清空；指纹开关默认开启',
   assert.equal(bad.geoLon, null);
   assert.equal(normalizeSettings({}).fingerprintSpoof, true);
   assert.equal(normalizeSettings({ fingerprintSpoof: false }).fingerprintSpoof, false);
+});
+
+test('UA-CH元数据与UA版本一致且按种子稳定', () => {
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.128 Safari/537.36';
+  const a = userAgentMetadataFor('account-1', ua);
+  const b = userAgentMetadataFor('account-1', ua);
+  assert.deepEqual(a, b);
+  assert.equal(a.brands[1].version, '140');
+  assert.equal(a.fullVersionList[1].version, '140.0.7339.128');
+  assert.equal(a.platform, 'Windows');
+  assert.equal(a.architecture, 'x86');
+  assert.equal(a.mobile, false);
+  assert.equal(userAgentMetadataFor('x', 'no chrome here'), null);
 });

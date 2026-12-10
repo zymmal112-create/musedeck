@@ -5,7 +5,7 @@ const path = require('node:path');
 const { app, BrowserWindow, Menu, nativeTheme, session, shell, WebContentsView } = require('electron');
 const { buildProxyConfig, isRemote } = require('./lib/proxy');
 const { downloadDirFor } = require('./lib/network');
-const { buildFingerprintScript, acceptLanguageFor } = require('./lib/fingerprint');
+const { buildFingerprintScript, acceptLanguageFor, userAgentMetadataFor } = require('./lib/fingerprint');
 
 const AUTH_HOSTS = [
   'muse.ai',
@@ -272,6 +272,21 @@ class AccountWindows {
     const locale = account.locale || '';
     const hasGeo = Number.isFinite(account.geoLat) && Number.isFinite(account.geoLon);
     const jobs = [scriptReady];
+    if (spoofOn) {
+      try {
+        const dbgUa = wc.debugger;
+        if (!dbgUa.isAttached()) dbgUa.attach('1.3');
+        const metadata = userAgentMetadataFor(account.id, this.userAgent);
+        if (metadata) {
+          const params = { userAgent: this.userAgent, userAgentMetadata: metadata };
+          const acceptLanguage = acceptLanguageFor(locale);
+          if (acceptLanguage) params.acceptLanguage = acceptLanguage;
+          jobs.push(dbgUa.sendCommand('Emulation.setUserAgentOverride', params).catch(() => {}));
+        }
+      } catch {
+        // debugger unavailable: shared UA fallback
+      }
+    }
     if (timezone || locale || hasGeo) {
       try {
         const dbg = wc.debugger;

@@ -142,6 +142,37 @@ function profileFromSeed(seedKey) {
   };
 }
 
+const PLATFORM_VERSIONS = ['10.0.0', '13.0.0', '15.0.0', '1.0.0'];
+
+// Per-account UA-CH metadata derived from the shared UA string: brands and
+// versions stay consistent with the UA, only platformVersion varies by seed
+// so uaData.getHighEntropyValues() does not present one identical machine
+// profile across every account.
+function userAgentMetadataFor(seedKey, userAgent) {
+  const match = /Chrome\/(\d+)\.([\d.]+)/.exec(String(userAgent || ''));
+  if (!match) return null;
+  const major = match[1];
+  const full = `${match[1]}.${match[2]}`;
+  return {
+    brands: [
+      { brand: 'Chromium', version: major },
+      { brand: 'Google Chrome', version: major },
+      { brand: 'Not(A:Brand', version: '99' },
+    ],
+    fullVersionList: [
+      { brand: 'Chromium', version: full },
+      { brand: 'Google Chrome', version: full },
+      { brand: 'Not(A:Brand', version: '99.0.0.0' },
+    ],
+    platform: 'Windows',
+    platformVersion: PLATFORM_VERSIONS[hashSeed(seedKey) % PLATFORM_VERSIONS.length],
+    architecture: 'x86',
+    model: '',
+    mobile: false,
+    bitness: '64',
+  };
+}
+
 function acceptLanguageFor(locale) {
   const clean = sanitizeLocale(locale);
   if (!clean) return '';
@@ -239,6 +270,7 @@ module.exports = {
   GPU_PROFILES,
   SCREEN_PROFILES,
   profileFromSeed,
+  userAgentMetadataFor,
   acceptLanguageFor,
   buildFingerprintScript,
 };

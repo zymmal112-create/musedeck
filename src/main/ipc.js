@@ -123,6 +123,19 @@ function registerIpc(ctx) {
     return account;
   }
 
+  function duplicateProxyOwner(proxy, excludeId) {
+    if (!proxy || !['http', 'https', 'socks5'].includes(proxy.mode)) return null;
+    const username = String(proxy.username || '').trim();
+    if (!username) return null;
+    const host = String(proxy.host || '').trim().toLowerCase();
+    const port = Number(proxy.port) || 0;
+    return ctx.state.accounts.find((other) => other.id !== excludeId
+      && other.proxy && other.proxy.mode === proxy.mode
+      && String(other.proxy.host || '').trim().toLowerCase() === host
+      && (Number(other.proxy.port) || 0) === port
+      && String(other.proxy.username || '').trim() === username) || null;
+  }
+
   function skillById(id) {
     if (!id) return null;
     return ctx.state.skills.find((skill) => skill.id === id) || null;
@@ -160,6 +173,11 @@ function registerIpc(ctx) {
       const proxy = buildPoolProxy(pool, { st });
       if (proxy) account.proxy = normalizeProxy(proxy);
     }
+    const duplicate = duplicateProxyOwner(account.proxy, account.id);
+    if (duplicate) {
+      ctx.state.accounts = ctx.state.accounts.filter((entry) => entry.id !== account.id);
+      throw new Error(`该代理出口已分配给账号「${duplicate.name}」，每个账号需要独立出口`);
+    }
     persist('account-created');
     return account;
   });
@@ -175,6 +193,11 @@ function registerIpc(ctx) {
       delete proxy.hasPassword;
       if (proxy.password === undefined) proxy.password = existing.proxy.password;
       patch.proxy = proxy;
+      const candidate = normalizeProxy({ ...existing.proxy, ...proxy });
+      const duplicate = duplicateProxyOwner(candidate, id);
+      if (duplicate) {
+        throw new Error(`该代理出口已分配给账号「${duplicate.name}」，每个账号需要独立出口`);
+      }
     }
     const updated = updateAccount(ctx.state, id, patch);
     const proxyChanged = JSON.stringify(existing.proxy) !== JSON.stringify(updated.proxy);
