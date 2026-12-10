@@ -1811,6 +1811,10 @@ async function runAutoDiscuss(runId, seedText) {
 
 async function startAutoDiscuss() {
   if (state.chat.busy) return;
+  if (!currentGroup()) {
+    toast('error', '自动讨论只用于群聊');
+    return;
+  }
   const members = chatMembers();
   if (members.length < 2) {
     toast('error', '请至少选择 2 个账号拉进群聊');
@@ -1846,8 +1850,9 @@ async function sendChatMessage() {
     return;
   }
   const members = chatMembers();
-  if (members.length < 2) {
-    toast('error', '请至少选择 2 个账号拉进群聊');
+  const isSingle = Boolean(state.chat.singleId);
+  if (!members.length || (!isSingle && members.length < 2)) {
+    toast('error', isSingle ? '该账号已删除，请重新选择会话' : '请至少选择 2 个账号拉进群聊');
     return;
   }
   state.chat.started = true;
@@ -1884,7 +1889,9 @@ function clearChat() {
   state.chat.started = false;
   state.chat.busy = false;
   state.chat.stopped = false;
-  state.chat.topic = (currentGroup() && currentGroup().name) || '';
+  state.chat.topic = state.chat.singleId
+    ? ((state.data.accounts.find((entry) => entry.id === state.chat.singleId) || {}).name || '')
+    : ((currentGroup() && currentGroup().name) || '');
   const convKey = currentConvKey();
   if (convKey) state.groupMessages[convKey] = [];
   els.chatInput.value = '';
@@ -1896,7 +1903,7 @@ function clearChat() {
 async function copyChat() {
   const chat = state.chat;
   const lines = [];
-  const title = '群聊';
+  const title = state.chat.singleId ? (chat.topic || '单独会话') : '群聊';
   lines.push(`${title}${chat.topic ? `：${chat.topic}` : ''}`, '');
   for (const message of chat.messages) {
     if (message.role !== 'user' && message.role !== 'member') continue;
