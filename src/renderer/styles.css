@@ -1728,43 +1728,48 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 
 /* ---------------- chat ---------------- */
 
-.chat-modal { width: min(960px, 100%); max-height: calc(100vh - 40px); }
+.chat-modal {
+  width: min(1240px, 96vw);
+  height: min(840px, calc(100vh - 32px));
+  max-height: none;
+}
 .chat-modal .modal-body { overflow: hidden; }
 .chat-body {
+  display: grid;
+  grid-template-columns: 304px minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+}
+.chat-side {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 16px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  overflow-y: auto;
   min-height: 0;
-  flex: 1;
 }
-.chat-toolbar {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-}
-.chat-toolbar .segmented {
+.chat-side .segmented {
   grid-template-columns: repeat(3, 1fr);
-  width: 264px;
-  flex-shrink: 0;
+  width: 100%;
   margin-bottom: 0;
 }
-.chat-toolbar .segmented button { padding: 0 6px; font-size: 11.5px; }
-.chat-toolbar .field { margin-bottom: 0; }
-.chat-topic-field { flex: 1; min-width: 140px; }
+.chat-side .segmented button { padding: 0 4px; font-size: 11.5px; }
+.chat-side .field { margin-bottom: 0; }
 .chat-topic-field input { height: 36px; }
-.chat-rounds-field { width: 82px; flex-shrink: 0; }
 .chat-rounds-field select { height: 36px; }
-.chat-toolbar .btn.primary { height: 36px; flex-shrink: 0; padding: 0 18px; }
+.chat-start-btn { margin-top: auto; width: 100%; height: 38px; justify-content: center; }
 .chat-members-field { margin-bottom: 0; }
 .hint-inline { margin-left: 8px; color: var(--faint); font-size: 10px; font-weight: 400; }
 .chat-members {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 6px;
-  max-height: 168px;
-  overflow-y: auto;
 }
-.chat-members .group-member { flex: 1 1 240px; max-width: 330px; }
+.chat-members .group-member { width: 100%; }
 .chat-role-select {
   width: 104px;
   flex-shrink: 0;
@@ -1774,7 +1779,7 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
   font-size: 10.5px;
 }
 .chat-cost-line { margin: 0; }
-.chat-room { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.chat-room { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 16px 18px; }
 .chat-room-head {
   display: flex;
   align-items: center;
@@ -1903,8 +1908,8 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 @media (max-width: 760px) {
   .skill-body { grid-template-columns: 1fr; }
   .skill-side { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
-  .chat-toolbar { flex-wrap: wrap; }
-  .chat-toolbar .segmented { width: 100%; }
+  .chat-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .chat-side { border-right: 0; border-bottom: 1px solid var(--line); max-height: 48%; }
   .network-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .chat-messages { max-height: 360px; }
 }
@@ -1919,6 +1924,7 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
+.skill-online-presets { display: flex; flex-wrap: wrap; gap: 4px; }
 .skill-online .field { margin-bottom: 0; }
 .skill-online .field input { height: 30px; font-size: 11px; }
 .skill-online #btn-skill-online-list { align-self: flex-start; }

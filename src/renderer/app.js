@@ -1159,9 +1159,11 @@ async function loadOnlineSkills() {
     const result = await api.listOnlineSkills({ source, path: dirPath });
     state.onlineSkills = Array.isArray(result.items) ? result.items : [];
     renderOnlineSkills();
+    const dirCount = state.onlineSkills.filter((item) => item.type === 'dir').length;
+    const fileCount = state.onlineSkills.length - dirCount;
     els.skillOnlineStatus.textContent = state.onlineSkills.length
-      ? `共 ${state.onlineSkills.length} 个技能，点「导入」保存到本机技能库。`
-      : '这个目录下没有 .md 技能文件，换个目录试试。';
+      ? `共 ${fileCount} 个技能文件、${dirCount} 个子目录，点「导入」保存技能，或点「进入」继续浏览。`
+      : '这个目录下没有技能文件或子目录，换个目录试试。';
   } catch (err) {
     els.skillOnlineStatus.textContent = err.message;
     toast('error', err.message);
@@ -1174,6 +1176,20 @@ async function loadOnlineSkills() {
 function renderOnlineSkills() {
   const items = state.onlineSkills || [];
   const rows = items.map((item) => {
+    if (item.type === 'dir') {
+      const enterBtn = el('button', { type: 'button', class: 'btn small ghost' }, '进入');
+      enterBtn.addEventListener('click', () => {
+        els.skillOnlinePath.value = item.path;
+        loadOnlineSkills();
+      });
+      return el('div', { class: 'skill-online-row dir' },
+        el('div', { class: 'skill-online-copy' },
+          el('strong', {}, item.name),
+          el('span', {}, item.path || ''),
+        ),
+        enterBtn,
+      );
+    }
     const importBtn = el('button', { type: 'button', class: 'btn small ghost' }, '导入');
     importBtn.addEventListener('click', async () => {
       importBtn.disabled = true;
@@ -1510,14 +1526,13 @@ async function applyAllMatches() {
 
 /* ---------------- chat ---------------- */
 
-const CHAT_ROLE_OPTIONS = [
-  { value: '', label: '账号技能' },
-  { value: 'host', label: '主持人' },
-  { value: 'planner', label: '策划' },
-  { value: 'writer', label: '写手' },
-  { value: 'reviewer', label: '审稿人' },
-  { value: 'summarizer', label: '总结员' },
-];
+function chatRoleOptions() {
+  const skills = (state.data && state.data.skills) || [];
+  return [
+    { value: '', label: '账号技能' },
+    ...skills.map((skill) => ({ value: skill.id, label: skill.name })),
+  ];
+}
 
 const CHAT_MODE_TITLES = {
   chat: '群聊',
@@ -1560,8 +1575,8 @@ function renderChatMembers() {
       }
       updateChatCost();
     });
-    const roleSelect = el('select', { class: 'chat-role-select', 'aria-label': '协作角色' },
-      ...CHAT_ROLE_OPTIONS.map((option) => el('option', { value: option.value }, option.label)),
+    const roleSelect = el('select', { class: 'chat-role-select', 'aria-label': '协作角色（技能）' },
+      ...chatRoleOptions().map((option) => el('option', { value: option.value }, option.label)),
     );
     roleSelect.value = state.chat.roles[account.id] || '';
     roleSelect.disabled = state.chat.busy;
@@ -1597,7 +1612,7 @@ function updateChatCost() {
   if (state.chat.mode === 'collab') {
     els.chatCost.textContent = count < 2
       ? '至少选择 2 个账号，再开始协作流水线。'
-      : `预计 ${count} 次请求（每位成员一棒）：第一位定大纲、中间成员执行完善、最后一位总结定稿；右侧下拉可给每人指定角色。`;
+      : `预计 ${count} 次请求（每位成员一棒）：第一位定大纲、中间成员执行完善、最后一位总结定稿；在左侧为每人选择技能作为角色。`;
   } else if (state.chat.mode === 'roundtable') {
     els.chatCost.textContent = count < 2
       ? '至少选择 2 个账号，再开始圆桌。'
@@ -1717,8 +1732,7 @@ async function chatTurnFor(runId, account, options) {
   const result = response && response.result;
   if (result && result.ok && result.text) {
     const roleKey = state.chat.roles[account.id] || '';
-    const roleOption = CHAT_ROLE_OPTIONS.find((option) => option.value === roleKey);
-    const roleLabel = roleKey && roleOption ? roleOption.label : (skillNameById(account.skillId) || '');
+    const roleLabel = roleKey ? (skillNameById(roleKey) || '') : (skillNameById(account.skillId) || '');
     state.chat.messages.push({
       role: 'member',
       id: account.id,
@@ -2643,6 +2657,20 @@ function bindEvents() {
   $('#btn-skill-examples').addEventListener('click', addSkillExamples);
   $('#btn-skill-import').addEventListener('click', importSkills);
   els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
+  for (const button of $$('[data-online-preset]')) {
+    button.addEventListener('click', () => {
+      const [source, dirPath] = String(button.dataset.onlinePreset || '').split('|');
+      if (source) els.skillOnlineSource.value = source;
+      if (dirPath !== undefined) els.skillOnlinePath.value = dirPath;
+      loadOnlineSkills();
+    });
+  }
+  const onlineSiteBtn = $('#btn-skill-online-site');
+  if (onlineSiteBtn) {
+    onlineSiteBtn.addEventListener('click', () => {
+      api.openExternal('https://skills.sh').catch(() => {});
+    });
+  }
 
   els.networkAuditBtn.addEventListener('click', runNetworkAudit);
   els.networkMatchAllBtn.addEventListener('click', applyAllMatches);

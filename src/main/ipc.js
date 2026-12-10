@@ -18,7 +18,7 @@ const {
   parseGitHubSource,
   isAllowedSkillUrl,
 } = require('./lib/skills');
-const { buildTurnPrompt, rolePreset } = require('./lib/chatroom');
+const { buildTurnPrompt } = require('./lib/chatroom');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
@@ -369,8 +369,10 @@ function registerIpc(ctx) {
   handle('chat:turn', async (payload) => {
     if (!ctx.group) throw new Error('群聊模块尚未就绪');
     const account = requireAccount(payload && payload.id);
-    const preset = payload && payload.roleKey ? rolePreset(payload.roleKey) : null;
-    const skill = preset ? { name: preset.name, content: preset.prompt } : skillById(account.skillId);
+    // roleKey is a skill id chosen in the UI; empty means the account's
+    // bound default skill. Roles come from the user's own skill library.
+    const chosenSkill = payload && payload.roleKey ? skillById(payload.roleKey) : null;
+    const skill = chosenSkill || skillById(account.skillId);
     const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
     const prompt = buildTurnPrompt({
       mode: payload.mode,
@@ -500,7 +502,7 @@ function registerIpc(ctx) {
       const fileName = decodeURIComponent(new URL(parsed.url).pathname.split('/').filter(Boolean).pop() || 'skill.md');
       return {
         source: parsed,
-        items: [{ name: fileName.replace(/\.[^.]+$/, ''), path: fileName, downloadUrl: parsed.url, size: 0 }],
+        items: [{ type: 'file', name: fileName.replace(/\.[^.]+$/, ''), path: fileName, downloadUrl: parsed.url, size: 0 }],
       };
     }
     const encodedPath = parsed.path.split('/').map(encodeURIComponent).join('/');
@@ -515,17 +517,26 @@ function registerIpc(ctx) {
     const data = await res.json();
     if (!Array.isArray(data)) throw new Error('该路径不是目录，单个文件请使用文件链接');
     const items = data
-      .filter((entry) => entry && entry.type === 'file'
+      .filter((entry) => entry && (entry.type === 'dir' || (entry.type === 'file'
         && /\.(md|markdown|txt)$/i.test(entry.name || '')
         && Number(entry.size || 0) <= MAX_ONLINE_SKILL_BYTES
-        && typeof entry.download_url === 'string' && entry.download_url)
-      .map((entry) => ({
-        name: String(entry.name).replace(/\.[^.]+$/, ''),
-        path: String(entry.path || entry.name),
-        downloadUrl: entry.download_url,
-        size: Number(entry.size || 0),
-      }))
-      .sort((a, b) => a.path.localeCompare(b.path));
+        && typeof entry.download_url === 'string' && entry.download_url)))
+      .map((entry) => (entry.type === 'dir'
+        ? {
+          type: 'dir',
+          name: String(entry.name),
+          path: String(entry.path || entry.name),
+          downloadUrl: null,
+          size: 0,
+        }
+        : {
+          type: 'file',
+          name: String(entry.name).replace(/\.[^.]+$/, ''),
+          path: String(entry.path || entry.name),
+          downloadUrl: entry.download_url,
+          size: Number(entry.size || 0),
+        }))
+      .sort((a, b) => (a.type === b.type ? a.path.localeCompare(b.path) : (a.type === 'dir' ? -1 : 1)));
     return { source: parsed, items };
   });
 

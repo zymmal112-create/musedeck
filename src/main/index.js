@@ -763,6 +763,7 @@ async function runSmoke() {
         hasEditor: Boolean(document.getElementById('skill-content')),
         onlineSource: document.getElementById('skill-online-source') ? document.getElementById('skill-online-source').value : '',
         onlineButton: Boolean(document.getElementById('btn-skill-online-list')),
+        onlinePresets: document.querySelectorAll('[data-online-preset]').length,
       };
     })()`, true);
     const skillImage = await win.webContents.capturePage();
