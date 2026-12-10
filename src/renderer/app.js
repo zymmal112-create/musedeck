@@ -565,7 +565,7 @@ function renderConvList() {
       buildAvatar(account),
       el('div', { class: 'meta' },
         el('div', { class: 'name' }, account.name),
-        el('div', { class: 'sub' }, account.note || proxyLabel(account.proxy)),
+        el('div', { class: 'sub' }, account.note || proxyShortLabel(account.proxy)),
       ),
       el('div', { class: 'right' },
         el('span', { class: 'time' }, timeAgo(account.lastOpenedAt)),
@@ -868,6 +868,12 @@ function iconButton(name, title, handler, extraClass = '') {
   const button = el('button', { type: 'button', class: `icon-btn ${extraClass}`.trim(), title, 'aria-label': title }, icon(name));
   button.addEventListener('click', handler);
   return button;
+}
+
+function proxyShortLabel(proxy) {
+  if (!proxy || proxy.mode === 'system') return '跟随系统';
+  if (proxy.mode === 'direct') return '直连';
+  return '独立代理';
 }
 
 function proxyLabel(proxy) {
