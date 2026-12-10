@@ -5,6 +5,7 @@ const path = require('node:path');
 const { app, BrowserWindow, Menu, session, shell, WebContentsView } = require('electron');
 const { buildProxyConfig, isRemote } = require('./lib/proxy');
 const { downloadDirFor } = require('./lib/network');
+const { buildFingerprintScript } = require('./lib/fingerprint');
 
 const AUTH_HOSTS = [
   'muse.ai',
@@ -82,6 +83,7 @@ class AccountWindows {
     this.userAgent = buildUserAgent();
 
     this.entries = new Map();
+    this.fpScripts = new Map();
     this.sleeping = new Map();
     this.sessionToAccount = new Map();
     this.contentsHook = null;
@@ -248,17 +250,22 @@ class AccountWindows {
     }
   }
 
-  // Browser-level fingerprint consistency (timezone/locale matched to the
-  // account's egress IP). Applied via CDP Emulation, not JS injection, so
-  // it behaves like a real browser setting. Shares the debugger with the
-  // quota watcher; attach only when nobody else has.
+  // Fingerprint consistency per account: timezone/locale/geolocation
+  // matched to the egress IP via CDP Emulation (browser-level settings),
+  // plus a seeded Canvas/WebGL/hardware noise script registered to run
+  // before page scripts. Shares the debugger with the quota watcher;
+  // attach only when nobody else has.
   #applyFingerprint(wc, accountHint) {
     if (!wc || wc.isDestroyed()) return;
     const account = (accountHint && this.getAccount(accountHint.id)) || accountHint;
     if (!account) return;
+    const spoofOn = this.getSettings().fingerprintSpoof !== false;
+    this.#syncFingerprintScript(wc, account, spoofOn);
+
     const timezone = account.timezone || '';
     const locale = account.locale || '';
-    if (!timezone && !locale) return;
+    const hasGeo = Number.isFinite(account.geoLat) && Number.isFinite(account.geoLon);
+    if (!timezone && !locale && !hasGeo) return;
     try {
       const dbg = wc.debugger;
       if (!dbg.isAttached()) dbg.attach('1.3');
@@ -268,14 +275,64 @@ class AccountWindows {
       if (locale) {
         dbg.sendCommand('Emulation.setLocaleOverride', { locale }).catch(() => {});
       }
+      if (hasGeo) {
+        dbg.sendCommand('Emulation.setGeolocationOverride', {
+          latitude: account.geoLat,
+          longitude: account.geoLon,
+          accuracy: 100,
+        }).catch(() => {});
+      }
     } catch {
       // debugger unavailable: fall back to system timezone/locale
+    }
+  }
+
+  #syncFingerprintScript(wc, account, enabled) {
+    const existing = this.fpScripts.get(wc);
+    if (enabled) {
+      if (existing) return;
+      this.fpScripts.set(wc, 'pending');
+      wc.once('destroyed', () => this.fpScripts.delete(wc));
+      (async () => {
+        try {
+          const dbg = wc.debugger;
+          if (!dbg.isAttached()) dbg.attach('1.3');
+          await dbg.sendCommand('Page.enable');
+          const result = await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+            source: buildFingerprintScript(account.id),
+          });
+          if (!wc.isDestroyed()) {
+            this.fpScripts.set(wc, result && result.identifier ? result.identifier : 'registered');
+          }
+        } catch {
+          if (this.fpScripts.get(wc) === 'pending') this.fpScripts.delete(wc);
+        }
+      })();
+      return;
+    }
+    if (existing && existing !== 'pending') {
+      this.fpScripts.delete(wc);
+      try {
+        const dbg = wc.debugger;
+        if (dbg.isAttached()) {
+          dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: existing }).catch(() => {});
+        }
+      } catch {
+        // webContents already gone
+      }
     }
   }
 
   refreshFingerprint(id) {
     const wc = this.getWebContents(id);
     if (wc) this.#applyFingerprint(wc);
+  }
+
+  refreshAllFingerprints() {
+    for (const entry of this.entries.values()) {
+      const wc = this.getWebContents(entry.id);
+      if (wc) this.#applyFingerprint(wc);
+    }
   }
 
   /* ---------------- open / focus ---------------- */
@@ -490,6 +547,7 @@ class AccountWindows {
     wc.on('did-create-window', (child) => {
       child.setMenuBarVisibility(false);
       this.#applyWebRtcPolicy(account.proxy, child.webContents);
+      this.#applyFingerprint(child.webContents, account);
       child.webContents.setWindowOpenHandler(({ url: target }) => {
         if (target && /^https?:/i.test(target)) shell.openExternal(target).catch(() => {});
         return { action: 'deny' };

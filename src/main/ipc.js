@@ -28,7 +28,7 @@ const { publicState, appInfo } = require('./view');
 
 async function fetchGeoForIp(ip) {
   try {
-    const fields = 'status,message,country,countryCode,regionName,city,timezone,isp,proxy,hosting,query';
+    const fields = 'status,message,country,countryCode,regionName,city,lat,lon,timezone,isp,proxy,hosting,query';
     const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=${fields}`, {
       headers: { 'User-Agent': 'MuseDeck' },
       signal: AbortSignal.timeout(6000),
@@ -36,11 +36,15 @@ async function fetchGeoForIp(ip) {
     if (!res.ok) return null;
     const data = await res.json();
     if (!data || data.status !== 'success') return null;
+    const lat = Number(data.lat);
+    const lon = Number(data.lon);
     return {
       country: String(data.country || ''),
       countryCode: String(data.countryCode || ''),
       regionName: String(data.regionName || ''),
       city: String(data.city || ''),
+      lat: Number.isFinite(lat) ? lat : null,
+      lon: Number.isFinite(lon) ? lon : null,
       timezone: String(data.timezone || ''),
       isp: String(data.isp || ''),
       hosting: Boolean(data.hosting),
@@ -170,7 +174,8 @@ function registerIpc(ctx) {
         logger.warn('运行中的账号切换代理失败', { id, error: err.message });
       }
     }
-    if (existing.timezone !== updated.timezone || existing.locale !== updated.locale) {
+    if (existing.timezone !== updated.timezone || existing.locale !== updated.locale
+      || existing.geoLat !== updated.geoLat || existing.geoLon !== updated.geoLon) {
       windows.refreshFingerprint(id);
     }
     windows.updateTitle(id, updated.name);
@@ -693,8 +698,12 @@ function registerIpc(ctx) {
   });
 
   handle('settings:update', (patch) => {
+    const previousSpoof = ctx.state.settings.fingerprintSpoof !== false;
     const next = normalizeSettings({ ...ctx.state.settings, ...(patch || {}) });
     ctx.state.settings = next;
+    if (previousSpoof !== (next.fingerprintSpoof !== false)) {
+      windows.refreshAllFingerprints();
+    }
     ctx.applySettings();
     persist('settings-updated');
     return next;

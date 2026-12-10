@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS = {
   sleepAfterMinutes: 20,
   autoRelayQuota: false,
   perAccountDownloads: true,
+  fingerprintSpoof: true,
 };
 
 const DEFAULT_PROXY = {
@@ -89,6 +90,12 @@ function normalizeTags(value) {
   return out;
 }
 
+function normalizeCoordinate(value, min, max) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= min && number <= max ? number : null;
+}
+
 function normalizeAccount(input, { now = new Date().toISOString(), fallbackName = '未命名账号' } = {}) {
   const raw = input && typeof input === 'object' ? input : {};
   const name = text(raw.name, 40) || fallbackName;
@@ -104,6 +111,8 @@ function normalizeAccount(input, { now = new Date().toISOString(), fallbackName 
     skillId: typeof raw.skillId === 'string' ? text(raw.skillId, 64) : '',
     timezone: sanitizeTimezone(raw.timezone),
     locale: sanitizeLocale(raw.locale),
+    geoLat: normalizeCoordinate(raw.geoLat, -90, 90),
+    geoLon: normalizeCoordinate(raw.geoLon, -180, 180),
     createdAt: raw.createdAt || now,
     updatedAt: now,
     lastOpenedAt: raw.lastOpenedAt || '',
@@ -123,6 +132,7 @@ function normalizeSettings(input) {
   if (typeof raw.singleWindow === 'boolean') settings.singleWindow = raw.singleWindow;
   if (typeof raw.autoRelayQuota === 'boolean') settings.autoRelayQuota = raw.autoRelayQuota;
   if (typeof raw.perAccountDownloads === 'boolean') settings.perAccountDownloads = raw.perAccountDownloads;
+  if (typeof raw.fingerprintSpoof === 'boolean') settings.fingerprintSpoof = raw.fingerprintSpoof;
   const sleep = Number.parseInt(raw.sleepAfterMinutes, 10);
   if (Number.isInteger(sleep)) settings.sleepAfterMinutes = Math.min(240, Math.max(0, sleep));
   return settings;

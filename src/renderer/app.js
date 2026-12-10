@@ -186,6 +186,7 @@ const els = {
   sSingle: $('#s-single'),
   sAutoRelay: $('#s-autorelay'),
   sPerAccountDownloads: $('#s-per-account-downloads'),
+  sFingerprintSpoof: $('#s-fingerprint-spoof'),
   sSleep: $('#s-sleep'),
   sMax: $('#s-max'),
   sDownload: $('#s-download'),
@@ -1334,11 +1335,15 @@ function renderNetwork() {
       ? [geo.timezone, [geo.country, geo.city].filter(Boolean).join(' '), geo.isp].filter(Boolean).join(' · ')
       : '';
     const suggestion = item.suggestion || null;
+    const geoPoint = geo && Number.isFinite(geo.lat) && Number.isFinite(geo.lon)
+      ? { lat: geo.lat, lon: geo.lon }
+      : null;
     const needsMatch = Boolean(suggestion && account
-      && (account.timezone !== suggestion.timezone || account.locale !== suggestion.locale));
+      && (account.timezone !== suggestion.timezone || account.locale !== suggestion.locale
+        || (geoPoint && (account.geoLat !== geoPoint.lat || account.geoLon !== geoPoint.lon))));
     let applyBtn = null;
     if (needsMatch) {
-      applyBtn = el('button', { type: 'button', class: 'btn small ghost network-apply' }, '匹配时区语言');
+      applyBtn = el('button', { type: 'button', class: 'btn small ghost network-apply' }, '匹配地区设置');
       applyBtn.addEventListener('click', () => applyFingerprintSuggestion(item, applyBtn));
     }
     const row = el('div', { class: `network-row${item.ok ? ' ok' : ' fail'}${shared ? ' shared' : ''}${item.unknown ? ' unknown' : ''}` },
@@ -1400,15 +1405,21 @@ async function applyFingerprintSuggestion(item, button) {
     button.textContent = '匹配中…';
   }
   try {
-    await api.updateAccount(item.id, { timezone: suggestion.timezone, locale: suggestion.locale });
+    const patch = { timezone: suggestion.timezone, locale: suggestion.locale };
+    const geo = item.geo || {};
+    if (Number.isFinite(geo.lat) && Number.isFinite(geo.lon)) {
+      patch.geoLat = geo.lat;
+      patch.geoLon = geo.lon;
+    }
+    await api.updateAccount(item.id, patch);
     await refresh();
     renderNetwork();
-    toast('success', `已把「${item.name}」的时区语言匹配为 ${suggestion.timezone} / ${suggestion.locale}`);
+    toast('success', `已把「${item.name}」的时区语言位置匹配为 ${suggestion.timezone} / ${suggestion.locale}`);
   } catch (err) {
     toast('error', err.message);
     if (button) {
       button.disabled = false;
-      button.textContent = '匹配时区语言';
+      button.textContent = '匹配地区设置';
     }
   }
 }
@@ -2238,6 +2249,7 @@ function openSettings() {
   els.sSingle.checked = settings.singleWindow;
   els.sAutoRelay.checked = settings.autoRelayQuota;
   els.sPerAccountDownloads.checked = settings.perAccountDownloads !== false;
+  els.sFingerprintSpoof.checked = settings.fingerprintSpoof !== false;
   els.sSleep.value = String(settings.sleepAfterMinutes);
   els.sMax.value = String(settings.maxOpenWindows);
   els.sDownload.value = settings.downloadDir || '';
@@ -2266,6 +2278,7 @@ async function saveSettings(event) {
       singleWindow: els.sSingle.checked,
       autoRelayQuota: els.sAutoRelay.checked,
       perAccountDownloads: els.sPerAccountDownloads.checked,
+      fingerprintSpoof: els.sFingerprintSpoof.checked,
       sleepAfterMinutes: Math.min(240, Math.max(0, Number(els.sSleep.value) || 0)),
       maxOpenWindows: Math.min(16, Math.max(1, max)),
       downloadDir: els.sDownload.value.trim(),

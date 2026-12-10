@@ -7,8 +7,11 @@ const {
   sanitizeLocale,
   localeForCountry,
   suggestionFromGeo,
+  hashSeed,
+  profileFromSeed,
+  buildFingerprintScript,
 } = require('../src/main/lib/fingerprint');
-const { normalizeAccount } = require('../src/main/lib/validation');
+const { normalizeAccount, normalizeSettings } = require('../src/main/lib/validation');
 
 test('时区只接受 IANA 名称或 UTC', () => {
   assert.equal(sanitizeTimezone('Asia/Tokyo'), 'Asia/Tokyo');
@@ -54,4 +57,38 @@ test('账号规范化保留合法的时区语言并清空非法的', () => {
   const bad = normalizeAccount({ name: 'B', timezone: 'GMT+9', locale: 'x' });
   assert.equal(bad.timezone, '');
   assert.equal(bad.locale, '');
+});
+
+test('同一账号种子派生同一套指纹，不同种子画布种子不同', () => {
+  assert.equal(hashSeed('account-a'), hashSeed('account-a'));
+  assert.notEqual(hashSeed('account-a'), hashSeed('account-b'));
+  const first = profileFromSeed('account-a');
+  assert.deepEqual(profileFromSeed('account-a'), first);
+  assert.ok([4, 8, 12, 16].includes(first.hardwareConcurrency));
+  assert.ok([4, 8].includes(first.deviceMemory));
+  assert.ok(first.gpuRenderer.includes('ANGLE'));
+  assert.notEqual(profileFromSeed('account-a').canvasSeed, profileFromSeed('account-b').canvasSeed);
+});
+
+test('指纹脚本带种子派生的 GPU 与硬件值并防重复注入', () => {
+  const profile = profileFromSeed('account-a');
+  const script = buildFingerprintScript('account-a');
+  assert.equal(buildFingerprintScript('account-a'), script);
+  assert.notEqual(buildFingerprintScript('account-b'), script);
+  assert.ok(script.includes('__musedeckFp'));
+  assert.ok(script.includes(profile.gpuRenderer));
+  assert.ok(script.includes(`"hardwareConcurrency"`));
+  assert.ok(script.includes(String(profile.hardwareConcurrency)));
+  assert.ok(script.includes('[native code]'));
+});
+
+test('账号保留合法地理坐标，越界清空；指纹开关默认开启', () => {
+  const account = normalizeAccount({ name: 'A', geoLat: 35.68, geoLon: 139.69 });
+  assert.equal(account.geoLat, 35.68);
+  assert.equal(account.geoLon, 139.69);
+  const bad = normalizeAccount({ name: 'B', geoLat: 999, geoLon: 'x' });
+  assert.equal(bad.geoLat, null);
+  assert.equal(bad.geoLon, null);
+  assert.equal(normalizeSettings({}).fingerprintSpoof, true);
+  assert.equal(normalizeSettings({ fingerprintSpoof: false }).fingerprintSpoof, false);
 });

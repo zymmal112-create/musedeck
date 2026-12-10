@@ -397,8 +397,13 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }));
 
     progress({ phase: 'sending', total: opened.length });
-    const results = await Promise.all(opened.map(async ({ account, error }) => {
+    const results = await Promise.all(opened.map(async ({ account, error }, index) => {
       if (error) return { id: account.id, name: account.name, ok: false, error };
+      // Stagger member starts so accounts do not act in lockstep from the
+      // same machine (borrowed from wake-task scheduling in multi-account
+      // managers); members still run in parallel once started.
+      const staggerMs = index === 0 ? 0 : Math.min(6000, index * 450 + Math.random() * 600);
+      if (staggerMs > 0) await new Promise((resolve) => setTimeout(resolve, staggerMs));
       const result = await runMember(account, promptFor(account), wait);
       progress({ phase: result.ok ? 'done' : 'error', id: account.id, name: account.name, error: result.error || '' });
       return result;
