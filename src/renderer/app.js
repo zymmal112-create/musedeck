@@ -826,7 +826,7 @@ function accountBlock(account) {
         ...metaText.map((text) => el('span', {}, text)),
         quota && typeof quota.percent === 'number'
           ? el('span', { class: 'quota-inline' },
-            el('span', { class: 'quota-bar' }, el('i', { style: `width:${Math.max(0, Math.min(100, 100 - quota.percent))}%` })),
+            el('span', { class: 'quota-bar' }, el('i', { style: `width:${Math.max(0, Math.min(100, quota.percent))}%;background:${quota.percent >= 85 ? 'var(--red)' : quota.percent >= 60 ? 'var(--amber)' : 'var(--accent)'}` })),
             el('span', {}, `已用 ${formatPercent(quota.percent)}%`))
           : (quota ? el('span', {}, quota.text) : null),
       ),
