@@ -23,6 +23,9 @@ const startHidden = process.argv.includes('--hidden');
 const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
 
 app.setName('MuseDeck');
+// Keep DNS resolution inside the per-account proxy instead of letting
+// Chromium upgrade lookups to DNS-over-HTTPS over the local connection.
+app.commandLine.appendSwitch('force-secure-dns-mode', 'off');
 app.setAppUserModelId('com.musedeck.app');
 
 // Keep sessions (Partitions) next to state.json in portable / custom data mode.

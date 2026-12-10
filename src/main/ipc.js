@@ -57,7 +57,12 @@ async function fetchGeoForIp(ip) {
   }
 }
 
-async function enrichAuditGeo(accounts, results) {
+function parseStickyMinutes(username) {
+  const match = /-t-(\d+)(?:-|$)/.exec(String(username || ''));
+  return match ? Number(match[1]) : null;
+}
+
+async function enrichAuditGeo(accounts, results, settings) {
   const byId = new Map(accounts.map((account) => [account.id, account]));
   const uniqueIps = [...new Set(results.filter((item) => item.ok && item.ip).map((item) => item.ip))];
   const geoByIp = new Map();
@@ -70,6 +75,8 @@ async function enrichAuditGeo(accounts, results) {
     item.currentLocale = account ? account.locale || '' : '';
     item.currentGeoLat = account && Number.isFinite(account.geoLat) ? account.geoLat : null;
     item.currentGeoLon = account && Number.isFinite(account.geoLon) ? account.geoLon : null;
+    item.fingerprintSpoof = !settings || settings.fingerprintSpoof !== false;
+    item.stickyMinutes = account ? parseStickyMinutes(account.proxy && account.proxy.username) : null;
     const geo = item.ok && item.ip ? geoByIp.get(item.ip) || null : null;
     item.geo = geo;
     item.suggestion = geo ? suggestionFromGeo(geo) : null;
@@ -705,7 +712,7 @@ function registerIpc(ctx) {
     }
     const order = new Map(accounts.map((account, index) => [account.id, index]));
     results.sort((a, b) => (order.get(a.id) || 0) - (order.get(b.id) || 0));
-    await enrichAuditGeo(accounts, results);
+    await enrichAuditGeo(accounts, results, ctx.state.settings);
     return { checkedAt: new Date().toISOString(), results, ...summarizeAudit(results) };
   });
 

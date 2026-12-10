@@ -9,6 +9,7 @@ const {
   findDuplicateProxies,
   safeFolderName,
   downloadDirFor,
+  assessAccountRisks,
 } = require('../src/main/lib/network');
 
 test('出口 IP 会分组并标出共享账号', () => {
@@ -90,4 +91,15 @@ test('下载目录按账号分目录并清理非法字符', () => {
   assert.ok(dir.endsWith('主力_号_-abcd'));
   assert.equal(downloadDirFor({ baseDir: 'C:\\Downloads', account, perAccount: false }), 'C:\\Downloads');
   assert.equal(downloadDirFor({ baseDir: '', account, perAccount: true }), '');
+});
+
+test('风险评估覆盖指纹关闭与短粘性', () => {
+  const risks = assessAccountRisks([
+    { id: 'a', ok: true, ip: '1.1.1.1', mode: 'http', fingerprintSpoof: false, stickyMinutes: 120 },
+    { id: 'b', ok: true, ip: '2.2.2.2', mode: 'http', fingerprintSpoof: true, stickyMinutes: 10080 },
+  ]);
+  assert.equal(risks.get('a').level, 1);
+  assert.ok(risks.get('a').reasons.some((reason) => reason.includes('指纹')));
+  assert.ok(risks.get('a').reasons.some((reason) => reason.includes('粘性')));
+  assert.equal(risks.get('b').level, 0);
 });

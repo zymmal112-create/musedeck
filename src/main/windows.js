@@ -262,50 +262,52 @@ class AccountWindows {
   // before page scripts. Shares the debugger with the quota watcher;
   // attach only when nobody else has.
   #applyFingerprint(wc, accountHint) {
-    if (!wc || wc.isDestroyed()) return;
+    if (!wc || wc.isDestroyed()) return Promise.resolve();
     const account = (accountHint && this.getAccount(accountHint.id)) || accountHint;
-    if (!account) return;
+    if (!account) return Promise.resolve();
     const spoofOn = this.getSettings().fingerprintSpoof !== false;
-    this.#syncFingerprintScript(wc, account, spoofOn);
+    const scriptReady = this.#syncFingerprintScript(wc, account, spoofOn);
 
     const timezone = account.timezone || '';
     const locale = account.locale || '';
     const hasGeo = Number.isFinite(account.geoLat) && Number.isFinite(account.geoLon);
-    if (!timezone && !locale && !hasGeo) return;
-    try {
-      const dbg = wc.debugger;
-      if (!dbg.isAttached()) dbg.attach('1.3');
-      if (timezone) {
-        dbg.sendCommand('Emulation.setTimezoneOverride', { timezoneId: timezone }).catch(() => {});
-      }
-      if (locale) {
-        dbg.sendCommand('Emulation.setLocaleOverride', { locale }).catch(() => {});
-        const acceptLanguage = acceptLanguageFor(locale);
-        if (acceptLanguage) {
-          dbg.sendCommand('Network.setExtraHTTPHeaders', {
-            headers: { 'Accept-Language': acceptLanguage },
-          }).catch(() => {});
+    const jobs = [scriptReady];
+    if (timezone || locale || hasGeo) {
+      try {
+        const dbg = wc.debugger;
+        if (!dbg.isAttached()) dbg.attach('1.3');
+        if (timezone) {
+          jobs.push(dbg.sendCommand('Emulation.setTimezoneOverride', { timezoneId: timezone }).catch(() => {}));
         }
+        if (locale) {
+          jobs.push(dbg.sendCommand('Emulation.setLocaleOverride', { locale }).catch(() => {}));
+          const acceptLanguage = acceptLanguageFor(locale);
+          if (acceptLanguage) {
+            jobs.push(dbg.sendCommand('Network.setExtraHTTPHeaders', {
+              headers: { 'Accept-Language': acceptLanguage },
+            }).catch(() => {}));
+          }
+        }
+        if (hasGeo) {
+          jobs.push(dbg.sendCommand('Emulation.setGeolocationOverride', {
+            latitude: account.geoLat,
+            longitude: account.geoLon,
+            accuracy: 100,
+          }).catch(() => {}));
+        }
+      } catch {
+        // debugger unavailable: fall back to system timezone/locale
       }
-      if (hasGeo) {
-        dbg.sendCommand('Emulation.setGeolocationOverride', {
-          latitude: account.geoLat,
-          longitude: account.geoLon,
-          accuracy: 100,
-        }).catch(() => {});
-      }
-    } catch {
-      // debugger unavailable: fall back to system timezone/locale
     }
+    return Promise.allSettled(jobs);
   }
 
   #syncFingerprintScript(wc, account, enabled) {
     const existing = this.fpScripts.get(wc);
     if (enabled) {
-      if (existing) return;
-      this.fpScripts.set(wc, 'pending');
-      wc.once('destroyed', () => this.fpScripts.delete(wc));
-      (async () => {
+      if (existing) return existing instanceof Promise ? existing : Promise.resolve();
+      const task = (async () => {
+        await null;
         try {
           const dbg = wc.debugger;
           if (!dbg.isAttached()) dbg.attach('1.3');
@@ -317,12 +319,14 @@ class AccountWindows {
             this.fpScripts.set(wc, result && result.identifier ? result.identifier : 'registered');
           }
         } catch {
-          if (this.fpScripts.get(wc) === 'pending') this.fpScripts.delete(wc);
+          if (this.fpScripts.get(wc) === task) this.fpScripts.delete(wc);
         }
       })();
-      return;
+      this.fpScripts.set(wc, task);
+      wc.once('destroyed', () => this.fpScripts.delete(wc));
+      return task;
     }
-    if (existing && existing !== 'pending') {
+    if (existing && typeof existing === 'string') {
       this.fpScripts.delete(wc);
       try {
         const dbg = wc.debugger;
@@ -333,6 +337,7 @@ class AccountWindows {
         // webContents already gone
       }
     }
+    return Promise.resolve();
   }
 
   refreshFingerprint(id) {
@@ -458,6 +463,10 @@ class AccountWindows {
     this.syncBounds();
 
     this.#wireContents(account, view.webContents, this.host, entry);
+    await Promise.race([
+      this.#applyFingerprint(view.webContents, account).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
     view.webContents.loadURL(target).catch((err) => {
       this.logger.warn('账号页面加载异常', { id: account.id, error: err.message });
     });
@@ -518,6 +527,10 @@ class AccountWindows {
       this.#notifyWorkspace();
     });
 
+    await Promise.race([
+      this.#applyFingerprint(win.webContents, account).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
     win.loadURL(target).catch((err) => {
       this.logger.warn('账号窗口加载异常', { id: account.id, error: err.message });
     });

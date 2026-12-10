@@ -75,6 +75,14 @@ function assessAccountRisks(results) {
       raise(1);
       if (!reasons.some((reason) => reason.includes('不一致'))) reasons.push('地理位置未匹配到出口地区');
     }
+    if (item.fingerprintSpoof === false) {
+      raise(1);
+      reasons.push('指纹噪声已关闭，设备指纹与本机一致');
+    }
+    if (Number.isFinite(item.stickyMinutes) && item.stickyMinutes > 0 && item.stickyMinutes < 720) {
+      raise(1);
+      reasons.push(`代理粘性时长较短（约 ${item.stickyMinutes} 分钟），IP 会定期轮换`);
+    }
     risks.set(item.id, { level, reasons });
   }
   return risks;
