@@ -551,22 +551,23 @@ function saveCurrentConvMessages() {
 }
 
 let chatHistoryTimer = null;
+function persistChatHistoryNow() {
+  try {
+    const merged = { ...state.groupMessages };
+    const key = currentConvKey();
+    if (key) merged[key] = state.chat.messages;
+    const snapshot = {};
+    for (const [k, list] of Object.entries(merged)) {
+      if (Array.isArray(list) && list.length) snapshot[k] = list.slice(-300).map((m) => ({ ...m }));
+    }
+    api.saveChatHistory(snapshot).catch(() => {});
+  } catch {
+    // best effort
+  }
+}
 function persistChatHistorySoon() {
   clearTimeout(chatHistoryTimer);
-  chatHistoryTimer = setTimeout(() => {
-    try {
-      const merged = { ...state.groupMessages };
-      const key = currentConvKey();
-      if (key) merged[key] = state.chat.messages;
-      const snapshot = {};
-      for (const [k, list] of Object.entries(merged)) {
-        if (Array.isArray(list) && list.length) snapshot[k] = list.slice(-300).map((m) => ({ ...m }));
-      }
-      api.saveChatHistory(snapshot).catch(() => {});
-    } catch {
-      // best effort
-    }
-  }, 600);
+  chatHistoryTimer = setTimeout(persistChatHistoryNow, 300);
 }
 
 function lastConvPreview(key) {
@@ -2333,12 +2334,16 @@ async function sendChatMessage() {
     }
   }
   const runTurn = async (account) => {
-    let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
-    if (!ok && runId === state.chat.runId && !state.chat.stopped) {
-      setChatStatus(`「${account.name}」未回复，正在重试一次…`);
-      ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+    try {
+      let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+      if (!ok && runId === state.chat.runId && !state.chat.stopped) {
+        setChatStatus(`「${account.name}」未回复，正在重试一次…`);
+        ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+      }
+      return ok;
+    } catch {
+      return false;
     }
-    return ok;
   };
   const queue = [];
   const turnCounts = new Map();
@@ -2365,9 +2370,13 @@ async function sendChatMessage() {
   if (!isSingle && targets.length > 1) {
     // First wave runs in parallel across accounts; hand-offs stay sequential.
     targets.forEach((account) => turnCounts.set(account.id, 1));
-    const wave = await Promise.all(targets.map(async (account, index) => {
+    const settled = await Promise.allSettled(targets.map(async (account, index) => {
       if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 700));
       return { account, ok: await runTurn(account) };
+    }));
+    const wave = settled.map((entry, index) => ({
+      account: targets[index],
+      ok: entry.status === 'fulfilled' && Boolean(entry.value && entry.value.ok),
     }));
     if (runId === state.chat.runId && !state.chat.stopped) {
       wave.forEach(({ account, ok }) => { if (ok) enqueueFromReply(account); });
@@ -3002,6 +3011,10 @@ function bindEvents() {
   });
   $('#win-close')?.addEventListener('click', () => api.windowClose().catch(() => {}));
   window.addEventListener('resize', syncWindowMaxIcon);
+  window.addEventListener('beforeunload', () => {
+    clearTimeout(chatHistoryTimer);
+    persistChatHistoryNow();
+  });
   syncWindowMaxIcon();
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);

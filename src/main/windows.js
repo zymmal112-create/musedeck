@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, nativeTheme, session, shell, WebContentsView } = require('electron');
-const { buildProxyConfig, isRemote } = require('./lib/proxy');
+const { buildProxyConfig } = require('./lib/proxy');
 const { downloadDirFor } = require('./lib/network');
 const { buildFingerprintScript, acceptLanguageFor, userAgentMetadataFor, hashSeed } = require('./lib/fingerprint');
 
@@ -250,7 +250,10 @@ class AccountWindows {
   #applyWebRtcPolicy(proxy, wc) {
     if (!wc || wc.isDestroyed()) return;
     try {
-      wc.setWebRTCIPHandlingPolicy(isRemote(proxy) ? 'disable_non_proxied_udp' : 'default');
+      // Any proxied mode (including system proxy) must not let WebRTC UDP
+      // bypass the proxy and expose the local address; only direct retries
+      // keep the default policy.
+      wc.setWebRTCIPHandlingPolicy(proxy && proxy.mode === 'direct' ? 'default' : 'disable_non_proxied_udp');
     } catch {
       // older Electron builds may not expose this
     }

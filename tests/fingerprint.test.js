@@ -120,4 +120,5 @@ test('UA-CH元数据与UA版本一致且按种子稳定', () => {
   assert.equal(a.mobile, false);
   assert.equal(userAgentMetadataFor('x', 'no chrome here'), null);
   assert.ok(buildFingerprintScript('seed-1').includes('getBattery'));
+  assert.ok(buildFingerprintScript('seed-1').includes('startRendering'));
 });
