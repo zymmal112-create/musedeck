@@ -54,7 +54,6 @@ contextBridge.exposeInMainWorld('musedeck', {
   createSkill: (payload) => call('skill:create', payload),
   updateSkill: (id, patch) => call('skill:update', id, patch),
   deleteSkill: (id) => call('skill:delete', id),
-  addSkillExamples: () => call('skill:examples'),
   importSkills: () => call('skill:import'),
   exportSkill: (id) => call('skill:export', id),
   listOnlineSkills: (payload) => call('skill:online-list', payload),

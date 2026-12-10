@@ -1105,16 +1105,23 @@ function renderSkillList() {
     : allSkills;
   if (!skills.length) {
     els.skillList.replaceChildren(el('div', { class: 'skill-empty' },
-      query ? `没有匹配「${state.skillQuery}」的技能。` : '还没有技能，去左侧在线技能库导入一个。'));
+      query ? `没有匹配「${state.skillQuery}」的技能。` : '还没有技能。点「新建技能」自己写一个，或在下方从 GitHub 导入。'));
     return;
   }
+  const accounts = (state.data && state.data.accounts) || [];
   const items = skills.map((skill) => {
+    const boundCount = accounts.filter((account) => account.skillId === skill.id).length;
+    const meta = [
+      skill.description || '',
+      boundCount ? `已绑定 ${boundCount} 个账号` : '未绑定账号',
+      skill.source ? 'GitHub' : '',
+    ].filter(Boolean).join(' · ');
     const button = el('button', {
       type: 'button',
       class: `skill-item${skill.id === state.skillEditingId ? ' active' : ''}`,
     },
       el('strong', {}, skill.name),
-      el('span', {}, skill.description || '未填写说明'),
+      el('span', {}, meta),
     );
     button.addEventListener('click', () => {
       state.skillEditingId = skill.id;
@@ -1133,7 +1140,17 @@ function fillSkillEditor(skill) {
   els.skillDelete.hidden = !skill;
   els.skillExport.hidden = !skill;
   els.skillSave.textContent = skill ? '保存修改' : '创建技能';
-  els.skillFoot.textContent = skill ? `最后修改：${new Date(skill.updatedAt || skill.createdAt).toLocaleString('zh-CN')}` : '技能只保存在本机，不会上传';
+  if (!skill) {
+    els.skillFoot.textContent = '新建后在账号编辑里绑定给账号';
+  } else {
+    const bound = ((state.data && state.data.accounts) || [])
+      .filter((account) => account.skillId === skill.id)
+      .map((account) => account.name);
+    const bindText = bound.length
+      ? `已绑定 ${bound.length} 个账号：${bound.join('、')}（在账号编辑里更换）`
+      : '未绑定任何账号 — 在账号编辑里选它';
+    els.skillFoot.textContent = `${bindText}${skill.source ? ' · GitHub 来源' : ''}`;
+  }
 }
 
 function newSkill() {
@@ -1312,7 +1329,7 @@ function renderOnlineSkills() {
     return el('div', { class: 'skill-online-row' },
       el('div', { class: 'skill-online-copy' },
         el('strong', {}, item.name || item.path),
-        el('span', {}, item.path || ''),
+        el('span', {}, item.size ? `${(item.size / 1024).toFixed(1)} KB` : ''),
       ),
       previewBtn,
       importBtn,
@@ -2534,20 +2551,6 @@ function bindEvents() {
   $('#btn-skill-new').addEventListener('click', newSkill);
   $('#btn-skill-import').addEventListener('click', importSkills);
   els.skillOnlineBtn.addEventListener('click', loadOnlineSkills);
-  for (const button of $$('[data-online-preset]')) {
-    button.addEventListener('click', () => {
-      const [source, dirPath] = String(button.dataset.onlinePreset || '').split('|');
-      if (source) els.skillOnlineSource.value = source;
-      if (dirPath !== undefined) els.skillOnlinePath.value = dirPath;
-      loadOnlineSkills();
-    });
-  }
-  const onlineSiteBtn = $('#btn-skill-online-site');
-  if (onlineSiteBtn) {
-    onlineSiteBtn.addEventListener('click', () => {
-      api.openExternal('https://skills.sh').catch(() => {});
-    });
-  }
 
   els.networkAuditBtn.addEventListener('click', runNetworkAudit);
   els.networkMatchAllBtn.addEventListener('click', applyAllMatches);

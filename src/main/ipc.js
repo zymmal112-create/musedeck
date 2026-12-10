@@ -11,7 +11,6 @@ const {
   normalizeSkill,
   parseSkillMarkdown,
   serializeSkillMarkdown,
-  exampleSkills,
   composeSkillPrompt,
   renderSkillContent,
   clampPrompt,
@@ -398,7 +397,7 @@ function registerIpc(ctx) {
     const skill = baseSkill ? {
       ...baseSkill,
       content: renderSkillContent(baseSkill.content, {
-        topic: payload.topic || payload.userMessage || '',
+        topic: payload.userMessage || payload.topic || '',
         account: account.name,
         date: new Date().toISOString().slice(0, 10),
       }),
@@ -460,19 +459,6 @@ function registerIpc(ctx) {
     return { id: removed.id, name: removed.name };
   });
 
-  handle('skill:examples', () => {
-    const existing = new Set(ctx.state.skills.map((skill) => skill.name));
-    const added = [];
-    for (const skill of exampleSkills()) {
-      if (existing.has(skill.name)) continue;
-      if (ctx.state.skills.length >= MAX_SKILLS) break;
-      ctx.state.skills.push(skill);
-      added.push(skill);
-    }
-    if (added.length) persist('skill-examples');
-    return { added: added.length, skills: added };
-  });
-
   handle('skill:import', async () => {
     const win = ctx.dashboard();
     const options = {
@@ -496,9 +482,8 @@ function registerIpc(ctx) {
           skipped += 1;
           continue;
         }
-        if (ctx.state.skills.some((entry) => entry.name === skill.name)) {
-          skill.name = `${skill.name} (${ctx.state.skills.length + 1})`.slice(0, 40);
-        }
+        const sameName = ctx.state.skills.filter((entry) => entry.name === skill.name).length;
+        if (sameName) skill.name = `${skill.name} (${sameName + 1})`.slice(0, 40);
         ctx.state.skills.push(skill);
         imported += 1;
       } catch {
@@ -610,9 +595,8 @@ function registerIpc(ctx) {
       persist('skill-online-updated');
       return { ...updated, updated: true };
     }
-    if (ctx.state.skills.some((entry) => entry.name === skill.name)) {
-      skill.name = `${skill.name} (${ctx.state.skills.length + 1})`.slice(0, 40);
-    }
+    const sameName = ctx.state.skills.filter((entry) => entry.name === skill.name).length;
+    if (sameName) skill.name = `${skill.name} (${sameName + 1})`.slice(0, 40);
     ctx.state.skills.push(skill);
     persist('skill-online-imported');
     return skill;

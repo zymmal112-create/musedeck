@@ -3,7 +3,7 @@
 const MAX_TURN_PROMPT = 4000;
 const MAX_TRANSCRIPT = 1800;
 const MAX_TOPIC = 800;
-const MAX_ROLE = 1200;
+const MAX_ROLE = 2800;
 const MAX_USER_MESSAGE = 2000;
 const MAX_MESSAGE_TEXT = 1200;
 const MAX_MEMBERS = 6;
@@ -47,7 +47,6 @@ function buildTurnPrompt({
   const safeMode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
   const name = clamp(member && member.name, 40) || '成员';
   const skillName = clamp(skill && skill.name, 40);
-  const roleText = clamp(skill && skill.content, MAX_ROLE);
   const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
   const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
   const header = safeMode === 'collab'
@@ -76,6 +75,12 @@ function buildTurnPrompt({
         ? '请阅读对话记录，针对最新一条消息给出你的回答，控制在 400 字以内。'
         : '请阅读群聊记录，针对最新一条消息给出你的回答，控制在 400 字以内。';
   const latest = safeMode === 'chat' ? clamp(userMessage, MAX_USER_MESSAGE) : '';
+  // Skill content gets whatever room the question leaves (up to MAX_ROLE),
+  // reserving a slice for the transcript — long imported skills must not be
+  // silently cut to a fixed small cap when the question itself is short.
+  const overhead = [header, latest, instruction].filter(Boolean).join('\n\n').length;
+  const roleBudget = Math.max(300, Math.min(MAX_ROLE, MAX_TURN_PROMPT - overhead - 300));
+  const roleText = clamp(skill && skill.content, roleBudget);
   const fixed = [roleText, header, latest, instruction].filter(Boolean).join('\n\n').length;
   const budget = Math.max(200, MAX_TURN_PROMPT - fixed - 8);
   const transcriptText = formatTranscript(transcript, Math.min(MAX_TRANSCRIPT, budget));

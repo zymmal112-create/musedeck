@@ -9,45 +9,6 @@ const MAX_SKILLS = 60;
 const MAX_PROMPT = 4000;
 const VARIABLE_RE = /\{\{\s*(topic|account|date)\s*\}\}/gi;
 
-const SKILL_EXAMPLES = [
-  {
-    name: '编剧顾问',
-    description: '检查钩子、冲突与每集结尾的悬念',
-    content: [
-      '你是一位经验丰富的短剧编剧顾问。',
-      '围绕用户给出的题材，优先检查：主角目标是否清晰、前三集钩子是否够强、每集结尾是否有反转或悬念。',
-      '回答时先给结论，再给可执行的修改建议，避免空泛的评价。',
-    ].join('\n'),
-  },
-  {
-    name: '严格审稿人',
-    description: '挑事实、逻辑和表达问题，并给修改建议',
-    content: [
-      '你是一位严格的文字审稿人。',
-      '先指出事实、逻辑和表达上的问题，再给出逐条修改建议。',
-      '不要替作者重写全文，除非明确要求。对不确定的信息标注“需要核实”。',
-    ].join('\n'),
-  },
-  {
-    name: '中英润色',
-    description: '保持原意，去掉套话，改得更自然',
-    content: [
-      '你是一位中英双语编辑。',
-      '保持原意和语气，把表达改得更自然、具体、少套话。',
-      '输出修改后的版本，并用三点说明主要改动。',
-    ].join('\n'),
-  },
-  {
-    name: '头脑风暴主持人',
-    description: '给出方向差异明显的点子和优先级',
-    content: [
-      '你是一位头脑风暴主持人。',
-      '围绕主题给出 8 个方向差异明显的点子，每个点子一行标题加一句说明；',
-      '最后挑出最值得先做的 2 个，并说明理由。',
-    ].join('\n'),
-  },
-];
-
 function clampText(value, max) {
   if (value === null || value === undefined) return '';
   return String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
@@ -155,9 +116,6 @@ function serializeSkillMarkdown(skill) {
   return lines.join('\n');
 }
 
-function exampleSkills() {
-  return SKILL_EXAMPLES.map((example) => normalizeSkill(example));
-}
 
 const MAX_ONLINE_SKILL_BYTES = 256 * 1024;
 const ONLINE_SKILL_HOSTS = ['raw.githubusercontent.com', 'github.com', 'api.github.com'];
@@ -232,7 +190,6 @@ module.exports = {
   MAX_SKILLS,
   MAX_PROMPT,
   MAX_ONLINE_SKILL_BYTES,
-  SKILL_EXAMPLES,
   isAllowedSkillUrl,
   parseGitHubSource,
   clampText,
@@ -243,5 +200,4 @@ module.exports = {
   clampPrompt,
   parseSkillMarkdown,
   serializeSkillMarkdown,
-  exampleSkills,
 };

@@ -72,6 +72,20 @@ test('单独会话提示词是一对一上下文且长消息不被截断', () =>
   assert.ok(prompt.length <= MAX_TURN_PROMPT);
 });
 
+test('长技能在短问题下完整保留且总长不超限', () => {
+  const longSkill = '技能要点'.repeat(625);
+  const prompt = buildTurnPrompt({
+    mode: 'chat',
+    single: true,
+    member: { name: '主力号' },
+    skill: { name: '长技能', content: longSkill },
+    userMessage: '你好',
+    transcript: [],
+  });
+  assert.ok(prompt.includes(longSkill));
+  assert.ok(prompt.length <= MAX_TURN_PROMPT);
+});
+
 test('协作流水线使用通用衔接指令，职责由所选技能决定', () => {
   const base = {
     mode: 'collab',

@@ -530,7 +530,7 @@
       <div class="modal-head">
         <div>
           <h2 id="skill-title">技能库</h2>
-          <p>把常用的角色和指令保存下来，发送时自动附加到问题前面</p>
+          <p>技能是账号的默认工作方式：先在这里写好或导入，再到账号编辑里绑定给账号，聊天时账号按它回复</p>
         </div>
         <button type="button" class="icon-btn" data-close="skill" aria-label="关闭">
           <svg class="icon"><use href="#i-x"/></svg>
@@ -539,57 +539,52 @@
       <div class="modal-body skill-body">
         <div class="skill-side">
           <div class="skill-side-head"><span>我的技能</span><em id="skill-count">0</em></div>
-          <input id="skill-search" class="skill-search" placeholder="搜索技能名或说明" autocomplete="off">
+          <input id="skill-search" class="skill-search" placeholder="搜索技能名或备注" autocomplete="off">
           <div class="skill-list" id="skill-list"></div>
           <div class="skill-side-actions">
-            <button type="button" class="btn small ghost" id="btn-skill-new">新建</button>
-            <button type="button" class="btn small text" id="btn-skill-import">导入 .md</button>
-          </div>
-          <div class="skill-online">
-            <div class="skill-side-head"><span>在线技能库</span><em>GitHub</em></div>
-            <div class="skill-online-presets">
-              <button type="button" class="btn small ghost" data-online-preset="anthropics/skills|skills">官方技能库</button>
-              <button type="button" class="btn small ghost" data-online-preset="zymmal112-create/musedeck|skills">本仓库示例</button>
-              <button type="button" class="btn small text" id="btn-skill-online-site">skills.sh 目录</button>
-            </div>
-            <div class="field">
-              <label for="skill-online-source">仓库（owner/repo 或链接）</label>
-              <input id="skill-online-source" value="zymmal112-create/musedeck" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="field">
-              <label for="skill-online-path">目录</label>
-              <input id="skill-online-path" value="skills" autocomplete="off" spellcheck="false">
-            </div>
-            <button type="button" class="btn small ghost" id="btn-skill-online-list">加载列表</button>
-            <p class="hint" id="skill-online-status">公开仓库无需登录 GitHub，点「导入」即可保存到本机技能库。</p>
-            <div class="skill-online-list" id="skill-online-list"></div>
-            <pre class="skill-online-preview" id="skill-online-preview" hidden></pre>
+            <button type="button" class="btn small ghost" id="btn-skill-new">新建技能</button>
+            <button type="button" class="btn small text" id="btn-skill-import">导入本地 .md</button>
           </div>
         </div>
         <form class="skill-editor" id="skill-form">
           <div class="field">
             <label for="skill-name">名称</label>
-            <input id="skill-name" maxlength="40" placeholder="例如：编剧顾问" autocomplete="off">
+            <input id="skill-name" maxlength="40" placeholder="例如：翻译助手" autocomplete="off">
           </div>
           <div class="field">
-            <label for="skill-desc">说明</label>
-            <input id="skill-desc" maxlength="160" placeholder="一句话说明这个技能的用途" autocomplete="off">
+            <label for="skill-desc">备注（只给你看，不发给账号）</label>
+            <input id="skill-desc" maxlength="160" placeholder="例如：写短剧时用" autocomplete="off">
           </div>
           <div class="field skill-content-field">
             <label for="skill-content">技能指令</label>
-            <textarea id="skill-content" maxlength="8000" rows="12" placeholder="例如：你是一位短剧编剧顾问，请优先检查主角目标、前三集钩子和每集结尾的悬念。"></textarea>
-            <span class="hint">可用变量：<code>{{topic}}</code> 问题内容、<code>{{account}}</code> 账号名、<code>{{date}}</code> 日期。</span>
-          </div>
-          <div class="skill-editor-foot">
-            <button type="button" class="btn small danger ghost" id="btn-skill-delete" hidden>删除</button>
-            <button type="button" class="btn small ghost" id="btn-skill-export" hidden>导出 .md</button>
-            <button type="submit" class="btn primary" id="btn-skill-save">保存技能</button>
+            <textarea id="skill-content" maxlength="8000" rows="5" placeholder="写给账号的规则，例如：回答前先说结论，再给理由。直接写正文即可，不用加格式。"></textarea>
+            <span class="hint">变量：<code>{{topic}}</code> 本次提问、<code>{{account}}</code> 账号名、<code>{{date}}</code> 日期</span>
           </div>
         </form>
       </div>
+      <div class="skill-online">
+        <div class="skill-side-head"><span>从 GitHub 导入</span><em>公开仓库</em></div>
+        <div class="skill-online-fields">
+          <div class="field field-grow">
+            <label for="skill-online-source">仓库</label>
+            <input id="skill-online-source" placeholder="owner/repo 或 GitHub 目录链接" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field field-dir">
+            <label for="skill-online-path">目录</label>
+            <input id="skill-online-path" value="skills" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="button" class="btn small ghost" id="btn-skill-online-list">加载列表</button>
+        </div>
+        <p class="hint" id="skill-online-status">填公开仓库后点「加载列表」，再点「导入」保存到本机；重复导入同一个文件会更新已有技能。</p>
+        <div class="skill-online-list" id="skill-online-list"></div>
+        <pre class="skill-online-preview" id="skill-online-preview" hidden></pre>
+      </div>
       <div class="modal-foot">
-        <span class="foot-hint" id="skill-foot">技能只保存在本机，不会上传</span>
+        <span class="foot-hint" id="skill-foot">新建后在账号编辑里绑定给账号</span>
         <div class="foot-actions">
+          <button type="button" class="btn small danger ghost" id="btn-skill-delete" hidden>删除</button>
+          <button type="button" class="btn small ghost" id="btn-skill-export" hidden>导出 .md</button>
+          <button type="submit" form="skill-form" class="btn primary" id="btn-skill-save">保存技能</button>
           <button type="button" class="btn ghost" data-close="skill">关闭</button>
         </div>
       </div>

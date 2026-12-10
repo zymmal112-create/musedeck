@@ -1743,16 +1743,8 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
   text-align: center;
 }
 .skill-editor { display: flex; flex-direction: column; min-height: 0; }
-.skill-content-field { flex: 1; }
-.skill-content-field textarea { min-height: 238px; resize: vertical; }
-.skill-editor-foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 6px;
-}
-.skill-editor-foot .primary { margin-left: auto; }
+.skill-content-field { flex: 0 0 auto; }
+.skill-content-field textarea { min-height: 150px; resize: vertical; }
 
 /* ---------------- quick send ---------------- */
 
@@ -2176,11 +2168,13 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 14px;
+  margin: 0 20px 14px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.skill-online-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.skill-online-fields { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.skill-online-fields .field-grow { flex: 1; min-width: 220px; }
+.skill-online-fields .field-dir { width: 150px; }
 .skill-search { height: 32px; margin-bottom: 8px; }
 .skill-online-preview {
   margin: 0;
@@ -2197,12 +2191,11 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 }
 .skill-online .field { margin-bottom: 0; }
 .skill-online .field input { height: 30px; font-size: 11px; }
-.skill-online #btn-skill-online-list { align-self: flex-start; }
 .skill-online-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 4px;
-  max-height: 190px;
+  max-height: 168px;
   overflow-y: auto;
 }
 .skill-online-row {

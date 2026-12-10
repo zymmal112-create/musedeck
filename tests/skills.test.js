@@ -9,7 +9,6 @@ const {
   composeSkillPrompt,
   parseSkillMarkdown,
   serializeSkillMarkdown,
-  exampleSkills,
   parseGitHubSource,
   isAllowedSkillUrl,
   MAX_SKILL_CONTENT,
@@ -84,14 +83,10 @@ test('Markdown 技能可以解析、序列化并往返', () => {
   assert.equal(again.content.trim(), skill.content.trim());
 });
 
-test('没有 front matter 时使用文件名，示例技能均可用', () => {
+test('没有 front matter 时使用文件名', () => {
   const skill = parseSkillMarkdown('翻译.md', '把下面的内容翻译成英文。');
   assert.equal(skill.name, '翻译');
   assert.equal(skill.content, '把下面的内容翻译成英文。');
-  const examples = exampleSkills();
-  assert.ok(examples.length >= 4);
-  assert.equal(new Set(examples.map((item) => item.id)).size, examples.length);
-  assert.ok(examples.every((item) => item.content.length > 10));
 });
 
 test('技能保留创建与更新时间，缺失时使用当前时间', () => {
