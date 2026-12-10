@@ -25,7 +25,7 @@ const { buildTurnPrompt, MAX_MEMBERS } = require('./lib/chatroom');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
-const { exportBackup, importBackup } = require('./backup');
+const { exportBackup, importBackup, mergeBackupData } = require('./backup');
 const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, appInfo } = require('./view');
@@ -782,6 +782,9 @@ function registerIpc(ctx) {
     return exportBackup({
       accounts: ctx.state.accounts,
       settings: ctx.state.settings,
+      skills: ctx.state.skills,
+      groups: ctx.state.groups,
+      chatHistory: ctx.getChatHistory ? ctx.getChatHistory() : {},
       password,
       filePath: result.filePath,
       appVersion: app.getVersion(),
@@ -790,10 +793,38 @@ function registerIpc(ctx) {
 
   handle('backup:import', async (filePath, password) => {
     const result = await importBackup({ filePath, password });
-    ctx.state.accounts.push(...result.accounts);
+    const merged = mergeBackupData(ctx.state, result);
+    ctx.state.skills.push(...merged.skillsToAppend);
+    ctx.state.accounts.push(...merged.accountsToAppend);
+    if (!Array.isArray(ctx.state.groups)) ctx.state.groups = [];
+    ctx.state.groups.push(...merged.groupsToAppend);
+    if (ctx.getChatHistory && ctx.saveChatHistory) {
+      const remapped = {};
+      for (const [key, list] of Object.entries(result.chatHistory || {})) {
+        let nextKey = null;
+        if (key.startsWith('s:')) {
+          const mapped = merged.accountIdMap[key.slice(2)];
+          if (mapped) nextKey = `s:${mapped}`;
+        } else if (key.startsWith('g:')) {
+          const mapped = merged.groupIdMap[key.slice(2)];
+          if (mapped) nextKey = `g:${mapped}`;
+        }
+        if (nextKey && Array.isArray(list)) remapped[nextKey] = list;
+      }
+      if (Object.keys(remapped).length) {
+        const current = ctx.getChatHistory() || {};
+        for (const [key, list] of Object.entries(remapped)) {
+          current[key] = [...(current[key] || []), ...list]
+            .sort((a, b) => (Number(a && a.ts) || 0) - (Number(b && b.ts) || 0));
+        }
+        ctx.saveChatHistory(current);
+      }
+    }
     persist('backup-imported');
     return {
       imported: result.accounts.length,
+      skillsImported: merged.skillsToAppend.length,
+      groupsImported: merged.groupsToAppend.length,
       skipped: result.skipped.length,
       cookiesRestored: result.cookiesRestored,
       cookiesFailed: result.cookiesFailed,

@@ -4,8 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { session } = require('electron');
 const { encryptJson, decryptJson, sha256 } = require('./lib/crypto');
+const { randomUUID } = require('node:crypto');
 const { normalizeAccount } = require('./lib/validation');
+const { normalizeSkill } = require('./lib/skills');
 const { partitionFor } = require('./windows');
+const MAX_GROUP_MEMBERS = 12;
 
 const FORMAT = 'musedeck-backup';
 const VERSION = 1;
@@ -32,7 +35,7 @@ function cookieForExport(cookie) {
   };
 }
 
-async function exportBackup({ accounts, settings, password, filePath, appVersion }) {
+async function exportBackup({ accounts, settings, skills = [], groups = [], chatHistory = {}, password, filePath, appVersion }) {
   if (!filePath) throw new Error('未选择保存位置');
   const sessions = {};
   let cookieCount = 0;
@@ -55,6 +58,9 @@ async function exportBackup({ accounts, settings, password, filePath, appVersion
     exportedAt: new Date().toISOString(),
     settings,
     accounts,
+    skills,
+    groups,
+    chatHistory,
     sessions,
   };
   const encrypted = encryptJson(payload, password);
@@ -116,6 +122,7 @@ async function importBackup({ filePath, password }) {
 
   const imported = [];
   const skipped = [];
+  const idMap = {};
   let cookiesRestored = 0;
   let cookiesFailed = 0;
   let firstCookieError = '';
@@ -123,6 +130,7 @@ async function importBackup({ filePath, password }) {
   for (const raw of sourceAccounts) {
     try {
       const account = normalizeAccount({ ...raw, id: '' }, { fallbackName: '导入账号' });
+      if (raw.id) idMap[raw.id] = account.id;
       const sourceCookies = payload.sessions && raw.id ? payload.sessions[raw.id] : null;
       const stats = await restoreCookies(account, sourceCookies && sourceCookies.cookies);
       cookiesRestored += stats.restored;
@@ -137,6 +145,10 @@ async function importBackup({ filePath, password }) {
   if (!imported.length) throw new Error('备份中没有可导入的账号');
   return {
     accounts: imported,
+    skills: Array.isArray(payload.skills) ? payload.skills : [],
+    groups: Array.isArray(payload.groups) ? payload.groups : [],
+    chatHistory: payload.chatHistory && typeof payload.chatHistory === 'object' ? payload.chatHistory : {},
+    idMap,
     skipped,
     cookiesRestored,
     cookiesFailed,
@@ -146,4 +158,53 @@ async function importBackup({ filePath, password }) {
   };
 }
 
-module.exports = { exportBackup, importBackup, FORMAT };
+// Pure merge planning for backup import: appends imported skills/groups/
+// accounts with collision-safe ids and remaps every cross-reference
+// (account.skillId, group.memberIds, chat-history keys) to the new ids.
+function mergeBackupData(current, imported) {
+  const skillIdMap = new Map();
+  const skillsToAppend = [];
+  const skillIds = new Set((current.skills || []).map((skill) => skill.id));
+  for (const rawSkill of imported.skills || []) {
+    if (!rawSkill || typeof rawSkill !== 'object') continue;
+    const skill = normalizeSkill(rawSkill);
+    if (!skill.content.trim()) continue;
+    const oldId = typeof rawSkill.id === 'string' ? rawSkill.id : '';
+    if (skillIds.has(skill.id)) skill.id = randomUUID();
+    skillIds.add(skill.id);
+    if (oldId) skillIdMap.set(oldId, skill.id);
+    skillsToAppend.push(skill);
+  }
+  const accountIdMap = imported.idMap || {};
+  const accountsToAppend = (imported.accounts || []).map((account) => ({
+    ...account,
+    skillId: skillIdMap.get(account.skillId) || '',
+  }));
+  const groupIdMap = new Map();
+  const groupsToAppend = [];
+  const groupIds = new Set((current.groups || []).map((group) => group.id));
+  for (const rawGroup of imported.groups || []) {
+    if (!rawGroup || typeof rawGroup !== 'object') continue;
+    const memberIds = [...new Set((Array.isArray(rawGroup.memberIds) ? rawGroup.memberIds : [])
+      .map((id) => accountIdMap[id]).filter(Boolean))].slice(0, MAX_GROUP_MEMBERS);
+    if (memberIds.length < 2) continue;
+    const group = {
+      id: typeof rawGroup.id === 'string' && rawGroup.id && !groupIds.has(rawGroup.id) ? rawGroup.id : randomUUID(),
+      name: String(rawGroup.name || '群聊').trim().slice(0, 40) || '群聊',
+      memberIds,
+      createdAt: typeof rawGroup.createdAt === 'string' && rawGroup.createdAt ? rawGroup.createdAt : new Date().toISOString(),
+    };
+    groupIds.add(group.id);
+    if (rawGroup.id) groupIdMap.set(rawGroup.id, group.id);
+    groupsToAppend.push(group);
+  }
+  return {
+    skillsToAppend,
+    accountsToAppend,
+    groupsToAppend,
+    accountIdMap,
+    groupIdMap: Object.fromEntries(groupIdMap),
+  };
+}
+
+module.exports = { exportBackup, importBackup, mergeBackupData, FORMAT };

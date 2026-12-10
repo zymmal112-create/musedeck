@@ -2282,7 +2282,10 @@ async function sendChatMessage() {
   if (!isSingle && targets.length > 1) {
     // First wave runs in parallel across accounts; hand-offs stay sequential.
     targets.forEach((account) => turnCounts.set(account.id, 1));
-    const wave = await Promise.all(targets.map(async (account) => ({ account, ok: await runTurn(account) })));
+    const wave = await Promise.all(targets.map(async (account, index) => {
+      if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 700));
+      return { account, ok: await runTurn(account) };
+    }));
     if (runId === state.chat.runId && !state.chat.stopped) {
       wave.forEach(({ account, ok }) => { if (ok) enqueueFromReply(account); });
     }
