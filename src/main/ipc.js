@@ -413,6 +413,7 @@ function registerIpc(ctx) {
       transcript: messages,
       round: payload.round,
       rounds: payload.rounds,
+      single: Boolean(payload && payload.single),
     });
     const result = await ctx.group.turn({
       id: account.id,

@@ -843,6 +843,22 @@ async function runSmoke() {
     }))()`, true);
     await win.webContents.executeJavaScript(`document.getElementById('info-close').click()`, true);
     await delay(240);
+    await win.webContents.executeJavaScript(`document.getElementById('nav-accounts').click()`, true);
+    await delay(450);
+    result.accountsPage = await win.webContents.executeJavaScript(`(() => ({
+      bodyClass: document.body.className,
+      acctVisible: Boolean(document.getElementById('acct-list') && document.getElementById('acct-list').offsetParent),
+      chatVisible: Boolean(document.getElementById('conv-list') && document.getElementById('conv-list').offsetParent),
+      footVisible: Boolean(document.querySelector('.list-foot') && document.querySelector('.list-foot').offsetParent),
+    }))()`, true);
+    await win.webContents.executeJavaScript(`document.getElementById('nav-chat').click()`, true);
+    await delay(500);
+    result.chatRestore = await win.webContents.executeJavaScript(`(() => ({
+      bodyClass: document.body.className,
+      title: document.getElementById('chat-room-title') ? document.getElementById('chat-room-title').textContent : '',
+      footVisible: Boolean(document.querySelector('.list-foot') && document.querySelector('.list-foot').offsetParent),
+      members: typeof chatMembers === 'function' ? chatMembers().length : -1,
+    }))()`, true);
   } catch (err) {
     result.consoleErrors.push(`chat pane check failed: ${err.message}`);
   }

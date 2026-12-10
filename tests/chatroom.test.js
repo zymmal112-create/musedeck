@@ -56,6 +56,22 @@ test('群聊提示词包含最新消息，超长记录保留尾部', () => {
   assert.ok(prompt.length <= MAX_TURN_PROMPT);
 });
 
+test('单独会话提示词是一对一上下文且长消息不被截断', () => {
+  const longMessage = '检查点'.repeat(500);
+  const prompt = buildTurnPrompt({
+    mode: 'chat',
+    single: true,
+    member: { name: '主力号' },
+    userMessage: longMessage,
+    transcript: [{ role: 'user', text: '上一轮问题' }],
+  });
+  assert.ok(prompt.includes('一对一'));
+  assert.ok(!prompt.includes('多账号群聊'));
+  assert.ok(prompt.includes('对话记录'));
+  assert.ok(prompt.includes(longMessage));
+  assert.ok(prompt.length <= MAX_TURN_PROMPT);
+});
+
 test('协作流水线使用通用衔接指令，职责由所选技能决定', () => {
   const base = {
     mode: 'collab',

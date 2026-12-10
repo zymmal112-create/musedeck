@@ -4,7 +4,7 @@ const MAX_TURN_PROMPT = 4000;
 const MAX_TRANSCRIPT = 1800;
 const MAX_TOPIC = 800;
 const MAX_ROLE = 1200;
-const MAX_USER_MESSAGE = 800;
+const MAX_USER_MESSAGE = 2000;
 const MAX_MESSAGE_TEXT = 1200;
 const MAX_MEMBERS = 6;
 const MAX_ROUNDS = 5;
@@ -42,6 +42,7 @@ function buildTurnPrompt({
   transcript,
   round = 1,
   rounds = 1,
+  single = false,
 } = {}) {
   const safeMode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
   const name = clamp(member && member.name, 40) || '成员';
@@ -62,14 +63,18 @@ function buildTurnPrompt({
         `当前轮次：第 ${roundNow} / ${roundTotal} 轮`,
         `你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`,
       ].join('\n')
-      : `你正在参加一个多账号群聊。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`;
+      : single
+        ? `你正在和用户一对一聊天。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`
+        : `你正在参加一个多账号群聊。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`;
   const instruction = safeMode === 'collab'
     ? '请阅读前面成员已完成的内容，认真衔接并推进任务：不要重复已有部分，缺口处补上自己的判断，按你的技能职责完成本次内容，控制在 400 字以内。'
     : safeMode === 'roundtable'
       ? (roundNow <= 1
         ? '请直接给出你的观点，控制在 300 字以内，不要复述议题。'
         : '请阅读已有讨论，回应至少一位其他成员的观点，补充新的信息，不要重复别人说过的话。')
-      : '请阅读群聊记录，针对最新一条消息给出你的回答，控制在 400 字以内。';
+      : single
+        ? '请阅读对话记录，针对最新一条消息给出你的回答，控制在 400 字以内。'
+        : '请阅读群聊记录，针对最新一条消息给出你的回答，控制在 400 字以内。';
   const latest = safeMode === 'chat' ? clamp(userMessage, MAX_USER_MESSAGE) : '';
   const fixed = [roleText, header, latest, instruction].filter(Boolean).join('\n\n').length;
   const budget = Math.max(200, MAX_TURN_PROMPT - fixed - 8);
@@ -77,7 +82,7 @@ function buildTurnPrompt({
   const parts = [
     roleText,
     header,
-    transcriptText ? `已有讨论：\n${transcriptText}` : '',
+    transcriptText ? `${single && safeMode === 'chat' ? '对话记录' : '已有讨论'}：\n${transcriptText}` : '',
     latest ? `最新消息：\n${latest}` : '',
     instruction,
   ].filter(Boolean);

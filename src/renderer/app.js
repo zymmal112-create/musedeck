@@ -50,9 +50,6 @@ const state = {
   updateDismissed: '',
   workspace: null,
   quotaBusy: {},
-  groupBusy: false,
-  groupResults: null,
-  groupProgress: {},
   skillEditingId: null,
   skillBusy: false,
   skillQuery: '',
@@ -60,15 +57,14 @@ const state = {
   networkBusy: false,
   networkMatchBusy: false,
   activeConv: null,
+  lastChatConv: null,
   uiPage: 'accounts',
   groupMessages: {},
-  singleStarted: {},
   detailId: null,
   picker: null,
   chat: {
     groupId: null,
     singleId: null,
-    members: new Set(),
     started: false,
     busy: false,
     stopped: false,
@@ -76,7 +72,6 @@ const state = {
     messages: [],
     topic: '',
     rounds: 2,
-    membersSeeded: false,
     runId: 0,
   },
 };
@@ -595,7 +590,7 @@ function renderConvList() {
   }
   els.acctList.replaceChildren(...(acctRows.length
     ? acctRows
-    : [el('div', { class: 'list-empty' }, state.data.accounts.length ? '没有匹配的账号。' : '还没有账号，点下方「添加账号」。')]));
+    : [el('div', { class: 'list-empty' }, state.data.accounts.length ? '没有匹配的账号。' : '还没有账号，点右上角「+」添加账号。')]));
 
   const chatRows = [];
   for (const group of groups) {
@@ -631,7 +626,7 @@ function renderConvList() {
   }
   els.convList.replaceChildren(...(chatRows.length
     ? chatRows
-    : [el('div', { class: 'list-empty' }, '还没有聊天。点「+」新建群聊，或在账号块里点「单独聊天」。')]));
+    : [el('div', { class: 'list-empty' }, query ? '没有匹配的聊天。' : '还没有聊天。点右上角「+」新建群聊。')]));
 }
 
 function setUiPage(page) {
@@ -691,9 +686,14 @@ function selectAccountConv(id) {
   if (block) block.scrollIntoView({ block: 'center' });
 }
 
-function selectGroupConv(id) {
-  const group = ((state.data && state.data.groups) || []).find((entry) => entry.id === id);
+async function selectGroupConv(id) {
+  let group = ((state.data && state.data.groups) || []).find((entry) => entry.id === id);
   if (!group) return;
+  if (state.workspace && state.workspace.activeId) {
+    await backToDashboard();
+    group = ((state.data && state.data.groups) || []).find((entry) => entry.id === id);
+    if (!group) return;
+  }
   saveCurrentConvMessages();
   state.chat.runId += 1;
   state.chat.busy = false;
@@ -704,6 +704,7 @@ function selectGroupConv(id) {
   state.chat.messages = state.groupMessages[`g:${id}`] || [];
   state.chat.started = state.chat.messages.length > 0;
   state.activeConv = { kind: 'group', id };
+  state.lastChatConv = { kind: 'group', id };
   showPane('group');
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
@@ -717,13 +718,14 @@ function selectGroupConv(id) {
 }
 
 async function selectSingleConv(id) {
-  const account = state.data.accounts.find((entry) => entry.id === id);
+  let account = state.data.accounts.find((entry) => entry.id === id);
   if (!account) return;
   if (state.workspace && state.workspace.activeId) {
     await backToDashboard();
+    account = state.data.accounts.find((entry) => entry.id === id);
+    if (!account) return;
   }
   saveCurrentConvMessages();
-  state.singleStarted[id] = true;
   if (state.chat.singleId === id && state.activeConv && state.activeConv.kind === 'single') {
     showPane('single');
     setUiPage('chats');
@@ -739,6 +741,7 @@ async function selectSingleConv(id) {
   state.chat.messages = state.groupMessages[`s:${id}`] || [];
   state.chat.started = state.chat.messages.length > 0;
   state.activeConv = { kind: 'single', id };
+  state.lastChatConv = { kind: 'single', id };
   showPane('single');
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
@@ -830,7 +833,7 @@ function renderAccountBlocks() {
   const accounts = filteredAccounts();
   els.acctBlocks.replaceChildren(...(accounts.length
     ? accounts.map((account) => accountBlock(account))
-    : [el('div', { class: 'list-empty' }, state.data.accounts.length ? '没有匹配的账号。' : '还没有账号，点下方「添加账号」。')]));
+    : [el('div', { class: 'list-empty' }, state.data.accounts.length ? '没有匹配的账号。' : '还没有账号，点右上角「+」添加账号。')]));
   if (els.acctHeadSub) {
     const running = Object.values(state.data.runtime || {}).filter((entry) => entry.state !== 'sleeping').length;
     els.acctHeadSub.textContent = `${state.data.accounts.length} 个账号 · ${running} 运行中`;
@@ -1655,6 +1658,9 @@ async function deleteCurrentGroup() {
     okText: '删除群聊',
   });
   if (!ok) return;
+  state.chat.runId += 1;
+  state.chat.busy = false;
+  state.chat.stopped = false;
   try {
     await api.deleteChatGroup(group.id);
     delete state.groupMessages[`g:${group.id}`];
@@ -1681,6 +1687,16 @@ function setChatStatus(text) {
   els.chatStatus.textContent = state.chat.status;
 }
 
+function handleGroupProgress(payload) {
+  if (!payload || !state.chat.busy) return;
+  const name = payload.name || '成员';
+  if (payload.phase === 'streaming' && payload.chars) {
+    setChatStatus(`「${name}」正在回复… ${payload.chars} 字`);
+  } else if (payload.phase === 'sent') {
+    setChatStatus(`「${name}」正在回复…`);
+  }
+}
+
 function renderChatRoom() {
   const chat = state.chat;
   els.chatStart.disabled = chat.busy;
@@ -1693,6 +1709,8 @@ function renderChatRoom() {
   els.chatInput.disabled = chat.busy;
   els.chatCopy.disabled = !chat.messages.some((message) => message.role === 'user' || message.role === 'member');
   els.chatClear.disabled = chat.busy;
+  els.chatClearInfo.disabled = chat.busy;
+  els.chatGroupDelete.disabled = chat.busy;
   els.chatRoomTitle.textContent = chat.topic || (state.chat.singleId ? '单独会话' : '群聊');
   els.chatStatus.textContent = chat.status || '';
   updateChatCost();
@@ -1750,6 +1768,7 @@ async function chatTurnFor(runId, account, options) {
     response = await api.chatTurn({
       id: account.id,
       mode: options.mode,
+      single: Boolean(state.chat.singleId),
       topic: state.chat.topic,
       userMessage: options.userMessage || '',
       messages,
@@ -1894,6 +1913,7 @@ function stopChat() {
 }
 
 function clearChat() {
+  if (state.chat.busy) return;
   state.chat.runId += 1;
   state.chat.messages = [];
   state.chat.started = false;
@@ -1962,6 +1982,10 @@ async function removeAccount(account) {
   if (!ok) return;
   try {
     await api.deleteAccount(account.id);
+    delete state.groupMessages[`s:${account.id}`];
+    if (state.lastChatConv && state.lastChatConv.kind === 'single' && state.lastChatConv.id === account.id) {
+      state.lastChatConv = null;
+    }
     toast('success', `已删除 ${account.name}`);
     setStatus('账号已删除');
   } catch (err) {
@@ -2465,12 +2489,22 @@ function bindEvents() {
   $('#nav-skills').addEventListener('click', openSkillModal);
   $('#nav-network').addEventListener('click', openNetworkModal);
   $('#nav-chat').addEventListener('click', () => {
-    const groups = (state.data && state.data.groups) || [];
-    if (groups.length) selectGroupConv(groups[0].id);
+    if (!state.data) return;
+    const inChats = state.uiPage === 'chats' && state.activeConv
+      && (state.activeConv.kind === 'group' || state.activeConv.kind === 'single');
+    if (inChats && !(state.workspace && state.workspace.activeId)) return;
+    const groups = state.data.groups || [];
+    const last = state.lastChatConv;
+    if (last && last.kind === 'group' && groups.some((group) => group.id === last.id)) {
+      selectGroupConv(last.id);
+    } else if (last && last.kind === 'single' && state.data.accounts.some((account) => account.id === last.id)) {
+      selectSingleConv(last.id);
+    } else if (groups.length) selectGroupConv(groups[0].id);
     else if (state.data.accounts.length) selectSingleConv(state.data.accounts[0].id);
     else openMemberPicker('create');
   });
   $('#nav-accounts').addEventListener('click', async () => {
+    if (!state.data) return;
     if (state.workspace && state.workspace.activeId) {
       await backToDashboard();
     }
@@ -2478,6 +2512,10 @@ function bindEvents() {
       ? state.activeConv.id
       : (state.data.accounts[0] || {}).id;
     if (targetId) selectAccountConv(targetId);
+    else {
+      showPane('empty');
+      setUiPage('accounts');
+    }
   });
   $('#btn-new-group').addEventListener('click', () => {
     if (state.uiPage === 'chats') openMemberPicker('create');

@@ -225,6 +225,7 @@ body {
 #chat-section { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 body.page-chats #acct-section { display: none; }
 body.page-accounts #chat-section { display: none; }
+body.page-chats .list-foot { display: none; }
 .conv-row {
   display: flex;
   align-items: center;

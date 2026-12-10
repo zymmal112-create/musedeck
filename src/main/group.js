@@ -333,6 +333,23 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
   }
 
+  // Serialize composer-driving operations per account. The renderer normally
+  // sends sequentially, but switching/clearing a conversation mid-turn resets
+  // its busy flag while the backend turn is still running on the same page;
+  // without this queue a second send would interleave typing and reply
+  // collection on the same webContents.
+  const accountQueues = new Map();
+  function enqueueAccountTask(id, task) {
+    const previous = accountQueues.get(id) || Promise.resolve();
+    const run = previous.catch(() => {}).then(task);
+    accountQueues.set(id, run);
+    const cleanup = () => {
+      if (accountQueues.get(id) === run) accountQueues.delete(id);
+    };
+    run.then(cleanup, cleanup);
+    return run;
+  }
+
   async function waitForComposer(id, { timeoutMs = COMPOSER_TIMEOUT_MS } = {}) {
     const started = Date.now();
     while (Date.now() - started < timeoutMs) {
@@ -557,6 +574,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
   }
 
   async function send({ id, prompt } = {}) {
+    return enqueueAccountTask(id, async () => {
     const { account, error } = await prepareAccount(id);
     if (error) return { id, name: account.name, ok: false, error };
     const cleanPrompt = clampPrompt(prompt);
@@ -578,15 +596,18 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
     progress({ phase: 'sent', id, name: account.name });
     return { id, name: account.name, ok: true, clicked: Boolean(sent.clicked) };
+    });
   }
 
   async function turn({ id, prompt, timeoutMs } = {}) {
-    const { account, error } = await prepareAccount(id);
-    if (error) return { id, name: account.name, ok: false, error };
-    const cleanPrompt = clampPrompt(prompt);
-    if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
-    const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-    return runMember(account, cleanPrompt, wait);
+    return enqueueAccountTask(id, async () => {
+      const { account, error } = await prepareAccount(id);
+      if (error) return { id, name: account.name, ok: false, error };
+      const cleanPrompt = clampPrompt(prompt);
+      if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
+      const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+      return runMember(account, cleanPrompt, wait);
+    });
   }
 
   return { send, turn };
