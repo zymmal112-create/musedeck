@@ -16,6 +16,11 @@ smoke.json
 # logs and local data
 *.log
 MuseDeckData/
+state.json
+state.json.bak*
+chat-history.json
+chat-history.json.bak*
+*.bak-*
 
 # editor / OS
 .vscode/
