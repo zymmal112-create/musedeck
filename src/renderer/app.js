@@ -1864,6 +1864,18 @@ async function applyAllMatches() {
 
 /* ---------------- chat ---------------- */
 
+function hasAtAllMention(text) {
+  const source = String(text || '');
+  const isWordChar = (ch) => /[\u4e00-\u9fa5A-Za-z0-9_]/.test(ch || '');
+  for (let i = 0; i < source.length; i += 1) {
+    if (source[i] !== '@') continue;
+    if (i > 0 && isWordChar(source[i - 1])) continue;
+    const rest = source.slice(i + 1);
+    if (rest.startsWith('所有人') || rest.startsWith('全员')) return true;
+  }
+  return false;
+}
+
 function findMentionedMembers(text, members) {
   const source = String(text || '');
   const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
@@ -1872,15 +1884,13 @@ function findMentionedMembers(text, members) {
   let i = 0;
   while (i < source.length) {
     if (source[i] !== '@') { i += 1; continue; }
-    // Require a boundary before @ and right after the name, so ordinary
-    // words that merely start with a member name (or contain @) do not
-    // count as mentions.
+    // Require a boundary before @ only. No boundary is required after the
+    // name, so natural Chinese input like "@安安帮我看看" still counts;
+    // longest-name matching resolves prefix ambiguities.
     if (i > 0 && isWordChar(source[i - 1])) { i += 1; continue; }
     const rest = source.slice(i + 1);
     const hit = sorted.find((member) => member.name && rest.startsWith(member.name));
     if (hit) {
-      const after = source[i + 1 + hit.name.length] || '';
-      if (after && isWordChar(after)) { i += 1; continue; }
       if (!found.includes(hit)) found.push(hit);
       i += 1 + hit.name.length;
     } else {
@@ -2116,6 +2126,10 @@ function updateChatComposerHint() {
   }
   hint.hidden = false;
   const members = chatMembers();
+  if (hasAtAllMention(els.chatInput.value)) {
+    hint.textContent = `将由全体成员（${members.length} 人）回答`;
+    return;
+  }
   const targets = findMentionedMembers(els.chatInput.value, members);
   if (targets.length) {
     hint.textContent = `将由 ${targets.map((member) => member.name).join('、')} 向你汇报`;
@@ -2402,7 +2416,7 @@ async function sendChatMessage() {
   // turns per member, 6 handoffs). Full-group discussion is auto-discuss.
   let targets = members;
   if (!isSingle) {
-    targets = findMentionedMembers(prompt, members);
+    targets = hasAtAllMention(prompt) ? [...members] : findMentionedMembers(prompt, members);
     if (!targets.length && state.data.settings.smartAssign) {
       const picked = pickSmartMember(prompt, members);
       if (picked) targets = [picked];
@@ -2980,6 +2994,13 @@ async function deleteAgent(agent) {
   try {
     await api.deleteAgent(agent.id);
     delete state.groupMessages[`s:${agent.id}`];
+    if (state.chat.singleId === agent.id) {
+      state.chat.singleId = null;
+      state.chat.groupId = null;
+      state.chat.messages = [];
+      state.chat.topic = '';
+      state.activeConv = null;
+    }
     persistChatHistorySoon();
     if (state.agentEditingId === agent.id) fillAgentForm(null);
     await refresh();
@@ -3277,6 +3298,14 @@ function bindEvents() {
   els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
   els.chatClearInfo.addEventListener('click', clearChat);
   els.agentSave.addEventListener('click', saveAgent);
+  [els.agentName, els.agentBase, els.agentModel, els.agentKey].forEach((input) => {
+    input?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        saveAgent();
+      }
+    });
+  });
   $('#btn-agent-models')?.addEventListener('click', fetchAgentModels);
   $$('#agent-presets [data-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {

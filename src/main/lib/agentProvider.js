@@ -16,11 +16,31 @@ function friendlyError(err) {
   return message;
 }
 
-function statusError(label, status) {
-  if (status === 401 || status === 403) return new Error(`${label}返回 ${status}（密钥无效或无权限）`);
-  if (status === 429) return new Error(`${label}限流（429），请稍后重试或检查额度与密钥`);
-  if (status === 404) return new Error(`${label}返回 404（地址或模型名不对）`);
-  return new Error(`${label}返回 ${status}`);
+function statusError(label, status, detail = '') {
+  const suffix = detail ? `：${detail}` : '';
+  if (status === 401 || status === 403) return new Error(`${label}返回 ${status}（密钥无效或无权限）${suffix}`);
+  if (status === 429) return new Error(`${label}限流（429），请稍后重试或检查额度与密钥${suffix}`);
+  if (status === 404) return new Error(`${label}返回 404（地址或模型名不对）${suffix}`);
+  return new Error(`${label}返回 ${status}${suffix}`);
+}
+
+async function throwForStatus(label, res) {
+  let detail = '';
+  try {
+    const raw = await res.text();
+    if (raw) {
+      try {
+        const data = JSON.parse(raw);
+        const message = data && data.error && data.error.message || data && data.message || data && data.detail || '';
+        detail = String(message || raw).replace(/\s+/g, ' ').trim().slice(0, 180);
+      } catch {
+        detail = raw.replace(/\s+/g, ' ').trim().slice(0, 180);
+      }
+    }
+  } catch {
+    // ignore body read failures
+  }
+  throw statusError(label, res.status, detail);
 }
 
 function openAiEndpoint(baseUrl) {
@@ -51,7 +71,7 @@ async function executeOpenAi(agent, messages, timeoutMs) {
     body: JSON.stringify({ model: agent.model, messages, stream: false }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw statusError('接口', res.status);
+  if (!res.ok) await throwForStatus('接口', res);
   const text = extractOpenAiText(await res.json().catch(() => null));
   if (!text) throw new Error('接口没有返回内容');
   return text;
@@ -67,7 +87,7 @@ async function executeOpencode(agent, bundledPrompt, timeoutMs) {
     body: JSON.stringify({ title: 'MuseDeck' }),
     signal: AbortSignal.timeout(15000),
   });
-  if (!createRes.ok) throw statusError('OpenCode 创建会话', createRes.status);
+  if (!createRes.ok) await throwForStatus('OpenCode 创建会话', createRes);
   const session = await createRes.json().catch(() => null);
   const sessionId = session && session.id;
   if (!sessionId) throw new Error('OpenCode 没有返回会话编号');
@@ -77,7 +97,7 @@ async function executeOpencode(agent, bundledPrompt, timeoutMs) {
     body: JSON.stringify({ parts: [{ type: 'text', text: bundledPrompt }] }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw statusError('OpenCode', res.status);
+  if (!res.ok) await throwForStatus('OpenCode', res);
   const data = await res.json().catch(() => null);
   const parts = data && Array.isArray(data.parts) ? data.parts : [];
   const text = parts
@@ -98,7 +118,7 @@ async function executeWebhook(agent, payload, timeoutMs) {
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw statusError('Webhook', res.status);
+  if (!res.ok) await throwForStatus('Webhook', res);
   const rawText = await res.text();
   try {
     const data = JSON.parse(rawText);
@@ -172,6 +192,7 @@ async function executeAgentTurn({
 module.exports = {
   executeAgentTurn,
   statusError,
+  throwForStatus,
   openAiEndpoint,
   extractOpenAiText,
   friendlyError,

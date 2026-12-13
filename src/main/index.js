@@ -940,6 +940,8 @@ async function runSmoke() {
       groupRows: document.querySelectorAll('#conv-list .group-ava').length,
       members: typeof chatMembers === 'function' ? chatMembers().length : -1,
       mentionTest: typeof findMentionedMembers === 'function' ? findMentionedMembers('@主力号 hello @测速小号 hi @不存在', chatMembers()).map((a) => a.name).join(',') : '',
+      mentionNoSpace: typeof findMentionedMembers === 'function' ? findMentionedMembers('@主力号帮我看看', chatMembers()).map((a) => a.name).join(',') : '',
+      atAllTest: typeof hasAtAllMention === 'function' ? hasAtAllMention('@所有人 看一下') : null,
       sub: document.getElementById('chat-room-sub') ? document.getElementById('chat-room-sub').textContent : '',
       smartFn: typeof pickSmartMember === 'function',
       minutesBtn: Boolean(document.getElementById('btn-chat-minutes')),
