@@ -77,36 +77,127 @@ async function executeOpenAi(agent, messages, timeoutMs) {
   return text;
 }
 
+function opencodeApiBase(baseUrl) {
+  const base = trimSlash(baseUrl || 'http://127.0.0.1:4096');
+  if (base.endsWith('/api/session')) return base.slice(0, -'/session'.length);
+  if (base.endsWith('/api')) return base;
+  return `${base}/api`;
+}
+
+function extractAssistantText(items) {
+  const list = Array.isArray(items) ? items.filter((item) => item && item.type === 'assistant') : [];
+  if (!list.length) return '';
+  const latest = list.reduce((best, item) => {
+    const t = Number(item.time && item.time.created) || 0;
+    const bt = Number(best.time && best.time.created) || 0;
+    return t >= bt ? item : best;
+  }, list[0]);
+  const parts = Array.isArray(latest.content) ? latest.content : [];
+  return parts
+    .map((part) => {
+      if (!part) return '';
+      if (typeof part === 'string') return part;
+      if (part.type === 'text' && typeof part.text === 'string') return part.text;
+      return '';
+    })
+    .join('')
+    .trim();
+}
+
 async function executeOpencode(agent, bundledPrompt, timeoutMs) {
   const base = trimSlash(agent.baseUrl || 'http://127.0.0.1:4096');
   const headers = { 'Content-Type': 'application/json' };
-  if (agent.apiKey) headers.Authorization = `Bearer ${agent.apiKey}`;
-  const createRes = await fetch(`${base}/session`, {
+  if (agent.apiKey) {
+    headers.Authorization = `Basic ${Buffer.from(`opencode:${agent.apiKey}`).toString('base64')}`;
+  }
+  const apiBase = opencodeApiBase(base);
+  const createRes = await fetch(`${apiBase}/session`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ title: 'MuseDeck' }),
     signal: AbortSignal.timeout(15000),
   });
+  if (createRes.status === 404 || createRes.status === 405) {
+    // Legacy v1 server: POST /session then synchronous /session/:id/message.
+    const legacyCreate = await fetch(`${base}/session`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: 'MuseDeck' }),
+      signal: AbortSignal.timeout(15000),
+    }).catch((err) => { throw err; });
+    if (!legacyCreate.ok) await throwForStatus('OpenCode 创建会话', legacyCreate);
+    const legacySession = await legacyCreate.json().catch(() => null);
+    const legacyId = legacySession && (legacySession.id || (legacySession.data && legacySession.data.id));
+    if (!legacyId) throw new Error('OpenCode 没有返回会话编号');
+    const legacyRes = await fetch(`${base}/session/${legacyId}/message`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ parts: [{ type: 'text', text: bundledPrompt }] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!legacyRes.ok) await throwForStatus('OpenCode', legacyRes);
+    const legacyData = await legacyRes.json().catch(() => null);
+    const payload = legacyData && legacyData.data ? legacyData.data : legacyData;
+    const parts = payload && Array.isArray(payload.parts) ? payload.parts : [];
+    const text = parts
+      .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text)
+      .join('\n')
+      .trim();
+    if (!text) throw new Error('OpenCode 没有返回文本内容');
+    return text;
+  }
   if (!createRes.ok) await throwForStatus('OpenCode 创建会话', createRes);
-  const session = await createRes.json().catch(() => null);
+  const sessionBody = await createRes.json().catch(() => null);
+  const session = sessionBody && sessionBody.data ? sessionBody.data : sessionBody;
   const sessionId = session && session.id;
   if (!sessionId) throw new Error('OpenCode 没有返回会话编号');
-  const res = await fetch(`${base}/session/${sessionId}/message`, {
+  const promptRes = await fetch(`${apiBase}/session/${sessionId}/prompt`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ parts: [{ type: 'text', text: bundledPrompt }] }),
-    signal: AbortSignal.timeout(timeoutMs),
+    body: JSON.stringify({ text: bundledPrompt }),
+    signal: AbortSignal.timeout(30000),
   });
-  if (!res.ok) await throwForStatus('OpenCode', res);
-  const data = await res.json().catch(() => null);
-  const parts = data && Array.isArray(data.parts) ? data.parts : [];
-  const text = parts
-    .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
-    .map((part) => part.text)
-    .join('\n')
-    .trim();
-  if (!text) throw new Error('OpenCode 没有返回文本内容');
-  return text;
+  if (!promptRes.ok) await throwForStatus('OpenCode', promptRes);
+  // v2 prompt is async enqueue; poll the message list until the assistant
+  // turn finishes (finish marker present) or the deadline passes.
+  const deadline = Date.now() + timeoutMs;
+  let rememberedError = '';
+  while (Date.now() < deadline) {
+    let listBody = null;
+    try {
+      const listRes = await fetch(`${apiBase}/session/${sessionId}/message`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (listRes.ok) listBody = await listRes.json().catch(() => null);
+    } catch {
+      // transient poll failures: keep waiting until deadline
+    }
+    const items = listBody && Array.isArray(listBody.data) ? listBody.data : [];
+    const assistants = items.filter((item) => item && item.type === 'assistant');
+    if (assistants.length) {
+      const latest = assistants.reduce((best, item) => {
+        const t = Number(item.time && item.time.created) || 0;
+        const bt = Number(best.time && best.time.created) || 0;
+        return t >= bt ? item : best;
+      }, assistants[0]);
+      if (latest.error) {
+        const message = latest.error.message || latest.error.type || 'OpenCode 执行失败';
+        throw new Error(String(message).slice(0, 300));
+      }
+      if (latest.finish != null) {
+        const text = extractAssistantText(items);
+        if (!text) throw new Error('OpenCode 没有返回文本内容');
+        return text;
+      }
+    }
+    const idleError = items.find((item) => item && item.type === 'idle' && item.error);
+    if (idleError && idleError.error && idleError.error.message) rememberedError = String(idleError.error.message);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  if (rememberedError) throw new Error(rememberedError.slice(0, 300));
+  throw new Error('等待超时，没有收到回复');
 }
 
 async function executeWebhook(agent, payload, timeoutMs) {
@@ -193,6 +284,8 @@ module.exports = {
   executeAgentTurn,
   statusError,
   throwForStatus,
+  opencodeApiBase,
+  extractAssistantText,
   openAiEndpoint,
   extractOpenAiText,
   friendlyError,

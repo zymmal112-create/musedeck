@@ -1183,7 +1183,7 @@ function syncSkillSelects() {
   if (signature === skillSelectSignature) return;
   skillSelectSignature = signature;
   if (!els.accountModal.hidden) {
-    fillSkillSelect(els.accountSkill, { value: els.accountSkill.value || '', placeholder: '不绑定技能' });
+    fillSkillSelect(els.accountSkill, { value: els.accountSkill.value || '', placeholder: '不挂载技能' });
   }
 }
 
@@ -2674,7 +2674,7 @@ function openAccountModal(account = null) {
   els.tags.value = account ? account.tags.join(', ') : '';
   fillSkillSelect(els.accountSkill, {
     value: account ? account.skillId : '',
-    placeholder: '不绑定技能',
+    placeholder: '不挂载技能',
   });
   ensureSelectOption(els.timezone, account ? account.timezone : '');
   ensureSelectOption(els.locale, account ? account.locale : '');
@@ -2888,7 +2888,7 @@ function applyAgentKindUI() {
   const hint = $('#agent-kind-hint');
   if (hint) {
     hint.textContent = kind === 'opencode'
-      ? '先在本机项目目录运行 opencode serve，这里填它的地址（默认 http://127.0.0.1:4096）。'
+      ? '先在本机项目目录运行 opencode serve，这里填它的地址（默认 http://127.0.0.1:4096），密钥填启动时打印的 server password。'
       : kind === 'webhook'
         ? '填完整的 POST 地址，请求体含 prompt/messages/skill，返回 JSON 的 text（或 content/reply/output）字段即可。'
         : '填接口根地址即可（自动补 /chat/completions），也可以直接粘完整链接；填好后点「获取模型列表」选模型。';
@@ -2906,7 +2906,7 @@ function fillAgentForm(agent) {
   els.agentModel.value = agent ? agent.model || '' : '';
   els.agentKey.value = '';
   els.agentKey.placeholder = agent && agent.hasKey ? '已保存密钥，留空不更改' : 'API 密钥（如需要）';
-  fillSkillSelect(els.agentSkill, { value: agent ? agent.skillId || '' : '', placeholder: '不绑定技能' });
+  fillSkillSelect(els.agentSkill, { value: agent ? agent.skillId || '' : '', placeholder: '不挂载技能' });
   const skillField = $('#agent-skill-field');
   if (skillField) skillField.hidden = !agent;
   els.agentSave.textContent = agent ? '保存修改' : '添加 Agent';
@@ -3250,6 +3250,11 @@ function bindEvents() {
     syncWindowMaxIcon();
   });
   $('#win-close')?.addEventListener('click', () => api.windowClose().catch(() => {}));
+  $('.window-titlebar')?.addEventListener('dblclick', async (event) => {
+    if (event.target.closest('.window-controls')) return;
+    await api.windowToggleMaximize().catch(() => {});
+    syncWindowMaxIcon();
+  });
   window.addEventListener('resize', syncWindowMaxIcon);
   window.addEventListener('beforeunload', () => {
     clearTimeout(chatHistoryTimer);
