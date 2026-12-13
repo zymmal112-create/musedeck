@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('musedeck', {
   relayBestQuota: (id) => call('quota:relay', id),
 
   chatTurn: (payload) => call('chat:turn', payload),
+  listAgentModels: (payload) => call('agent:models', payload),
   createAgent: (payload) => call('agent:create', payload),
   updateAgent: (id, payload) => call('agent:update', id, payload),
   deleteAgent: (id) => call('agent:delete', id),

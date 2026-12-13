@@ -51,6 +51,7 @@ const state = {
   quotaBusy: {},
   skillEditingId: null,
   agentEditingId: null,
+  agentKindDraft: 'openai',
   skillBusy: false,
   skillQuery: '',
   skillGroupFilter: '',
@@ -164,7 +165,6 @@ const els = {
   sRestoreOpen: $('#s-restore-open'),
   agentList: $('#agent-list'),
   agentName: $('#agent-name'),
-  agentKind: $('#agent-kind'),
   agentBase: $('#agent-base'),
   agentModel: $('#agent-model'),
   agentKey: $('#agent-key'),
@@ -2820,17 +2820,73 @@ async function testProxy() {
 
 /* ---------------- settings ---------------- */
 
+function deriveAgentName(baseUrl, model, kind) {
+  const host = (() => {
+    try { return new URL(String(baseUrl || '')).hostname.toLowerCase(); } catch { return ''; }
+  })();
+  if (kind === 'opencode' || host.includes('opencode')) return 'OpenCode 本地';
+  if (host.includes('deepseek')) return 'DeepSeek';
+  if (host.includes('dashscope') || host.includes('qwen')) return '通义千问';
+  if (host.includes('openai')) return 'OpenAI';
+  if (host.includes('moonshot') || host.includes('kimi')) return 'Kimi';
+  if (host === '127.0.0.1' || host === 'localhost') return model ? `本地 ${model}` : '本地模型';
+  if (host) {
+    const label = host.split('.')[0] || host;
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  return model || 'Agent';
+}
+
+function applyAgentKindUI() {
+  const kind = state.agentKindDraft || 'openai';
+  const modelField = $('#agent-model-field');
+  if (modelField) modelField.hidden = kind !== 'openai';
+  const hint = $('#agent-kind-hint');
+  if (hint) {
+    hint.textContent = kind === 'opencode'
+      ? '先在本机项目目录运行 opencode serve，这里填它的地址（默认 http://127.0.0.1:4096）。'
+      : kind === 'webhook'
+        ? '填完整的 POST 地址，请求体含 prompt/messages/skill，返回 JSON 的 text（或 content/reply/output）字段即可。'
+        : '填接口根地址即可（自动补 /chat/completions），也可以直接粘完整链接；填好后点「获取模型列表」选模型。';
+  }
+  $$('#agent-presets [data-preset]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.kind === kind);
+  });
+}
+
 function fillAgentForm(agent) {
   state.agentEditingId = agent ? agent.id : null;
+  state.agentKindDraft = agent ? agent.kind : 'openai';
   els.agentName.value = agent ? agent.name : '';
-  els.agentKind.value = agent ? agent.kind : 'openai';
   els.agentBase.value = agent ? agent.baseUrl || '' : '';
   els.agentModel.value = agent ? agent.model || '' : '';
   els.agentKey.value = '';
   els.agentKey.placeholder = agent && agent.hasKey ? '已保存密钥，留空不更改' : 'API 密钥（如需要）';
   fillSkillSelect(els.agentSkill, { value: agent ? agent.skillId || '' : '', placeholder: '不绑定技能' });
+  const skillField = $('#agent-skill-field');
+  if (skillField) skillField.hidden = !agent;
   els.agentSave.textContent = agent ? '保存修改' : '添加 Agent';
   els.agentCancel.hidden = !agent;
+  applyAgentKindUI();
+}
+
+async function fetchAgentModels() {
+  const baseUrl = els.agentBase.value.trim();
+  if (!baseUrl) { toast('error', '请先填写接口地址'); els.agentBase.focus(); return; }
+  const btn = $('#btn-agent-models');
+  if (btn) btn.disabled = true;
+  try {
+    const result = await api.listAgentModels({ baseUrl, apiKey: els.agentKey.value || undefined });
+    const models = (result && result.models) || [];
+    const list = $('#agent-model-list');
+    if (list) list.replaceChildren(...models.map((id) => el('option', { value: id })));
+    if (!els.agentModel.value && models.length) els.agentModel.value = models[0];
+    toast('success', `已拉取 ${models.length} 个模型，点模型框即可选择`);
+  } catch (err) {
+    toast('error', err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderAgentList() {
@@ -2858,13 +2914,12 @@ function renderAgentList() {
 }
 
 async function saveAgent() {
-  const name = els.agentName.value.trim();
   const baseUrl = els.agentBase.value.trim();
-  const kind = els.agentKind.value;
+  const kind = state.agentKindDraft || 'openai';
   const model = els.agentModel.value.trim();
-  if (!name) { toast('error', '请填写 Agent 名称'); els.agentName.focus(); return; }
-  if (!baseUrl) { toast('error', '请填写连接地址'); els.agentBase.focus(); return; }
-  if (kind === 'openai' && !model) { toast('error', 'OpenAI 兼容接口请填写模型名'); els.agentModel.focus(); return; }
+  if (!baseUrl) { toast('error', '请填写接口地址'); els.agentBase.focus(); return; }
+  if (kind === 'openai' && !model) { toast('error', '请选择模型：点「获取模型列表」拉取后选择，或手填模型名'); els.agentModel.focus(); return; }
+  const name = els.agentName.value.trim() || deriveAgentName(baseUrl, model, kind);
   const payload = { name, kind, baseUrl, model, skillId: els.agentSkill.value || '' };
   if (els.agentKey.value) payload.apiKey = els.agentKey.value;
   const wasEditing = Boolean(state.agentEditingId);
@@ -3192,6 +3247,18 @@ function bindEvents() {
   els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
   els.chatClearInfo.addEventListener('click', clearChat);
   els.agentSave.addEventListener('click', saveAgent);
+  $('#btn-agent-models')?.addEventListener('click', fetchAgentModels);
+  $$('#agent-presets [data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.agentKindDraft = btn.dataset.kind || 'openai';
+      if (!state.agentEditingId) {
+        if (btn.dataset.base) els.agentBase.value = btn.dataset.base;
+        if (btn.dataset.model) els.agentModel.value = btn.dataset.model;
+        if (!els.agentName.value.trim()) els.agentName.value = deriveAgentName(els.agentBase.value, els.agentModel.value, state.agentKindDraft);
+      }
+      applyAgentKindUI();
+    });
+  });
   els.agentCancel.addEventListener('click', () => fillAgentForm(null));
   els.chatMinutes.addEventListener('click', saveDiscussionMinutes);
   els.chatGroupDelete.addEventListener('click', deleteCurrentGroup);

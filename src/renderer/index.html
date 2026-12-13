@@ -563,29 +563,25 @@
             </div>
           </div>
           <div id="agent-list" class="agent-list"></div>
-          <div class="grid-2 tight">
-            <div class="field">
-              <label for="agent-name">名称</label>
-              <input id="agent-name" maxlength="40" placeholder="例如：DeepSeek 编程" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="agent-kind">类型</label>
-              <select id="agent-kind">
-                <option value="openai">OpenAI 兼容 API</option>
-                <option value="opencode">OpenCode 本地服务</option>
-                <option value="webhook">Webhook</option>
-              </select>
-            </div>
+          <div class="agent-presets" id="agent-presets">
+            <span class="hint">快速接入：</span>
+            <button type="button" class="btn small ghost" data-preset="deepseek" data-kind="openai" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+            <button type="button" class="btn small ghost" data-preset="opencode-zen" data-kind="openai" data-base="https://opencode.ai/zen/v1">OpenCode 免费接口</button>
+            <button type="button" class="btn small ghost" data-preset="ollama" data-kind="openai" data-base="http://127.0.0.1:11434/v1">本地 Ollama</button>
+            <button type="button" class="btn small ghost" data-preset="opencode-local" data-kind="opencode" data-base="http://127.0.0.1:4096">OpenCode 本地</button>
+            <button type="button" class="btn small ghost" data-preset="webhook" data-kind="webhook">Webhook</button>
           </div>
           <div class="field">
-            <label for="agent-base">连接地址</label>
-            <input id="agent-base" placeholder="https://api.deepseek.com/v1 或 http://127.0.0.1:4096" autocomplete="off" spellcheck="false">
-            <span class="hint">OpenAI 兼容填接口根地址（自动补 /chat/completions）；OpenCode 填本地服务地址；Webhook 填完整 POST 地址。</span>
+            <label for="agent-base">接口地址</label>
+            <input id="agent-base" placeholder="粘贴 API 地址，如 https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
+            <span class="hint" id="agent-kind-hint">填接口根地址即可（自动补 /chat/completions），也可以直接粘完整链接。</span>
           </div>
           <div class="grid-2 tight">
-            <div class="field">
-              <label for="agent-model">模型（OpenAI 兼容必填）</label>
-              <input id="agent-model" maxlength="120" placeholder="例如 deepseek-chat" autocomplete="off" spellcheck="false">
+            <div class="field" id="agent-model-field">
+              <label for="agent-model">模型</label>
+              <input id="agent-model" maxlength="120" list="agent-model-list" placeholder="点「获取模型」自动拉取，或手填" autocomplete="off" spellcheck="false">
+              <datalist id="agent-model-list"></datalist>
+              <button type="button" class="btn small text" id="btn-agent-models">获取模型列表</button>
             </div>
             <div class="field">
               <label for="agent-key">密钥</label>
@@ -593,6 +589,10 @@
             </div>
           </div>
           <div class="field">
+            <label for="agent-name">名称（不填自动命名）</label>
+            <input id="agent-name" maxlength="40" placeholder="例如：DeepSeek 编程" autocomplete="off">
+          </div>
+          <div class="field" id="agent-skill-field" hidden>
             <label for="agent-skill">挂载技能</label>
             <select id="agent-skill"></select>
           </div>

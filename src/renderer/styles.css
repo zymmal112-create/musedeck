@@ -1293,6 +1293,8 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 .agent-row-copy strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row-copy span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-form-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.agent-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.agent-presets .btn.active { border-color: var(--accent); color: var(--accent); }
 .backup-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 9px; }
 .backup-actions .btn { height: 38px; }
 

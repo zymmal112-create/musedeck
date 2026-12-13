@@ -471,6 +471,29 @@ function registerIpc(ctx) {
     return { prompt, result };
   });
 
+  handle('agent:models', async (payload) => {
+    const baseUrl = String((payload && payload.baseUrl) || '').trim().replace(/\/+$/, '');
+    if (!baseUrl) throw new Error('请先填写接口地址');
+    const endpoint = baseUrl.endsWith('/chat/completions')
+      ? `${baseUrl.slice(0, -'/chat/completions'.length)}/models`
+      : `${baseUrl}/models`;
+    const headers = {};
+    const apiKey = String((payload && payload.apiKey) || '').trim();
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    let res;
+    try {
+      res = await fetch(endpoint, { headers, signal: AbortSignal.timeout(15000) });
+    } catch {
+      throw new Error('连接失败（地址不对或服务未启动）');
+    }
+    if (!res.ok) throw new Error(`接口返回 ${res.status}，请检查地址和密钥`);
+    const data = await res.json().catch(() => null);
+    const list = data && Array.isArray(data.data) ? data.data : [];
+    const models = list.map((item) => item && item.id).filter((id) => typeof id === 'string' && id);
+    if (!models.length) throw new Error('接口没有返回可用模型');
+    return { models };
+  });
+
   handle('agent:create', (payload) => {
     if (!Array.isArray(ctx.state.agents)) ctx.state.agents = [];
     if (ctx.state.agents.length >= 32) throw new Error('Agent 数量已达上限');
