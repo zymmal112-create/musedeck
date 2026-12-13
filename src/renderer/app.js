@@ -50,6 +50,7 @@ const state = {
   workspace: null,
   quotaBusy: {},
   skillEditingId: null,
+  agentEditingId: null,
   skillBusy: false,
   skillQuery: '',
   skillGroupFilter: '',
@@ -161,6 +162,15 @@ const els = {
   sFingerprintSpoof: $('#s-fingerprint-spoof'),
   sSmartAssign: $('#s-smart-assign'),
   sRestoreOpen: $('#s-restore-open'),
+  agentList: $('#agent-list'),
+  agentName: $('#agent-name'),
+  agentKind: $('#agent-kind'),
+  agentBase: $('#agent-base'),
+  agentModel: $('#agent-model'),
+  agentKey: $('#agent-key'),
+  agentSkill: $('#agent-skill'),
+  agentSave: $('#btn-agent-save'),
+  agentCancel: $('#btn-agent-cancel'),
   sPoolOn: $('#s-pool-on'),
   sPoolHost: $('#s-pool-host'),
   sPoolPort: $('#s-pool-port'),
@@ -523,7 +533,7 @@ function currentGroup() {
 
 function groupAvaEl(group) {
   const members = (group.memberIds || [])
-    .map((id) => state.data.accounts.find((account) => account.id === id))
+    .map((id) => findMemberById(id))
     .filter(Boolean)
     .slice(0, 4);
   const box = el('div', { class: 'group-ava' });
@@ -667,6 +677,22 @@ function renderConvList() {
     row.addEventListener('click', () => selectSingleConv(account.id));
     chatRows.push(row);
   }
+  for (const agent of (state.data.agents || [])) {
+    if (query && !`${agent.name} ${agentKindLabel(agent.kind)}`.toLowerCase().includes(query)) continue;
+    const preview = lastConvPreview(`s:${agent.id}`);
+    const selected = state.activeConv && state.activeConv.kind === 'single' && state.activeConv.id === agent.id;
+    const sub = preview.text !== '尚未发言' ? preview.text : (skillNameById(agent.skillId) || agentKindLabel(agent.kind));
+    const row = el('div', { class: `conv-row${selected ? ' selected' : ''}` },
+      buildAvatar(agent),
+      el('div', { class: 'meta' },
+        el('div', { class: 'name' }, agent.name),
+        el('div', { class: 'sub' }, sub),
+      ),
+      el('div', { class: 'right' }, el('span', { class: 'time' }, preview.time || '')),
+    );
+    row.addEventListener('click', () => selectSingleConv(agent.id));
+    chatRows.push(row);
+  }
   els.convList.replaceChildren(...(chatRows.length
     ? chatRows
     : [el('div', { class: 'list-empty' }, query ? '没有匹配的聊天。' : '还没有聊天。点右上角「+」新建群聊。')]));
@@ -768,11 +794,11 @@ async function selectGroupConv(id) {
 }
 
 async function selectSingleConv(id) {
-  let account = state.data.accounts.find((entry) => entry.id === id);
+  let account = findMemberById(id);
   if (!account) return;
   if (state.workspace && state.workspace.activeId) {
     await backToDashboard();
-    account = state.data.accounts.find((entry) => entry.id === id);
+    account = findMemberById(id);
     if (!account) return;
   }
   saveCurrentConvMessages();
@@ -796,7 +822,8 @@ async function selectSingleConv(id) {
   showPane('single');
   setUiPage('chats');
   if (els.infoPanel) els.infoPanel.classList.remove('open');
-  els.chatRoomSub.textContent = skillNameById(account.skillId) || '未挂载技能';
+  els.chatRoomSub.textContent = skillNameById(account.skillId)
+    || (account.kind === 'agent' ? agentKindLabel(account.kind) : '未挂载技能');
   els.chatInput.placeholder = `发送给「${account.name}」…`;
   renderChatMessages();
   renderChatRoom();
@@ -904,9 +931,7 @@ function insertMention(name) {
 function renderMemberGrid() {
   const group = currentGroup();
   if (!group || !els.memberGrid) return;
-  const tiles = group.memberIds
-    .map((id) => state.data.accounts.find((account) => account.id === id))
-    .filter(Boolean)
+  const tiles = chatMembers()
     .map((account) => {
       const tile = el('div', { class: 'member-tile', title: `在输入框插入 @${account.name}` },
         buildAvatar(account),
@@ -1887,17 +1912,29 @@ function pickSmartMember(text, members) {
   return bestScore > 0 ? best : null;
 }
 
-function chatMembers() {
+function agentKindLabel(kind) {
+  if (kind === 'opencode') return 'OpenCode';
+  if (kind === 'webhook') return 'Webhook';
+  return 'API Agent';
+}
+
+function findMemberById(id) {
   const accounts = (state.data && state.data.accounts) || [];
+  const account = accounts.find((entry) => entry.id === id);
+  if (account) return { ...account, kind: 'account' };
+  const agents = (state.data && state.data.agents) || [];
+  const agent = agents.find((entry) => entry.id === id);
+  return agent ? { ...agent, kind: 'agent' } : null;
+}
+
+function chatMembers() {
   if (state.chat.singleId) {
-    const account = accounts.find((entry) => entry.id === state.chat.singleId);
-    return account ? [account] : [];
+    const member = findMemberById(state.chat.singleId);
+    return member ? [member] : [];
   }
   const group = currentGroup();
   if (!group) return [];
-  return group.memberIds
-    .map((id) => accounts.find((account) => account.id === id))
-    .filter(Boolean);
+  return group.memberIds.map((id) => findMemberById(id)).filter(Boolean);
 }
 
 function openMemberPicker(mode) {
@@ -1916,9 +1953,13 @@ function openMemberPicker(mode) {
 function renderMemberPickerList() {
   const mode = state.picker && state.picker.mode;
   const group = currentGroup();
+  const allMembers = [
+    ...state.data.accounts.map((account) => ({ ...account, kind: 'account' })),
+    ...((state.data.agents || []).map((agent) => ({ ...agent, kind: 'agent' }))),
+  ];
   const pool = mode === 'add' && group
-    ? state.data.accounts.filter((account) => !group.memberIds.includes(account.id))
-    : state.data.accounts;
+    ? allMembers.filter((member) => !group.memberIds.includes(member.id))
+    : allMembers;
   const updateHint = () => {
     const n = els.memberPickerList.querySelectorAll('input[type=checkbox]:checked').length;
     const base = group ? group.memberIds.length : 0;
@@ -1927,7 +1968,9 @@ function renderMemberPickerList() {
       : `勾选要加入本群的账号（已有 ${base} 人，已选 ${n}，上限 ${MAX_CHAT_MEMBERS} 人）`;
   };
   els.memberPickerList.replaceChildren(...pool.map((account) => {
-    const boundSkill = skillNameById(account.skillId) || '未挂载技能';
+    const boundSkill = account.kind === 'agent'
+      ? `${agentKindLabel(account.kind)} · ${skillNameById(account.skillId) || '未挂载技能'}`
+      : (skillNameById(account.skillId) || '未挂载技能');
     const checkbox = el('input', { type: 'checkbox', value: account.id });
     checkbox.addEventListener('change', updateHint);
     return el('label', { class: 'group-member' },
@@ -2126,7 +2169,7 @@ function renderChatMessages() {
         el('div', { class: 'chat-bubble' }, message.text),
       );
     }
-    const account = state.data.accounts.find((entry) => entry.id === message.id);
+    const account = findMemberById(message.id);
     const avatarNode = account ? buildAvatar(account) : null;
     if (avatarNode) {
       avatarNode.title = `追问 @${account.name}`;
@@ -2160,6 +2203,7 @@ async function chatTurnFor(runId, account, options) {
   try {
     response = await api.chatTurn({
       id: account.id,
+      memberKind: account.kind === 'agent' ? 'agent' : 'account',
       mode: options.mode,
       single: Boolean(state.chat.singleId),
       topic: state.chat.topic,
@@ -2776,6 +2820,91 @@ async function testProxy() {
 
 /* ---------------- settings ---------------- */
 
+function fillAgentForm(agent) {
+  state.agentEditingId = agent ? agent.id : null;
+  els.agentName.value = agent ? agent.name : '';
+  els.agentKind.value = agent ? agent.kind : 'openai';
+  els.agentBase.value = agent ? agent.baseUrl || '' : '';
+  els.agentModel.value = agent ? agent.model || '' : '';
+  els.agentKey.value = '';
+  els.agentKey.placeholder = agent && agent.hasKey ? '已保存密钥，留空不更改' : 'API 密钥（如需要）';
+  fillSkillSelect(els.agentSkill, { value: agent ? agent.skillId || '' : '', placeholder: '不绑定技能' });
+  els.agentSave.textContent = agent ? '保存修改' : '添加 Agent';
+  els.agentCancel.hidden = !agent;
+}
+
+function renderAgentList() {
+  if (!els.agentList) return;
+  const agents = (state.data && state.data.agents) || [];
+  if (!agents.length) {
+    els.agentList.replaceChildren(el('div', { class: 'list-empty' }, '还没有外部 Agent，在下方填写连接信息添加。'));
+    return;
+  }
+  els.agentList.replaceChildren(...agents.map((agent) => {
+    const editBtn = el('button', { type: 'button', class: 'btn small ghost' }, '编辑');
+    editBtn.addEventListener('click', () => fillAgentForm(agent));
+    const delBtn = el('button', { type: 'button', class: 'btn small text danger-text' }, '删除');
+    delBtn.addEventListener('click', () => deleteAgent(agent));
+    const meta = [agentKindLabel(agent.kind), agent.model || '', agent.baseUrl || ''].filter(Boolean).join(' · ');
+    return el('div', { class: 'agent-row' },
+      el('div', { class: 'agent-row-copy' },
+        el('strong', {}, agent.name),
+        el('span', {}, meta),
+      ),
+      editBtn,
+      delBtn,
+    );
+  }));
+}
+
+async function saveAgent() {
+  const name = els.agentName.value.trim();
+  const baseUrl = els.agentBase.value.trim();
+  const kind = els.agentKind.value;
+  const model = els.agentModel.value.trim();
+  if (!name) { toast('error', '请填写 Agent 名称'); els.agentName.focus(); return; }
+  if (!baseUrl) { toast('error', '请填写连接地址'); els.agentBase.focus(); return; }
+  if (kind === 'openai' && !model) { toast('error', 'OpenAI 兼容接口请填写模型名'); els.agentModel.focus(); return; }
+  const payload = { name, kind, baseUrl, model, skillId: els.agentSkill.value || '' };
+  if (els.agentKey.value) payload.apiKey = els.agentKey.value;
+  const wasEditing = Boolean(state.agentEditingId);
+  els.agentSave.disabled = true;
+  try {
+    if (wasEditing) await api.updateAgent(state.agentEditingId, payload);
+    else await api.createAgent(payload);
+    await refresh();
+    fillAgentForm(null);
+    renderAgentList();
+    toast('success', wasEditing ? 'Agent 已保存' : 'Agent 已添加，可在群聊里 @ 它');
+  } catch (err) {
+    toast('error', err.message);
+  } finally {
+    els.agentSave.disabled = false;
+  }
+}
+
+async function deleteAgent(agent) {
+  const ok = await confirmDialog({
+    title: `删除 Agent「${agent.name}」？`,
+    sub: '它会从群聊成员中移除',
+    message: 'Agent 配置与密钥会被删除，muse 账号不受影响。',
+    okText: '删除 Agent',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteAgent(agent.id);
+    delete state.groupMessages[`s:${agent.id}`];
+    persistChatHistorySoon();
+    if (state.agentEditingId === agent.id) fillAgentForm(null);
+    await refresh();
+    renderAgentList();
+    toast('success', 'Agent 已删除');
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
 function openSettings() {
   if (!state.data) return;
   const settings = state.data.settings;
@@ -2801,6 +2930,8 @@ function openSettings() {
   setThemeButtons(settings.theme);
   applyTheme(settings.theme);
   renderUpdate();
+  renderAgentList();
+  fillAgentForm(null);
   showModal(els.settingsModal);
 }
 
@@ -3060,6 +3191,8 @@ function bindEvents() {
   els.groupMore.addEventListener('click', () => els.infoPanel.classList.toggle('open'));
   els.infoClose.addEventListener('click', () => els.infoPanel.classList.remove('open'));
   els.chatClearInfo.addEventListener('click', clearChat);
+  els.agentSave.addEventListener('click', saveAgent);
+  els.agentCancel.addEventListener('click', () => fillAgentForm(null));
   els.chatMinutes.addEventListener('click', saveDiscussionMinutes);
   els.chatGroupDelete.addEventListener('click', deleteCurrentGroup);
   els.memberPickerSave.addEventListener('click', saveMemberPicker);

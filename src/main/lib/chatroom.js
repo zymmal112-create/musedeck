@@ -33,22 +33,7 @@ function formatTranscript(messages, maxChars = MAX_TRANSCRIPT) {
   return out;
 }
 
-function buildTurnPrompt({
-  mode = 'chat',
-  topic = '',
-  userMessage = '',
-  member,
-  skill,
-  transcript,
-  round = 1,
-  rounds = 1,
-  single = false,
-} = {}) {
-  const safeMode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
-  const name = clamp(member && member.name, 40) || '成员';
-  const skillName = clamp(skill && skill.name, 40);
-  const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
-  const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
+function turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal }) {
   const header = safeMode === 'collab'
     ? [
       '你正在参加一个多账号协作流水线，按顺序与其它成员接力完成同一项任务。',
@@ -74,6 +59,45 @@ function buildTurnPrompt({
       : single
         ? '请阅读对话记录，针对最新一条消息给出你的回答，控制在 400 字以内。'
         : '请阅读群聊记录，针对最新一条消息向用户汇报（先给结论或成果，需要用户把关的写清审核点），控制在 400 字以内。如果这个问题需要其他成员的专业视角才能解决，在回答末尾用 @成员名 请他补充（一次最多点名2人，并简述需要他补充什么）；能自己解决就不要点名，避免全员空转。';
+  return { header, instruction };
+}
+
+function buildSystemText({
+  mode = 'chat',
+  topic = '',
+  member,
+  skill,
+  round = 1,
+  rounds = 1,
+  single = false,
+} = {}) {
+  const safeMode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
+  const name = clamp(member && member.name, 40) || '成员';
+  const skillName = clamp(skill && skill.name, 40);
+  const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
+  const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
+  const { header, instruction } = turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal });
+  const roleText = clamp(skill && skill.content, 8000);
+  return [roleText, header, instruction].filter(Boolean).join('\n\n');
+}
+
+function buildTurnPrompt({
+  mode = 'chat',
+  topic = '',
+  userMessage = '',
+  member,
+  skill,
+  transcript,
+  round = 1,
+  rounds = 1,
+  single = false,
+} = {}) {
+  const safeMode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
+  const name = clamp(member && member.name, 40) || '成员';
+  const skillName = clamp(skill && skill.name, 40);
+  const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
+  const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
+  const { header, instruction } = turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal });
   const latest = safeMode === 'chat' ? clamp(userMessage, MAX_USER_MESSAGE) : '';
   // Skill content gets whatever room the question leaves (up to MAX_ROLE),
   // reserving a slice for the transcript — long imported skills must not be
@@ -140,6 +164,7 @@ module.exports = {
   clamp,
   formatTranscript,
   buildTurnPrompt,
+  buildSystemText,
   estimateTurns,
   normalizeChatHistory,
 };

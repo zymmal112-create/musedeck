@@ -294,6 +294,15 @@ function normalizeWithSecrets(raw) {
       if (logger) logger.warn('代理密码解密失败，需要重新填写', { error: err.message });
     }
   }
+  for (const agent of Array.isArray(input.agents) ? input.agents : []) {
+    if (!agent || !agent.apiKeyEnc) continue;
+    try {
+      agent.apiKey = safeStorage.decryptString(Buffer.from(String(agent.apiKeyEnc), 'base64'));
+      delete agent.apiKeyEnc;
+    } catch (err) {
+      if (logger) logger.warn('Agent 密钥解密失败，需要重新填写', { error: err.message });
+    }
+  }
   const pool = input.settings && input.settings.proxyPool;
   if (pool && pool.passwordEnc) {
     try {
@@ -317,6 +326,15 @@ function prepareForSave(source) {
       account.proxy.password = '';
     } catch (err) {
       if (logger) logger.warn('代理密码加密失败，将以明文保存', { error: err.message });
+    }
+  }
+  for (const agent of Array.isArray(copy.agents) ? copy.agents : []) {
+    if (!agent.apiKey) continue;
+    try {
+      agent.apiKeyEnc = safeStorage.encryptString(agent.apiKey).toString('base64');
+      agent.apiKey = '';
+    } catch (err) {
+      if (logger) logger.warn('Agent 密钥加密失败，将以明文保存', { error: err.message });
     }
   }
   const pool = copy.settings && copy.settings.proxyPool;

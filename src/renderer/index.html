@@ -558,6 +558,53 @@
 
           <div class="section-head">
             <div>
+              <h3>外部 Agent</h3>
+              <p>OpenAI 兼容接口（含本地模型与免费接口）、OpenCode 本地服务或 Webhook；可像账号一样挂载技能、参与单聊与群聊。</p>
+            </div>
+          </div>
+          <div id="agent-list" class="agent-list"></div>
+          <div class="grid-2 tight">
+            <div class="field">
+              <label for="agent-name">名称</label>
+              <input id="agent-name" maxlength="40" placeholder="例如：DeepSeek 编程" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="agent-kind">类型</label>
+              <select id="agent-kind">
+                <option value="openai">OpenAI 兼容 API</option>
+                <option value="opencode">OpenCode 本地服务</option>
+                <option value="webhook">Webhook</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="agent-base">连接地址</label>
+            <input id="agent-base" placeholder="https://api.deepseek.com/v1 或 http://127.0.0.1:4096" autocomplete="off" spellcheck="false">
+            <span class="hint">OpenAI 兼容填接口根地址（自动补 /chat/completions）；OpenCode 填本地服务地址；Webhook 填完整 POST 地址。</span>
+          </div>
+          <div class="grid-2 tight">
+            <div class="field">
+              <label for="agent-model">模型（OpenAI 兼容必填）</label>
+              <input id="agent-model" maxlength="120" placeholder="例如 deepseek-chat" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="agent-key">密钥</label>
+              <input id="agent-key" type="password" placeholder="API 密钥（如需要）" autocomplete="new-password">
+            </div>
+          </div>
+          <div class="field">
+            <label for="agent-skill">挂载技能</label>
+            <select id="agent-skill"></select>
+          </div>
+          <div class="agent-form-actions">
+            <button type="button" class="btn small primary" id="btn-agent-save">添加 Agent</button>
+            <button type="button" class="btn small ghost" id="btn-agent-cancel" hidden>取消编辑</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="section-head">
+            <div>
               <h3>加密备份</h3>
               <p>AES-256-GCM 加密，包含账号配置、代理凭据与 Cookie。</p>
             </div>

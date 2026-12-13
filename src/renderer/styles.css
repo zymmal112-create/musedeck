@@ -1287,6 +1287,12 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 
 .row-actions { display: flex; justify-content: flex-end; margin-top: -6px; }
 
+.agent-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.agent-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); }
+.agent-row-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.agent-row-copy strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-row-copy span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-form-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
 .backup-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 9px; }
 .backup-actions .btn { height: 38px; }
 

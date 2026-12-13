@@ -23,12 +23,21 @@ function publicSettings(settings) {
   return copy;
 }
 
+function publicAgent(agent) {
+  const { apiKey, apiKeyEnc, ...rest } = agent || {};
+  return {
+    ...rest,
+    hasKey: Boolean(apiKey || apiKeyEnc),
+  };
+}
+
 function publicState(state, runtime) {
   return {
     version: state.version,
     settings: publicSettings(state.settings),
     accounts: state.accounts.map(publicAccount),
     skills: state.skills,
+    agents: (state.agents || []).map(publicAgent),
     groups: state.groups || [],
     runtime: runtime || {},
   };
@@ -51,4 +60,4 @@ function appInfo({ app, paths, version }) {
   };
 }
 
-module.exports = { publicAccount, publicSettings, publicState, appInfo };
+module.exports = { publicAccount, publicAgent, publicSettings, publicState, appInfo };

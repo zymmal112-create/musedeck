@@ -198,6 +198,39 @@ function normalizeSettings(input) {
   return settings;
 }
 
+const AGENT_KINDS = ['openai', 'opencode', 'webhook'];
+
+function normalizeAgent(raw) {
+  const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const now = new Date().toISOString();
+  return {
+    id: typeof item.id === 'string' && item.id ? item.id.slice(0, 64) : randomUUID(),
+    name: text(item.name, 40) || '未命名 Agent',
+    kind: AGENT_KINDS.includes(item.kind) ? item.kind : 'openai',
+    baseUrl: text(item.baseUrl, 500),
+    model: text(item.model, 120),
+    apiKey: typeof item.apiKey === 'string' ? item.apiKey.slice(0, 500) : '',
+    apiKeyEnc: typeof item.apiKeyEnc === 'string' ? item.apiKeyEnc.slice(0, 8192) : '',
+    skillId: typeof item.skillId === 'string' ? text(item.skillId, 64) : '',
+    createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt.slice(0, 40) : now,
+    updatedAt: typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt.slice(0, 40) : now,
+  };
+}
+
+function normalizeAgents(input) {
+  const out = [];
+  const seen = new Set();
+  for (const item of Array.isArray(input) ? input : []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const agent = normalizeAgent(item);
+    if (seen.has(agent.id)) agent.id = randomUUID();
+    seen.add(agent.id);
+    out.push(agent);
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+
 function normalizeState(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
   const accounts = [];
@@ -218,6 +251,11 @@ function normalizeState(raw) {
   for (const account of accounts) {
     if (account.skillId && !skillIds.has(account.skillId)) account.skillId = '';
   }
+  const agents = normalizeAgents(input.agents);
+  for (const agent of agents) {
+    if (agent.skillId && !skillIds.has(agent.skillId)) agent.skillId = '';
+  }
+  const memberIdsAll = new Set([...ids, ...agents.map((agent) => agent.id)]);
   const groups = [];
   const groupIds = new Set();
   for (const item of Array.isArray(input.groups) ? input.groups : []) {
@@ -226,7 +264,7 @@ function normalizeState(raw) {
     const seen = new Set();
     for (const rawId of Array.isArray(item.memberIds) ? item.memberIds : []) {
       const id = text(rawId, 64);
-      if (!id || seen.has(id) || !ids.has(id)) continue;
+      if (!id || seen.has(id) || !memberIdsAll.has(id)) continue;
       seen.add(id);
       memberIds.push(id);
       if (memberIds.length >= 12) break;
@@ -248,6 +286,7 @@ function normalizeState(raw) {
     settings: normalizeSettings(input.settings),
     accounts,
     skills,
+    agents,
     groups,
   };
 }
@@ -263,6 +302,8 @@ module.exports = {
   normalizeColor,
   normalizeTags,
   normalizeAccount,
+  normalizeAgent,
+  normalizeAgents,
   normalizeSettings,
   normalizeState,
 };

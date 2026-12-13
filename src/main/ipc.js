@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { dialog, shell, nativeImage, clipboard } = require('electron');
 const { createAccount, updateAccount, deleteAccount, reorderAccounts, touchOpened, findAccount } = require('./lib/accounts');
-const { normalizeProxy, normalizeSettings, MAX_AVATAR_BYTES } = require('./lib/validation');
+const { normalizeProxy, normalizeSettings, normalizeAgent, MAX_AVATAR_BYTES } = require('./lib/validation');
 const { testProxy, describeProxy, isRemote } = require('./lib/proxy');
 const {
   normalizeSkill,
@@ -20,13 +20,14 @@ const {
   buildRepoSearchUrl,
 } = require('./lib/skills');
 const { buildTurnPrompt, MAX_MEMBERS } = require('./lib/chatroom');
+const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
 const { exportBackup, importBackup, mergeBackupData } = require('./backup');
 const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
-const { publicState, appInfo } = require('./view');
+const { publicState, publicAgent, appInfo } = require('./view');
 
 async function fetchGeoForIp(ip) {
   try {
@@ -223,7 +224,7 @@ function registerIpc(ctx) {
     if (ctx.state.groups.length >= 24) throw new Error('群聊数量已达上限');
     const name = String((payload && payload.name) || '').trim().slice(0, 40) || '群聊';
     const wanted = Array.isArray(payload && payload.memberIds) ? payload.memberIds : [];
-    const memberIds = [...new Set(wanted.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
+    const memberIds = [...new Set(wanted.filter((id) => ctx.state.accounts.some((a) => a.id === id) || (ctx.state.agents || []).some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
     if (memberIds.length < 2) throw new Error('至少选择 2 个账号建群');
     const group = { id: randomUUID(), name, memberIds, createdAt: new Date().toISOString() };
     ctx.state.groups.push(group);
@@ -242,7 +243,7 @@ function registerIpc(ctx) {
       group.notice = payload.notice.trim().slice(0, 500);
     }
     if (payload && Array.isArray(payload.memberIds)) {
-      const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
+      const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id) || (ctx.state.agents || []).some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
       if (memberIds.length < 2) throw new Error('群里至少保留 2 个成员');
       group.memberIds = memberIds;
     }
@@ -416,16 +417,22 @@ function registerIpc(ctx) {
 
   handle('chat:turn', async (payload) => {
     if (!ctx.group) throw new Error('群聊模块尚未就绪');
-    const account = requireAccount(payload && payload.id);
+    const agent = payload && payload.memberKind === 'agent'
+      ? (ctx.state.agents || []).find((entry) => entry.id === payload.id) || null
+      : null;
+    if (payload && payload.memberKind === 'agent' && !agent) throw new Error('Agent 不存在或已被删除');
+    const account = agent ? null : requireAccount(payload && payload.id);
+    const memberName = agent ? agent.name : account.name;
+    const boundSkillId = agent ? agent.skillId : account.skillId;
     // roleKey is a skill id chosen in the UI; empty means the account's
     // bound default skill. Roles come from the user's own skill library.
     const chosenSkill = payload && payload.roleKey ? skillById(payload.roleKey) : null;
-    const baseSkill = chosenSkill || skillById(account.skillId);
+    const baseSkill = chosenSkill || skillById(boundSkillId);
     const skill = baseSkill ? {
       ...baseSkill,
       content: renderSkillContent(baseSkill.content, {
         topic: payload.userMessage || payload.topic || '',
-        account: account.name,
+        account: memberName,
         date: new Date().toISOString().slice(0, 10),
       }),
     } : null;
@@ -434,19 +441,80 @@ function registerIpc(ctx) {
       mode: payload.mode,
       topic: payload.topic,
       userMessage: payload.userMessage,
-      member: { id: account.id, name: account.name },
+      member: { id: payload.id, name: memberName },
       skill,
       transcript: messages,
       round: payload.round,
       rounds: payload.rounds,
       single: Boolean(payload && payload.single),
     });
+    if (agent) {
+      const result = await executeAgentTurn({
+        agent,
+        skill,
+        mode: payload.mode,
+        topic: payload.topic,
+        userMessage: payload.userMessage,
+        transcript: messages,
+        round: payload.round,
+        rounds: payload.rounds,
+        single: Boolean(payload && payload.single),
+        timeoutMs: payload.timeoutMs,
+      });
+      return { prompt, result };
+    }
     const result = await ctx.group.turn({
       id: account.id,
       prompt,
       timeoutMs: payload.timeoutMs,
     });
     return { prompt, result };
+  });
+
+  handle('agent:create', (payload) => {
+    if (!Array.isArray(ctx.state.agents)) ctx.state.agents = [];
+    if (ctx.state.agents.length >= 32) throw new Error('Agent 数量已达上限');
+    if (!String((payload && payload.name) || '').trim()) throw new Error('请填写 Agent 名称');
+    const agent = normalizeAgent({ ...(payload || {}), id: '' });
+    if (!agent.baseUrl) throw new Error('请填写连接地址');
+    if (agent.kind === 'openai' && !agent.model) throw new Error('OpenAI 兼容接口请填写模型名');
+    if (agent.skillId && !skillById(agent.skillId)) agent.skillId = '';
+    ctx.state.agents.push(agent);
+    persist('agent-created');
+    return publicAgent(agent);
+  });
+
+  handle('agent:update', (id, payload) => {
+    const agent = (ctx.state.agents || []).find((entry) => entry.id === id);
+    if (!agent) throw new Error('Agent 不存在或已被删除');
+    const patch = payload || {};
+    if (typeof patch.name === 'string' && patch.name.trim()) agent.name = patch.name.trim().slice(0, 40);
+    if (['openai', 'opencode', 'webhook'].includes(patch.kind)) agent.kind = patch.kind;
+    if (typeof patch.baseUrl === 'string') agent.baseUrl = patch.baseUrl.trim().slice(0, 500);
+    if (typeof patch.model === 'string') agent.model = patch.model.trim().slice(0, 120);
+    if (typeof patch.skillId === 'string') agent.skillId = skillById(patch.skillId) ? patch.skillId : '';
+    if (typeof patch.apiKey === 'string' && patch.apiKey) {
+      agent.apiKey = patch.apiKey.slice(0, 500);
+      agent.apiKeyEnc = '';
+    }
+    if (agent.kind === 'openai' && !agent.model) throw new Error('OpenAI 兼容接口请填写模型名');
+    agent.updatedAt = new Date().toISOString();
+    persist('agent-updated');
+    return publicAgent(agent);
+  });
+
+  handle('agent:delete', (id) => {
+    const agents = ctx.state.agents || [];
+    const index = agents.findIndex((entry) => entry.id === id);
+    if (index < 0) throw new Error('Agent 不存在或已被删除');
+    const [removed] = agents.splice(index, 1);
+    if (Array.isArray(ctx.state.groups)) {
+      ctx.state.groups = ctx.state.groups
+        .map((group) => ({ ...group, memberIds: group.memberIds.filter((mid) => mid !== id) }))
+        .filter((group) => group.memberIds.length >= 2);
+    }
+    persist('agent-deleted');
+    return { id, name: removed.name };
   });
 
   handle('chat-history:get', () => (ctx.getChatHistory ? ctx.getChatHistory() : {}));
@@ -808,6 +876,7 @@ function registerIpc(ctx) {
       accounts: ctx.state.accounts,
       settings: ctx.state.settings,
       skills: ctx.state.skills,
+      agents: ctx.state.agents || [],
       groups: ctx.state.groups,
       chatHistory: ctx.getChatHistory ? ctx.getChatHistory() : {},
       password,
@@ -821,6 +890,8 @@ function registerIpc(ctx) {
     const merged = mergeBackupData(ctx.state, result);
     ctx.state.skills.push(...merged.skillsToAppend);
     ctx.state.accounts.push(...merged.accountsToAppend);
+    if (!Array.isArray(ctx.state.agents)) ctx.state.agents = [];
+    ctx.state.agents.push(...(merged.agentsToAppend || []));
     if (!Array.isArray(ctx.state.groups)) ctx.state.groups = [];
     ctx.state.groups.push(...merged.groupsToAppend);
     if (ctx.getChatHistory && ctx.saveChatHistory) {
@@ -828,7 +899,7 @@ function registerIpc(ctx) {
       for (const [key, list] of Object.entries(result.chatHistory || {})) {
         let nextKey = null;
         if (key.startsWith('s:')) {
-          const mapped = merged.accountIdMap[key.slice(2)];
+          const mapped = merged.accountIdMap[key.slice(2)] || (merged.agentIdMap || {})[key.slice(2)];
           if (mapped) nextKey = `s:${mapped}`;
         } else if (key.startsWith('g:')) {
           const mapped = merged.groupIdMap[key.slice(2)];

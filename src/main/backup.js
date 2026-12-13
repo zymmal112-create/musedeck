@@ -5,7 +5,7 @@ const path = require('node:path');
 const { session } = require('electron');
 const { encryptJson, decryptJson, sha256 } = require('./lib/crypto');
 const { randomUUID } = require('node:crypto');
-const { normalizeAccount } = require('./lib/validation');
+const { normalizeAccount, normalizeAgent } = require('./lib/validation');
 const { normalizeSkill } = require('./lib/skills');
 const { partitionFor } = require('./windows');
 const MAX_GROUP_MEMBERS = 12;
@@ -35,7 +35,7 @@ function cookieForExport(cookie) {
   };
 }
 
-async function exportBackup({ accounts, settings, skills = [], groups = [], chatHistory = {}, password, filePath, appVersion }) {
+async function exportBackup({ accounts, settings, skills = [], agents = [], groups = [], chatHistory = {}, password, filePath, appVersion }) {
   if (!filePath) throw new Error('未选择保存位置');
   const sessions = {};
   let cookieCount = 0;
@@ -59,6 +59,7 @@ async function exportBackup({ accounts, settings, skills = [], groups = [], chat
     settings,
     accounts,
     skills,
+    agents,
     groups,
     chatHistory,
     sessions,
@@ -146,6 +147,7 @@ async function importBackup({ filePath, password }) {
   return {
     accounts: imported,
     skills: Array.isArray(payload.skills) ? payload.skills : [],
+    agents: Array.isArray(payload.agents) ? payload.agents : [],
     groups: Array.isArray(payload.groups) ? payload.groups : [],
     chatHistory: payload.chatHistory && typeof payload.chatHistory === 'object' ? payload.chatHistory : {},
     idMap,
@@ -180,13 +182,26 @@ function mergeBackupData(current, imported) {
     ...account,
     skillId: skillIdMap.get(account.skillId) || '',
   }));
+  const agentIdMap = {};
+  const agentsToAppend = [];
+  const agentIds = new Set((current.agents || []).map((agent) => agent.id));
+  for (const rawAgent of imported.agents || []) {
+    if (!rawAgent || typeof rawAgent !== 'object') continue;
+    const agent = normalizeAgent(rawAgent);
+    const oldId = typeof rawAgent.id === 'string' ? rawAgent.id : '';
+    if (agentIds.has(agent.id)) agent.id = randomUUID();
+    agentIds.add(agent.id);
+    if (oldId) agentIdMap[oldId] = agent.id;
+    agent.skillId = skillIdMap.get(rawAgent.skillId) || '';
+    agentsToAppend.push(agent);
+  }
   const groupIdMap = new Map();
   const groupsToAppend = [];
   const groupIds = new Set((current.groups || []).map((group) => group.id));
   for (const rawGroup of imported.groups || []) {
     if (!rawGroup || typeof rawGroup !== 'object') continue;
     const memberIds = [...new Set((Array.isArray(rawGroup.memberIds) ? rawGroup.memberIds : [])
-      .map((id) => accountIdMap[id]).filter(Boolean))].slice(0, MAX_GROUP_MEMBERS);
+      .map((id) => accountIdMap[id] || agentIdMap[id]).filter(Boolean))].slice(0, MAX_GROUP_MEMBERS);
     if (memberIds.length < 2) continue;
     const group = {
       id: typeof rawGroup.id === 'string' && rawGroup.id && !groupIds.has(rawGroup.id) ? rawGroup.id : randomUUID(),
@@ -202,8 +217,10 @@ function mergeBackupData(current, imported) {
   return {
     skillsToAppend,
     accountsToAppend,
+    agentsToAppend,
     groupsToAppend,
     accountIdMap,
+    agentIdMap,
     groupIdMap: Object.fromEntries(groupIdMap),
   };
 }
