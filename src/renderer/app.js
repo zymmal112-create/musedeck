@@ -1867,13 +1867,20 @@ async function applyAllMatches() {
 function findMentionedMembers(text, members) {
   const source = String(text || '');
   const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
+  const isWordChar = (ch) => /[\u4e00-\u9fa5A-Za-z0-9_]/.test(ch || '');
   const found = [];
   let i = 0;
   while (i < source.length) {
     if (source[i] !== '@') { i += 1; continue; }
+    // Require a boundary before @ and right after the name, so ordinary
+    // words that merely start with a member name (or contain @) do not
+    // count as mentions.
+    if (i > 0 && isWordChar(source[i - 1])) { i += 1; continue; }
     const rest = source.slice(i + 1);
     const hit = sorted.find((member) => member.name && rest.startsWith(member.name));
     if (hit) {
+      const after = source[i + 1 + hit.name.length] || '';
+      if (after && isWordChar(after)) { i += 1; continue; }
       if (!found.includes(hit)) found.push(hit);
       i += 1 + hit.name.length;
     } else {
@@ -1883,33 +1890,56 @@ function findMentionedMembers(text, members) {
   return found;
 }
 
+const SMART_STOPWORDS = new Set([
+  '没有', '有没有', '有没', '可以', '需要', '这个', '一个', '什么', '怎么',
+  '请问', '帮忙', '一下', '有人', '在吗', '你好', '谢谢', '问题', '情况',
+  '时候', '现在', '我们', '他们', '自己', '还是', '或者', '以及', '包括',
+  '关于', '对于', '通过', '进行', '使用', '出现', '感觉', '觉得', '是否',
+  '能否', '想要', '希望', '应该', '已经', '非常', '特别', '比较', '直接',
+  '简单', '复杂', '详细', '具体', '相关', '内容', '信息', '东西', '事情',
+  '办法', '方法', '有人在', '在不在',
+]);
+
 function pickSmartMember(text, members) {
   const keywords = new Set();
   const raw = String(text || '').toLowerCase();
   for (const token of raw.split(/[^a-z0-9\u4e00-\u9fa5]+/i)) {
-    if (token.length >= 2) keywords.add(token);
+    if (token.length >= 2 && !SMART_STOPWORDS.has(token)) keywords.add(token);
   }
   for (const run of raw.match(/[\u4e00-\u9fa5]{3,}/g) || []) {
-    for (let i = 0; i < run.length - 1; i += 1) keywords.add(run.slice(i, i + 2));
+    for (let i = 0; i < run.length - 1; i += 1) {
+      const bigram = run.slice(i, i + 2);
+      if (!SMART_STOPWORDS.has(bigram)) keywords.add(bigram);
+    }
   }
   if (!keywords.size) return null;
   const skills = (state.data && state.data.skills) || [];
   let best = null;
   let bestScore = 0;
+  let secondScore = 0;
   for (const member of members) {
     const skill = skills.find((entry) => entry.id === member.skillId);
     if (!skill) continue;
-    const hay = `${skill.name} ${skill.description || ''} ${skill.content || ''}`.toLowerCase().slice(0, 3000);
+    const nameText = String(skill.name || '').toLowerCase();
+    const descText = String(skill.description || '').toLowerCase();
+    const contentText = String(skill.content || '').toLowerCase().slice(0, 3000);
     let score = 0;
+    let contentScore = 0;
     for (const keyword of keywords) {
-      if (hay.includes(keyword)) score += keyword.length >= 3 ? 2 : 1;
+      if (nameText.includes(keyword)) score += keyword.length >= 3 ? 8 : 5;
+      else if (descText.includes(keyword)) score += 3;
+      else if (contentText.includes(keyword)) contentScore += 1;
     }
+    score += Math.min(contentScore, 4);
     if (score > bestScore) {
+      secondScore = bestScore;
       bestScore = score;
       best = member;
+    } else if (score > secondScore) {
+      secondScore = score;
     }
   }
-  return bestScore > 0 ? best : null;
+  return best && bestScore >= 5 && bestScore > secondScore ? best : null;
 }
 
 function agentKindLabel(kind) {

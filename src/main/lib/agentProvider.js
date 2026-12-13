@@ -16,6 +16,13 @@ function friendlyError(err) {
   return message;
 }
 
+function statusError(label, status) {
+  if (status === 401 || status === 403) return new Error(`${label}返回 ${status}（密钥无效或无权限）`);
+  if (status === 429) return new Error(`${label}限流（429），请稍后重试或检查额度与密钥`);
+  if (status === 404) return new Error(`${label}返回 404（地址或模型名不对）`);
+  return new Error(`${label}返回 ${status}`);
+}
+
 function openAiEndpoint(baseUrl) {
   const base = trimSlash(baseUrl);
   if (base.endsWith('/chat/completions')) return base;
@@ -44,7 +51,7 @@ async function executeOpenAi(agent, messages, timeoutMs) {
     body: JSON.stringify({ model: agent.model, messages, stream: false }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`接口返回 ${res.status}`);
+  if (!res.ok) throw statusError('接口', res.status);
   const text = extractOpenAiText(await res.json().catch(() => null));
   if (!text) throw new Error('接口没有返回内容');
   return text;
@@ -60,7 +67,7 @@ async function executeOpencode(agent, bundledPrompt, timeoutMs) {
     body: JSON.stringify({ title: 'MuseDeck' }),
     signal: AbortSignal.timeout(15000),
   });
-  if (!createRes.ok) throw new Error(`OpenCode 创建会话返回 ${createRes.status}`);
+  if (!createRes.ok) throw statusError('OpenCode 创建会话', createRes.status);
   const session = await createRes.json().catch(() => null);
   const sessionId = session && session.id;
   if (!sessionId) throw new Error('OpenCode 没有返回会话编号');
@@ -70,7 +77,7 @@ async function executeOpencode(agent, bundledPrompt, timeoutMs) {
     body: JSON.stringify({ parts: [{ type: 'text', text: bundledPrompt }] }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`OpenCode 返回 ${res.status}`);
+  if (!res.ok) throw statusError('OpenCode', res.status);
   const data = await res.json().catch(() => null);
   const parts = data && Array.isArray(data.parts) ? data.parts : [];
   const text = parts
@@ -91,7 +98,7 @@ async function executeWebhook(agent, payload, timeoutMs) {
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`Webhook 返回 ${res.status}`);
+  if (!res.ok) throw statusError('Webhook', res.status);
   const rawText = await res.text();
   try {
     const data = JSON.parse(rawText);
@@ -164,6 +171,7 @@ async function executeAgentTurn({
 
 module.exports = {
   executeAgentTurn,
+  statusError,
   openAiEndpoint,
   extractOpenAiText,
   friendlyError,
