@@ -412,7 +412,7 @@ class AccountWindows {
         return { reused: true, mode: 'embedded' };
       }
       if (sleeping) this.sleeping.delete(account.id);
-      await this.#createView(account, targetUrl);
+      await this.#createView(account, targetUrl, { activate });
       if (activate) {
         this.#showOnly(account.id);
         this.host.show();
@@ -454,7 +454,7 @@ class AccountWindows {
     return this.#shouldEmbed();
   }
 
-  async #createView(account, target) {
+  async #createView(account, target, { activate = true } = {}) {
     const { partition, ses } = await this.#prepareSession(account);
     const view = new WebContentsView({
       webPreferences: {
@@ -464,6 +464,7 @@ class AccountWindows {
         sandbox: true,
         spellcheck: true,
         webviewTag: false,
+        backgroundThrottling: false,
       },
     });
     try {
@@ -482,11 +483,20 @@ class AccountWindows {
       lastUsed: Date.now(),
       loading: true,
       loaded: false,
+      // A WebContentsView that starts hidden never lays out / hydrates:
+      // the page loads but every element reports a 0x0 rect and empty
+      // innerText, so background automation (composer probing, reply
+      // collection) can never find anything. Load background views
+      // visibly for a short hydration grace period, then let
+      // #applyVisibility hide them. Extended on did-finish-load.
+      hydrateUntil: activate ? 0 : Date.now() + 20000,
+      hydrateTimer: null,
     };
     this.entries.set(account.id, entry);
-    view.setVisible(false);
+    view.setVisible(true);
     this.host.contentView.addChildView(view);
     this.syncBounds();
+    this.#scheduleHydrateHide(entry);
 
     this.#wireContents(account, view.webContents, this.host, entry);
     await Promise.race([
@@ -518,6 +528,7 @@ class AccountWindows {
         sandbox: true,
         spellcheck: true,
         webviewTag: false,
+        backgroundThrottling: false,
       },
     });
     win.setMenuBarVisibility(false);
@@ -538,8 +549,28 @@ class AccountWindows {
     this.#wireContents(account, win.webContents, win, entry);
     win.once('ready-to-show', () => {
       if (!win || win.isDestroyed()) return;
-      if (activate) win.show();
+      // Show even for background opens: a never-shown window's page never
+      // lays out/hydrates (0x0 rects), which breaks background chat.
+      // Background windows are hidden again shortly after load below.
+      win.show();
     });
+    if (!activate) {
+      const hideAfterLoad = () => {
+        const timer = setTimeout(() => {
+          if (win.isDestroyed() || entry.sleeping) return;
+          if (win.isFocused()) return;
+          win.hide();
+        }, 3000);
+        timer.unref?.();
+      };
+      win.webContents.once('did-finish-load', hideAfterLoad);
+      const fallback = setTimeout(() => {
+        if (win.isDestroyed() || win.isFocused()) return;
+        win.hide();
+      }, 25000);
+      fallback.unref?.();
+      win.once('closed', () => clearTimeout(fallback));
+    }
     win.on('focus', () => {
       entry.lastUsed = Date.now();
       this.onStatus({ type: 'focus', id: account.id });
@@ -644,7 +675,15 @@ class AccountWindows {
       entry.loadFailed = false;
       entry.retryCount = 0;
       this.#applyFingerprint(wc, account);
-      if (entry.kind === 'view') this.#applyVisibility();
+      if (entry.kind === 'view') {
+        // Keep a background-opened view visible briefly past load so the
+        // SPA can hydrate/layout before it is hidden (see #createView).
+        if (entry.hydrateUntil && Date.now() < entry.hydrateUntil) {
+          entry.hydrateUntil = Date.now() + 3000;
+          this.#scheduleHydrateHide(entry);
+        }
+        this.#applyVisibility();
+      }
       notify('loaded', { url: entry.lastUrl });
     });
 
@@ -817,12 +856,27 @@ class AccountWindows {
     this.#notifyWorkspace();
   }
 
+  #scheduleHydrateHide(entry) {
+    if (!entry || entry.kind !== 'view' || !entry.hydrateUntil) return;
+    if (entry.hydrateTimer) clearTimeout(entry.hydrateTimer);
+    const ms = Math.max(0, entry.hydrateUntil - Date.now()) + 60;
+    entry.hydrateTimer = setTimeout(() => {
+      entry.hydrateTimer = null;
+      this.#applyVisibility();
+    }, ms);
+    entry.hydrateTimer.unref?.();
+  }
+
   #applyVisibility() {
     for (const entry of this.entries.values()) {
       if (entry.kind !== 'view') continue;
       // Stay hidden while (re)loading so the dashboard shows its loading
-      // placeholder instead of a black/empty view flash.
-      const visible = entry.id === this.activeId && !this.overlay && entry.loaded === true;
+      // placeholder instead of a black/empty view flash. Exception: the
+      // initial hydration grace period after a background open — the
+      // page must be visible at least once to lay out and hydrate, or
+      // it stays a 0x0 DOM shell forever (see #createView).
+      const hydrating = Boolean(entry.hydrateUntil && Date.now() < entry.hydrateUntil && !this.overlay);
+      const visible = hydrating || (entry.id === this.activeId && !this.overlay && entry.loaded === true);
       try {
         entry.view.setVisible(visible);
       } catch {
@@ -1094,6 +1148,10 @@ class AccountWindows {
   }
 
   #destroyView(entry) {
+    if (entry.hydrateTimer) {
+      clearTimeout(entry.hydrateTimer);
+      entry.hydrateTimer = null;
+    }
     this.#flushSessionStorage(entry.session);
     try {
       if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(entry.view);
@@ -1132,6 +1190,99 @@ class AccountWindows {
   }
 
   /* ---------------- proxy / data ---------------- */
+
+  // Background automation (chat turns) needs the account page to have
+  // actually laid out / hydrated. A page that loaded while its view was
+  // hidden from the start reports 0x0 rects and empty innerText forever,
+  // and a fresh document reload while hidden lands in the same state.
+  // Probe for real rendering; if the page is not rendered yet, briefly
+  // show the view (reloading once while visible if needed) and return a
+  // token for restoreAfterAutomation(). Returns null when the page was
+  // already rendered, so the common path never disturbs the UI.
+  async ensureRendered(id) {
+    const entry = this.entries.get(id);
+    if (!entry) return null;
+    const wc = this.getWebContents(id);
+    if (!wc || wc.isDestroyed()) return null;
+    const probeScript = `(() => {
+      const composer = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+      let rectOk = false;
+      if (composer) {
+        const r = composer.getBoundingClientRect();
+        rectOk = r.width >= 24 && r.height >= 12;
+      }
+      const bodyLen = ((document.body && document.body.innerText) || '').trim().length;
+      return { rectOk, bodyLen, visibilityState: document.visibilityState };
+    })()`;
+    const probe = async (timeoutMs) => {
+      try {
+        return await Promise.race([
+          wc.executeJavaScript(probeScript, true),
+          new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+        ]);
+      } catch {
+        return null;
+      }
+    };
+    const isRendered = (result) => Boolean(result && (result.rectOk || result.bodyLen > 20));
+    if (isRendered(await probe(4000))) return null;
+
+    let token = null;
+    if (entry.kind === 'view') {
+      const wasVisible = (() => { try { return entry.view.getVisible(); } catch { return false; } })();
+      if (!wasVisible) {
+        token = { id, kind: 'view' };
+        entry.hydrateUntil = Date.now() + 60000;
+        this.#scheduleHydrateHide(entry);
+        try { entry.view.setVisible(true); } catch { /* ignore */ }
+        try { wc.focus(); } catch { /* ignore */ }
+      }
+    } else if (entry.kind === 'window' && entry.win && !entry.win.isDestroyed() && !entry.win.isVisible()) {
+      token = { id, kind: 'window' };
+      entry.win.show();
+    }
+
+    const deadline = Date.now() + 10000;
+    let result = await probe(4000);
+    while (!isRendered(result) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      result = await probe(4000);
+    }
+    if (isRendered(result)) return token;
+
+    // Still a 0x0 shell: reload once while visible so the SPA can
+    // hydrate from scratch, then wait again.
+    try {
+      const url = wc.getURL() || 'https://muse.ai/';
+      await Promise.race([
+        wc.loadURL(url).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 30000)),
+      ]);
+    } catch { /* ignore */ }
+    const reloadDeadline = Date.now() + 12000;
+    result = await probe(4000);
+    while (!isRendered(result) && Date.now() < reloadDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      result = await probe(4000);
+    }
+    return token;
+  }
+
+  restoreAfterAutomation(token) {
+    if (!token || !token.id) return;
+    const entry = this.entries.get(token.id);
+    if (!entry) return;
+    if (token.kind === 'view') {
+      entry.hydrateUntil = 0;
+      if (entry.hydrateTimer) {
+        clearTimeout(entry.hydrateTimer);
+        entry.hydrateTimer = null;
+      }
+      this.#applyVisibility();
+    } else if (token.kind === 'window' && entry.win && !entry.win.isDestroyed()) {
+      if (!entry.win.isFocused()) entry.win.hide();
+    }
+  }
 
   async applyProxy(id, proxy) {
     const ses = session.fromPartition(partitionFor(id));

@@ -7,6 +7,9 @@ const OPEN_TIMEOUT_MS = 30 * 1000;
 const COMPOSER_TIMEOUT_MS = 20 * 1000;
 
 const COMPOSER_SELECTORS = [
+  'textarea[data-hatch-composer-prehydration-input="true"]',
+  'textarea[aria-label="消息"]',
+  'textarea[aria-label*="Message" i]',
   'textarea[placeholder*="消息"]',
   'textarea[placeholder*="Message" i]',
   'textarea[placeholder*="Ask" i]',
@@ -25,12 +28,13 @@ const SEND_SELECTORS = [
   'button[type="submit"]',
 ];
 
+// Only explicit stop buttons count as "still generating": muse marks
+// loading containers aria-busy, which false-positives for the whole turn.
 const STOP_SELECTORS = [
   'button[aria-label*="停止"]',
   'button[title*="停止"]',
   'button[aria-label*="Stop" i]',
   'button[data-testid*="stop" i]',
-  '[aria-busy="true"]',
 ];
 
 const ASSISTANT_SELECTORS = [
@@ -301,6 +305,58 @@ function buildCollectScript() {
       if (text) messages.push(text);
     }
   }
+  // muse (hatch) has no author-role attributes. History bubbles carry
+  // sr-only label spans ("Assistant message：<full text>" / "User
+  // message：..."), but live-appended bubbles do not: user bubbles carry
+  // only a "You:" sr-only span and assistant bubbles are plain visible
+  // prose, all as direct children of the role=log thread container
+  // (interleaved with date separators). Walk the log children in order
+  // and classify each wrapper; that yields the true last assistant text
+  // in both shapes. Fall back to document-wide labels when no log rows
+  // classify as assistant messages.
+  const stripLabel = (text) => text.replace(/^(?:助手消息|Assistant message)[:：]\\s*/, '');
+  const labelBodies = (labels) => labels
+    .map((text) => {
+      const match = text.match(/^(?:助手消息|Assistant message)[:：]\\s*/);
+      return match ? text.slice(match[0].length) : null;
+    })
+    .filter((body) => body && body.trim());
+  const isUserLabel = (text) => /^(You|User message|用户消息)[:：]?\\s*$/.test(text.trim())
+    || /^(User message|用户消息)[:：]\\s*/.test(text);
+  const logEl = document.querySelector('[role="log"]');
+  const logMessages = [];
+  if (logEl) {
+    for (const child of Array.from(logEl.children)) {
+      const cls = String(child.className || '');
+      if (cls.includes('text-center')) continue;
+      const labels = Array.from(child.querySelectorAll('span.sr-only, [class*="sr-only"]'))
+        .map((node) => node.textContent || '');
+      const bodies = labelBodies(labels);
+      if (bodies.length) {
+        for (const body of bodies) logMessages.push(body);
+        continue;
+      }
+      if (labels.some(isUserLabel)) continue;
+      const text = (child.innerText || '').trim();
+      if (!text) continue;
+      if (text.length < 32 && /^(\\d{1,2}:\\d{2}|[A-Z][a-z]{2,8} \\d{1,2}|\\d{4}年)/.test(text)) continue;
+      const cleaned = stripLabel(text).trim();
+      if (cleaned) logMessages.push(cleaned);
+    }
+  }
+  if (logMessages.length) {
+    messages.length = 0;
+    for (const text of logMessages) messages.push(text);
+  } else {
+    const labeled = labelBodies(
+      Array.from(document.querySelectorAll('span.sr-only, [class*="sr-only"]'))
+        .map((node) => node.textContent || ''),
+    );
+    if (labeled.length) {
+      messages.length = 0;
+      for (const text of labeled) messages.push(text);
+    }
+  }
   let stop = false;
   for (const selector of stopSelectors) {
     let nodes = [];
@@ -322,6 +378,15 @@ function buildCollectScript() {
     title: document.title,
   };
 })()`;
+}
+
+// executeJavaScript can hang indefinitely on a page that never got to
+// render (hidden-from-start views); never let one probe stall a turn.
+function execWithTimeout(wc, script, timeoutMs = 8000) {
+  return Promise.race([
+    wc.executeJavaScript(script, true),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('页面脚本执行超时')), timeoutMs)),
+  ]);
 }
 
 function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logger }) {
@@ -352,19 +417,21 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
   async function waitForComposer(id, { timeoutMs = COMPOSER_TIMEOUT_MS } = {}) {
     const started = Date.now();
+    let lastProbe = null;
     while (Date.now() - started < timeoutMs) {
       const wc = windows.getWebContents(id);
       if (wc && !wc.isDestroyed()) {
         try {
-          const probe = await wc.executeJavaScript(buildComposerProbeScript(), true);
+          const probe = await execWithTimeout(wc, buildComposerProbeScript(), 8000);
+          if (probe) lastProbe = probe;
           if (probe && probe.ready) return probe;
         } catch {
-          // page may be navigating
+          // page may be navigating / not rendered yet
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 800));
     }
-    return null;
+    return lastProbe;
   }
 
   async function waitForOpen(id, { timeoutMs = OPEN_TIMEOUT_MS } = {}) {
@@ -387,7 +454,14 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     if (!(await waitForOpen(id))) {
       return { account, error: '页面没有加载到 muse.ai，请检查网络或代理' };
     }
-    return { account };
+    // A page that loaded while hidden never renders (0x0 rects); make
+    // sure it is actually laid out before probing for the composer.
+    // ensureRendered is a no-op (null token) when already rendered.
+    let renderToken = null;
+    if (typeof windows.ensureRendered === 'function') {
+      try { renderToken = await windows.ensureRendered(id); } catch { renderToken = null; }
+    }
+    return { account, renderToken };
   }
 
   // Trusted-input send path: focus the composer, type via CDP
@@ -404,7 +478,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       return false;
     }
     const dbg = wc.debugger;
-    const focus = await wc.executeJavaScript(buildFocusComposerScript(), true).catch(() => null);
+    const focus = await execWithTimeout(wc, buildFocusComposerScript(), 8000).catch(() => null);
     if (!focus || !focus.ok) return false;
 
     for (const chunk of planTyping(prompt)) {
@@ -414,10 +488,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
     await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 250));
 
-    const value = await wc.executeJavaScript(buildComposerValueScript(), true).catch(() => null);
+    const value = await execWithTimeout(wc, buildComposerValueScript(), 8000).catch(() => null);
     if (typeof value !== 'string' || !value.trim()) return false;
 
-    const rect = await wc.executeJavaScript(buildSendButtonRectScript(), true).catch(() => null);
+    const rect = await execWithTimeout(wc, buildSendButtonRectScript(), 8000).catch(() => null);
     if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.y)) {
       const startX = rect.x - 42 - Math.random() * 30;
       const startY = rect.y - 8 - Math.random() * 8;
@@ -463,7 +537,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     } catch {
       // fall through to the script injection path (nothing was sent yet)
     }
-    const injected = await wc.executeJavaScript(buildInjectionScript(prompt), true);
+    const injected = await execWithTimeout(wc, buildInjectionScript(prompt), 12000);
     if (!injected || !injected.ok) {
       return { ok: false, reason: injected && injected.reason };
     }
@@ -476,14 +550,15 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号窗口已关闭' };
 
     const probe = await waitForComposer(id);
-    if (!probe) {
-      return { id, name: account.name, ok: false, error: '没有找到输入框，请确认已登录且停留在 muse.ai 对话页' };
+    if (!probe || !probe.ready) {
+      const where = probe && probe.url ? `（页面：${probe.url}）` : '';
+      return { id, name: account.name, ok: false, error: `没有找到输入框${where}，请确认已登录且停留在 muse.ai 对话页` };
     }
 
     let baseline = { count: 0, listText: '' };
     await new Promise((resolve) => setTimeout(resolve, 500));
     try {
-      const snapshot = await wc.executeJavaScript(buildCollectScript(), true);
+      const snapshot = await execWithTimeout(wc, buildCollectScript(), 8000);
       if (snapshot) baseline = snapshot;
     } catch {
       // baseline is optional
@@ -522,7 +597,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       }
       let snapshot = null;
       try {
-        snapshot = await current.executeJavaScript(buildCollectScript(), true);
+        snapshot = await execWithTimeout(current, buildCollectScript(), 8000);
       } catch {
         continue;
       }
@@ -541,7 +616,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       }
       if (snapshot.listText) listText = snapshot.listText;
       const noReplyYet = !lastText && snapshot.count <= baseline.count;
-      if (stable >= 2 && !snapshot.stop) {
+      if ((stable >= 2 && !snapshot.stop) || stable >= 4) {
         break;
       }
       if (noReplyYet && Date.now() - started > 35000 && !snapshot.stop) {
@@ -575,12 +650,19 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
   async function turn({ id, prompt, timeoutMs } = {}) {
     return enqueueAccountTask(id, async () => {
-      const { account, error } = await prepareAccount(id);
+      const prepared = await prepareAccount(id);
+      const { account, error, renderToken } = prepared;
       if (error) return { id, name: account.name, ok: false, error };
-      const cleanPrompt = clampPrompt(prompt);
-      if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
-      const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-      return runMember(account, cleanPrompt, wait);
+      try {
+        const cleanPrompt = clampPrompt(prompt);
+        if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
+        const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+        return await runMember(account, cleanPrompt, wait);
+      } finally {
+        if (renderToken && typeof windows.restoreAfterAutomation === 'function') {
+          try { windows.restoreAfterAutomation(renderToken); } catch { /* ignore */ }
+        }
+      }
     });
   }
 

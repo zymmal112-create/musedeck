@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.2-x64.exe`（安装版）或 `MuseDeck-2.3.2-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.3-x64.exe`（安装版）或 `MuseDeck-2.3.3-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -145,7 +145,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 88 个单元测试
+npm test          # 90 个单元测试
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
 ```
@@ -153,6 +153,13 @@ npm run dist      # 生成安装版与免安装版到 release/
 要求 Node.js 22+。`npm run icon` 可重新生成 `build/icon.ico` 与 `build/icon.png`。
 
 ## 更新记录
+
+### 2.3.3
+
+- 修复聊天发送报「没有找到输入框」：账号页若从打开起就隐藏，muse.ai 页面能加载但永不渲染（元素尺寸为 0、文本为空），输入框探针永远找不到。后台打开的账号页改为先可见加载、渲染完成后再隐藏；后台发送前会检查页面是否真正渲染，未渲染时短暂显示页面并在必要时重载恢复，发送完再恢复隐藏，不打断聊天界面。
+- 修复回复识别对不上新版 muse.ai 页面：历史消息带 sr-only 标签、新发消息是无标签气泡，旧收集逻辑会拿到历史旧消息当回复。改为按线程容器逐块分类（用户块 / 助手块 / 日期分隔）取最后一句助手回复。
+- 「停止生成」检测不再误报（`aria-busy` 加载容器不再算生成中）；回复文本持续稳定数秒即判定完成，不再等满超时。页面脚本执行加超时保护，页面卡住时不会拖死整轮发送。
+- `npm test` 共 90 项。
 
 ### 2.3.2
 

@@ -9,6 +9,8 @@ const {
   buildComposerValueScript,
   buildSendButtonRectScript,
   buildInjectionScript,
+  buildCollectScript,
+  buildComposerProbeScript,
 } = require('../src/main/group');
 
 test('打字计划分片拼回原文且延迟有上界', () => {
@@ -27,4 +29,18 @@ test('CDP 输入相关脚本可解析且包含选择器', () => {
     assert.doesNotThrow(() => new vm.Script(script));
   }
   assert.ok(buildSendButtonRectScript().includes('发送'));
+});
+
+test('收集脚本可解析、读取 muse sr-only 消息标签且不把 aria-busy 当停止', () => {
+  const script = buildCollectScript();
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.ok(script.includes('sr-only'));
+  assert.ok(script.includes('助手消息'));
+  assert.ok(!script.includes('aria-busy'));
+});
+
+test('输入框探测脚本包含 muse hatch 输入框选择器', () => {
+  const script = buildComposerProbeScript();
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.ok(script.includes('data-hatch-composer-prehydration-input'));
 });
