@@ -39,6 +39,12 @@ test('收集脚本可解析、读取 muse sr-only 消息标签且不把 aria-bus
   assert.ok(!script.includes('aria-busy'));
 });
 
+test('注入脚本在点击未生效时用 Enter 重试', () => {
+  const script = buildInjectionScript('你好');
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.ok(script.includes('pressEnter'));
+});
+
 test('输入框探测脚本包含 muse hatch 输入框选择器', () => {
   const script = buildComposerProbeScript();
   assert.doesNotThrow(() => new vm.Script(script));

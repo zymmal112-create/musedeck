@@ -118,22 +118,39 @@ function buildInjectionScript(prompt) {
     composer.dispatchEvent(new Event('change', { bubbles: true }));
   }
   return new Promise((resolve) => {
+    const readValue = () => (tag === 'TEXTAREA' || tag === 'INPUT' ? composer.value : (composer.innerText || ''));
+    const pressEnter = () => {
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        composer.dispatchEvent(new KeyboardEvent(type, {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+          bubbles: true, cancelable: true,
+        }));
+      }
+    };
     setTimeout(() => {
       const send = find(sendSelectors, (node) => !node.disabled && node.getAttribute('aria-disabled') !== 'true');
       let clicked = false;
       if (send) {
         try { send.click(); clicked = true; } catch {}
       }
-      if (!clicked) {
-        for (const type of ['keydown', 'keypress', 'keyup']) {
-          composer.dispatchEvent(new KeyboardEvent(type, {
-            key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
-            bubbles: true, cancelable: true,
-          }));
-        }
-      }
+      if (!clicked) pressEnter();
       setTimeout(() => {
-        const value = tag === 'TEXTAREA' || tag === 'INPUT' ? composer.value : (composer.innerText || '');
+        // A click that missed (overlay, moved button) leaves the prompt
+        // sitting in the composer; retry once with Enter before giving up.
+        if (readValue().trim() === prompt.trim() && prompt.trim()) {
+          pressEnter();
+          setTimeout(() => {
+            const value = readValue();
+            resolve({
+              ok: true,
+              clicked,
+              cleared: !value || value.trim().length === 0 || value.trim() !== prompt.trim(),
+              composer: tag,
+            });
+          }, 700);
+          return;
+        }
+        const value = readValue();
         resolve({
           ok: true,
           clicked,
@@ -466,10 +483,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
   // Trusted-input send path: focus the composer, type via CDP
   // Input.insertText in human-timed chunks, then dispatch real mouse
-  // events at the send button. Returns false (before anything was sent)
-  // when the CDP path is unavailable so callers can fall back to the
-  // script injection path. Once the mouse press is dispatched we never
-  // fall back, to avoid sending the message twice.
+  // events at the send button. A successful send clears the composer;
+  // when the prompt is still sitting there after a click (and a trusted
+  // Enter retry), nothing was sent, so returning false lets callers fall
+  // back to script injection without risking a duplicate message.
   async function typeAndSendViaCdp(wc, prompt) {
     if (!wc || wc.isDestroyed()) return false;
     try {
@@ -518,17 +535,24 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       } catch {
         if (!pressed) throw new Error('鼠标点击失败');
       }
-      return true;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const afterClick = await execWithTimeout(wc, buildComposerValueScript(), 8000).catch(() => null);
+      if (typeof afterClick === 'string' && !afterClick.trim()) return true;
+      if (typeof afterClick !== 'string') return true;
+      // Click missed: fall through to the trusted Enter retry below.
+    } else {
+      // No visible send button: trusted Enter key as the send gesture.
     }
-
-    // No visible send button: trusted Enter key as the send gesture.
     await dbg.sendCommand('Input.dispatchKeyEvent', {
       type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
     });
     await dbg.sendCommand('Input.dispatchKeyEvent', {
       type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
     });
-    return true;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const afterEnter = await execWithTimeout(wc, buildComposerValueScript(), 8000).catch(() => null);
+    if (typeof afterEnter !== 'string') return true;
+    return !afterEnter.trim();
   }
 
   async function sendPromptViaAnyPath(wc, prompt) {
@@ -540,6 +564,9 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     const injected = await execWithTimeout(wc, buildInjectionScript(prompt), 12000);
     if (!injected || !injected.ok) {
       return { ok: false, reason: injected && injected.reason };
+    }
+    if (injected.cleared === false) {
+      return { ok: false, reason: 'send-not-confirmed' };
     }
     return { ok: true, clicked: Boolean(injected.clicked), via: 'script' };
   }
@@ -577,7 +604,9 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         ok: false,
         error: sent && sent.reason === 'composer-missing'
           ? '没有找到输入框，请确认已登录'
-          : '无法把问题写入输入框',
+          : sent && sent.reason === 'send-not-confirmed'
+            ? '消息没能发出去（仍留在输入框未发送），请重试'
+            : '无法把问题写入输入框',
       };
     }
 
@@ -619,7 +648,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       if ((stable >= 2 && !snapshot.stop) || stable >= 4) {
         break;
       }
-      if (noReplyYet && Date.now() - started > 35000 && !snapshot.stop) {
+      // A freshly logged-in or woken agent can take well over 35s to start
+      // its first reply (cold boot); only give up when nothing has
+      // appeared for 90s and nothing is generating.
+      if (noReplyYet && Date.now() - started > 90000 && !snapshot.stop) {
         break;
       }
     }
