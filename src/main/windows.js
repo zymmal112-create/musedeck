@@ -464,7 +464,6 @@ class AccountWindows {
         sandbox: true,
         spellcheck: true,
         webviewTag: false,
-        backgroundThrottling: false,
       },
     });
     try {
@@ -528,7 +527,6 @@ class AccountWindows {
         sandbox: true,
         spellcheck: true,
         webviewTag: false,
-        backgroundThrottling: false,
       },
     });
     win.setMenuBarVisibility(false);
@@ -702,17 +700,19 @@ class AccountWindows {
       // proxy resets mid-chain; the chain usually continues or succeeds on
       // retry, so never alarm the user for those.
       if (/facebook\.com|instagram\.com|auth\.meta\.com|redirect-cycle/.test(url)) return;
-      // First failure of this load: silently reload once after a pause.
-      // Only if that also fails do we surface an error (and mark the
-      // account as load-failed on the dashboard).
-      if ((entry.retryCount || 0) < 1) {
-        entry.retryCount = (entry.retryCount || 0) + 1;
+      // Transient proxy-node deaths frequently fail a load that succeeds
+      // seconds later on a fresh node: silently reload with backoff up
+      // to 3 times before surfacing an error (and marking the account
+      // as load-failed on the dashboard).
+      if ((entry.retryCount || 0) < 3) {
+        const attempt = entry.retryCount || 0;
+        entry.retryCount = attempt + 1;
         entry.loading = false;
         const seq = entry.loadSeq || 0;
         setTimeout(() => {
           if (wc.isDestroyed() || (entry.loadSeq || 0) !== seq) return;
           wc.reload();
-        }, 2500);
+        }, 2500 * (2 ** attempt));
         return;
       }
       entry.loading = false;
