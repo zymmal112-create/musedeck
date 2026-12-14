@@ -639,6 +639,16 @@ class AccountWindows {
       child.webContents.on('will-navigate', (event, target) => {
         if (!/^https?:/i.test(target)) event.preventDefault();
       });
+      // Auth popups go white when their renderer dies; respawn once.
+      let popupRecovered = false;
+      child.webContents.on('render-process-gone', () => {
+        this.logger.warn('登录弹窗页面进程崩溃', { id: account.id });
+        if (popupRecovered || child.webContents.isDestroyed()) return;
+        popupRecovered = true;
+        setTimeout(() => {
+          if (!child.webContents.isDestroyed()) child.webContents.reload();
+        }, 800);
+      });
     });
 
     wc.on('will-navigate', (event, target) => {
@@ -672,6 +682,7 @@ class AccountWindows {
       entry.loaded = true;
       entry.loadFailed = false;
       entry.retryCount = 0;
+      entry.crashCount = 0;
       this.#applyFingerprint(wc, account);
       if (entry.kind === 'view') {
         // Keep a background-opened view visible briefly past load so the
@@ -720,6 +731,50 @@ class AccountWindows {
       entry.loadFailed = true;
       if (entry.kind === 'view') this.#applyVisibility();
       notify('error', { errorCode, errorDescription });
+    });
+
+    // A crashed renderer leaves a permanently white view (no load
+    // failure is ever fired): respawn it by reloading, capped so a
+    // crash-looping page cannot reload forever. Counter resets on the
+    // next successful load.
+    wc.on('render-process-gone', (_event, details) => {
+      const reason = (details && details.reason) || 'unknown';
+      this.logger.warn('页面进程崩溃', { id: account.id, reason, exitCode: details && details.exitCode });
+      entry.crashCount = (entry.crashCount || 0) + 1;
+      entry.loading = false;
+      if (entry.crashCount > 3) {
+        entry.loadFailed = true;
+        if (entry.kind === 'view') this.#applyVisibility();
+        notify('error', { errorCode: reason, errorDescription: '页面进程崩溃' });
+        return;
+      }
+      const delayMs = 1000 * entry.crashCount;
+      setTimeout(() => {
+        if (!wc.isDestroyed()) wc.reload();
+      }, delayMs);
+    });
+
+    // A hung renderer (long task / memory pressure) fires no crash:
+    // if it stays unresponsive for 10s, force a reload.
+    wc.on('unresponsive', () => {
+      this.logger.warn('页面无响应', { id: account.id });
+      if (entry.unresponsiveTimer) clearTimeout(entry.unresponsiveTimer);
+      entry.loading = true;
+      if (entry.kind === 'view') this.#applyVisibility();
+      notify('loading', {});
+      entry.unresponsiveTimer = setTimeout(() => {
+        entry.unresponsiveTimer = null;
+        if (!wc.isDestroyed()) wc.reload();
+      }, 10000);
+      entry.unresponsiveTimer.unref?.();
+    });
+
+    wc.on('responsive', () => {
+      if (!entry.unresponsiveTimer) return;
+      clearTimeout(entry.unresponsiveTimer);
+      entry.unresponsiveTimer = null;
+      entry.loading = false;
+      if (entry.kind === 'view') this.#applyVisibility();
     });
 
     wc.on('context-menu', (_event, params) => {
@@ -1151,6 +1206,10 @@ class AccountWindows {
     if (entry.hydrateTimer) {
       clearTimeout(entry.hydrateTimer);
       entry.hydrateTimer = null;
+    }
+    if (entry.unresponsiveTimer) {
+      clearTimeout(entry.unresponsiveTimer);
+      entry.unresponsiveTimer = null;
     }
     this.#flushSessionStorage(entry.session);
     try {

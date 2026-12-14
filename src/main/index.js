@@ -635,7 +635,7 @@ function handleWindowStatus(payload) {
       const account = findAccount(state, payload.id);
       const name = account ? account.name : '账号';
       logger.warn('账号页面加载失败', payload);
-      showNotice('error', `${name} 页面加载失败（${payload.errorDescription || payload.errorCode}），已自动重试过一次，可在窗口内按 Ctrl+R 再试。`);
+      showNotice('error', `${name} 页面加载失败（${payload.errorDescription || payload.errorCode}），已自动重试多次，可在窗口内按 Ctrl+R 再试。`);
     }
   }
   if (payload.type === 'loaded' && payload.id && quota) {
