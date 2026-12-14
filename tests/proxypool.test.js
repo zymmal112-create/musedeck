@@ -6,6 +6,7 @@ const {
   generateSid,
   parseStatePool,
   pickState,
+  pickCity,
   renderUsername,
   buildPoolProxy,
   poolAppliesTo,
@@ -34,19 +35,37 @@ test('州池解析去重并按顺序轮流分配', () => {
   assert.deepEqual(parseStatePool(null), []);
 });
 
-test('用户名模板渲染 sid 与州', () => {
-  const rendered = renderUsername('cgpq1-region-US-st-{st}-sid-{sid}-t-120', { sid: 'Ab3dEf7h', st: 'newyork' });
-  assert.equal(rendered, 'cgpq1-region-US-st-newyork-sid-Ab3dEf7h-t-120');
+test('用户名模板渲染 sid、州与城市', () => {
+  const rendered = renderUsername('cgpq1-region-US-st-{st}-city-{city}-sid-{sid}-t-10080', {
+    sid: 'Ab3dEf7h',
+    st: 'Nevada',
+    city: 'LasVegas',
+  });
+  assert.equal(rendered, 'cgpq1-region-US-st-Nevada-city-LasVegas-sid-Ab3dEf7h-t-10080');
   assert.equal(renderUsername('u-{state}', { st: 'Texas' }), 'u-Texas');
+  assert.equal(
+    renderUsername('u-st-{st}-city-{city}-sid-{sid}', { st: 'Texas', sid: 'x' }),
+    'u-st-Texas-sid-x',
+  );
+});
+
+test('城市池按顺序取值，留空时省略 city 段', () => {
+  assert.equal(pickCity('Tampa,Chicago,VirginiaBeach', 0), 'Tampa');
+  assert.equal(pickCity('Tampa,Chicago,VirginiaBeach', 3), 'Tampa');
+  assert.equal(pickCity('', 1), '');
+  assert.equal(
+    renderUsername('u-st-{st}-city-{city}-sid-{sid}-t-10080', { st: 'Florida', sid: 'x', city: '' }),
+    'u-st-Florida-sid-x-t-10080',
+  );
 });
 
 test('代理池只在开启且配置完整时生成代理', () => {
   const base = {
     enabled: true, mode: 'http', host: 'us.cliproxy.io', port: 3010,
-    usernameTemplate: 'u-region-US-st-{st}-sid-{sid}-t-120', password: 'secret',
+    usernameTemplate: 'u-region-US-st-{st}-city-{city}-sid-{sid}-t-10080', password: 'secret',
   };
-  const proxy = buildPoolProxy(base, { sid: 'Ab3dEf7h', st: 'Nevada' });
-  assert.equal(proxy.username, 'u-region-US-st-Nevada-sid-Ab3dEf7h-t-120');
+  const proxy = buildPoolProxy(base, { sid: 'Ab3dEf7h', st: 'Nevada', city: 'LasVegas' });
+  assert.equal(proxy.username, 'u-region-US-st-Nevada-city-LasVegas-sid-Ab3dEf7h-t-10080');
   assert.equal(proxy.host, 'us.cliproxy.io');
   assert.equal(proxy.port, 3010);
   assert.equal(buildPoolProxy({ ...base, enabled: false }, { sid: 'x', st: 'Nevada' }), null);
@@ -88,11 +107,12 @@ test('设置规范化包含默认关闭的代理池且保留加密密码', () =>
   const saved = normalizeSettings({
     proxyPool: {
       enabled: true, host: 'us.cliproxy.io', port: '3010',
-      usernameTemplate: 'u-region-US-st-{st}-sid-{sid}-t-120',
-      states: 'Nevada,newyork', passwordEnc: 'ciphertext',
+      usernameTemplate: 'u-region-US-st-{st}-city-{city}-sid-{sid}-t-10080',
+      states: 'Nevada,Texas', cities: 'LasVegas,Houston', passwordEnc: 'ciphertext',
     },
   });
   assert.equal(saved.proxyPool.enabled, true);
+  assert.equal(saved.proxyPool.cities, 'LasVegas,Houston');
   assert.equal(saved.proxyPool.passwordEnc, 'ciphertext');
   assert.equal(saved.proxyPool.password, '');
 });

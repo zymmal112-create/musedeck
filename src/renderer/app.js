@@ -176,6 +176,7 @@ const els = {
   sPoolPort: $('#s-pool-port'),
   sPoolUsername: $('#s-pool-username'),
   sPoolStates: $('#s-pool-states'),
+  sPoolCities: $('#s-pool-cities'),
   sPoolPassword: $('#s-pool-password'),
   sSleep: $('#s-sleep'),
   sMax: $('#s-max'),
@@ -3028,6 +3029,7 @@ function openSettings() {
   els.sPoolPort.value = pool.port ? String(pool.port) : '';
   els.sPoolUsername.value = pool.usernameTemplate || '';
   els.sPoolStates.value = pool.states || '';
+  els.sPoolCities.value = pool.cities || '';
   els.sPoolPassword.value = '';
   els.sPoolPassword.placeholder = pool.hasPassword ? '已保存，留空保持不变' : '没有可留空';
   els.sSleep.value = String(settings.sleepAfterMinutes);
@@ -3070,6 +3072,7 @@ async function saveSettings(event) {
         port: Math.min(65535, Math.max(1, Number(els.sPoolPort.value) || 3010)),
         usernameTemplate: els.sPoolUsername.value.trim(),
         states: els.sPoolStates.value.trim(),
+        cities: els.sPoolCities.value.trim(),
         ...(els.sPoolPassword.value ? { password: els.sPoolPassword.value } : {}),
       },
       sleepAfterMinutes: Math.min(240, Math.max(0, Number(els.sSleep.value) || 0)),

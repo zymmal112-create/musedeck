@@ -26,21 +26,32 @@ function parseStatePool(value) {
   return out;
 }
 
-function pickState(states, index) {
-  const list = parseStatePool(states);
+function pickFromPool(values, index) {
+  const list = parseStatePool(values);
   if (!list.length) return '';
   const raw = Math.floor(Number(index) || 0);
   return list[((raw % list.length) + list.length) % list.length];
 }
 
-function renderUsername(template, { sid = '', st = '' } = {}) {
-  return String(template || '')
+function pickState(states, index) {
+  return pickFromPool(states, index);
+}
+
+function pickCity(cities, index) {
+  return pickFromPool(cities, index);
+}
+
+function renderUsername(template, { sid = '', st = '', city = '' } = {}) {
+  let out = String(template || '');
+  if (city) out = out.replaceAll('{city}', String(city));
+  else out = out.replaceAll('-city-{city}', '').replaceAll('{city}', '');
+  return out
     .replaceAll('{sid}', String(sid))
     .replaceAll('{st}', String(st))
     .replaceAll('{state}', String(st));
 }
 
-function buildPoolProxy(pool, { sid = generateSid(), st = '' } = {}) {
+function buildPoolProxy(pool, { sid = generateSid(), st = '', city = '' } = {}) {
   if (!pool || pool.enabled !== true) return null;
   const host = String(pool.host || '').trim();
   const port = Number(pool.port) || 0;
@@ -51,7 +62,7 @@ function buildPoolProxy(pool, { sid = generateSid(), st = '' } = {}) {
     mode: POOL_MODES.includes(pool.mode) ? pool.mode : 'http',
     host,
     port,
-    username: renderUsername(template, { sid, st }),
+    username: renderUsername(template, { sid, st, city }),
     password,
     passwordEnc: '',
     bypass: '<local>',
@@ -66,6 +77,7 @@ module.exports = {
   generateSid,
   parseStatePool,
   pickState,
+  pickCity,
   renderUsername,
   buildPoolProxy,
   poolAppliesTo,

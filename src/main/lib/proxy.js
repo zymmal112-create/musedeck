@@ -88,6 +88,24 @@ class SocketReader {
         return;
       }
     }
+    if (pending.type === 'any') {
+      let best = -1;
+      let bestEnd = -1;
+      for (const delimiter of pending.delimiters) {
+        const idx = this.buffer.indexOf(delimiter);
+        if (idx >= 0 && (best < 0 || idx < best)) {
+          best = idx;
+          bestEnd = idx + delimiter.length;
+        }
+      }
+      if (best >= 0) {
+        const out = this.buffer.subarray(0, bestEnd);
+        this.buffer = this.buffer.subarray(bestEnd);
+        this.pending = null;
+        pending.resolve(out);
+        return;
+      }
+    }
     if (this.error) {
       this.pending = null;
       pending.reject(this.error);
@@ -110,6 +128,31 @@ class SocketReader {
     return new Promise((resolve, reject) => {
       this.pending = { type: 'until', delimiter, resolve, reject };
       this.#pump();
+    });
+  }
+
+  readUntilAny(delimiters) {
+    return new Promise((resolve, reject) => {
+      this.pending = { type: 'any', delimiters, resolve, reject };
+      this.#pump();
+    });
+  }
+
+  readFailureBody(timeoutMs = 800) {
+    if (this.buffer.length || this.closed) return Promise.resolve(this.buffer.toString('utf8'));
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.socket.removeListener('close', finish);
+        this.socket.removeListener('end', finish);
+        resolve(this.buffer.toString('utf8'));
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      this.socket.once('close', finish);
+      this.socket.once('end', finish);
     });
   }
 }
@@ -176,6 +219,14 @@ function proxyAuthHeader(proxy) {
   return `Proxy-Authorization: Basic ${token}\r\n`;
 }
 
+function proxyFailureReason(body) {
+  const text = String(body || '').replace(/\r/g, '').trim();
+  if (!text) return '';
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const line = lines.find((item) => /^msg\s*:/i.test(item)) || lines[0] || '';
+  return line.replace(/^msg\s*:\s*/i, '').replace(/\s+/g, ' ').slice(0, 240);
+}
+
 async function openHttpTunnel(proxy, host, port, timeoutMs) {
   const secureToProxy = proxy.mode === 'https';
   let socket;
@@ -207,11 +258,26 @@ async function openHttpTunnel(proxy, host, port, timeoutMs) {
   socket.write(
     `CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${proxyAuthHeader(proxy)}Proxy-Connection: keep-alive\r\n\r\n`,
   );
-  const head = (await withTimeout(reader.readUntil(Buffer.from('\r\n\r\n')), timeoutMs, '代理响应超时')).toString('latin1');
-  const status = head.split('\r\n')[0] || '';
+  const headBuf = await withTimeout(
+    reader.readUntilAny([Buffer.from('\r\n\r\n'), Buffer.from('\n\n')]),
+    timeoutMs,
+    '代理响应超时',
+  );
+  const head = headBuf.toString('latin1');
+  const status = head.split(/\r?\n/)[0] || '';
   const match = status.match(/^HTTP\/1\.[01]\s+(\d{3})/);
   if (!match) throw new Error('代理返回了无法识别的响应');
-  if (match[1] !== '200') throw new Error(`代理拒绝连接（HTTP ${match[1]}）`);
+  if (match[1] !== '200') {
+    const reason = proxyFailureReason(await reader.readFailureBody());
+    let label = `代理拒绝连接（HTTP ${match[1]}）`;
+    if (match[1] === '407') label = '代理要求认证，请填写用户名和密码（HTTP 407）';
+    else if (match[1] === '403' && /auth(?:entication)?\s+failed|password/i.test(reason)) {
+      label = '代理用户名或密码不正确（HTTP 403）';
+    } else if (match[1] === '403') {
+      label = '代理拒绝了这次连接（HTTP 403）';
+    }
+    throw new Error(`${label}${reason ? `：${reason}` : ''}`);
+  }
   return socket;
 }
 

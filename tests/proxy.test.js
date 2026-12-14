@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildProxyConfig, describeProxy, isRemote } = require('../src/main/lib/proxy');
+const net = require('node:net');
+const { buildProxyConfig, describeProxy, isRemote, testProxy } = require('../src/main/lib/proxy');
 const { normalizeProxy, normalizeSettings, normalizeTags, normalizeAvatar, normalizeState } = require('../src/main/lib/validation');
 
 test('代理规则生成', () => {
@@ -70,4 +71,25 @@ test('脏数据不会导致整个状态加载失败', () => {
   assert.equal(state.accounts.length, 1);
   assert.equal(state.accounts[0].name, '正常');
   assert.equal(state.settings.theme, 'light');
+});
+
+test('HTTP 代理用 LF 换行返回 403 时显示真实原因', async () => {
+  const server = net.createServer((socket) => {
+    socket.once('data', () => {
+      socket.end('HTTP/1.1 403 Forbidden\nContent-Type: text/plain\nProxy-Authenticate: Basic realm="proxy"\n\nmsg: account password auth failed');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    const result = await testProxy(
+      { mode: 'http', host: '127.0.0.1', port, username: 'u', password: 'p' },
+      { timeoutMs: 3000 },
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.error, /HTTP 403/);
+    assert.match(result.error, /account password auth failed/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

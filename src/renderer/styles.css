@@ -1212,9 +1212,9 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 
 .proxy-fields { animation: fade-in 0.2s ease; }
 
-.test-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.test-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; flex-wrap: wrap; }
 
-.proxy-result { font-size: 11px; color: var(--faint); }
+.proxy-result { font-size: 11px; color: var(--faint); flex: 1 1 auto; min-width: 0; line-height: 1.5; word-break: break-word; }
 .proxy-result.ok { color: var(--green); }
 .proxy-result.err { color: var(--red); }
 .proxy-result.testing { color: var(--muted); }

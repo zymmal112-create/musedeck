@@ -512,13 +512,18 @@
             </div>
             <div class="field">
               <label for="s-pool-username">用户名模板</label>
-              <input id="s-pool-username" placeholder="youruser-region-US-st-{st}-sid-{sid}-t-10080" autocomplete="off" spellcheck="false">
-              <span class="hint"><code>{sid}</code> 每账号随机会话号，<code>{st}</code> 从下方州池轮流取值。ClipProxy 格式：region-国家-st-州名-sid-会话-t-分钟（州名无空格，纽约写 newyork）。</span>
+              <input id="s-pool-username" placeholder="youruser-region-US-st-{st}-city-{city}-sid-{sid}-t-10080" autocomplete="off" spellcheck="false">
+              <span class="hint"><code>{sid}</code> 每账号随机会话号，<code>{st}</code>/<code>{city}</code> 从下方州池和城市池按顺序取值。ClipProxy 格式：region-国家-st-州名-city-城市名-sid-会话-t-分钟；城市名允许空格（如 Virginia Beach、Las Vegas）。</span>
             </div>
             <div class="field">
-              <label for="s-pool-states">州池（逗号分隔，轮流分配）</label>
-              <input id="s-pool-states" placeholder="Nevada,newyork,California,Texas,Florida" autocomplete="off" spellcheck="false">
-              <span class="hint">粘性到期换 IP 后仍在同一州内（官方只有州级参数、无城市级）；留空则只按国家分配。</span>
+              <label for="s-pool-states">州池（逗号分隔，按顺序轮流分配）</label>
+              <input id="s-pool-states" placeholder="Florida,Illinois,Virginia,Texas,Massachusetts,Nevada,Pennsylvania" autocomplete="off" spellcheck="false">
+              <span class="hint">名称须与服务商城市库一致；纽约等不支持的地点会被静默忽略并落到随机州。</span>
+            </div>
+            <div class="field">
+              <label for="s-pool-cities">城市池（与州池按顺序一一对应）</label>
+              <input id="s-pool-cities" placeholder="Tampa,Chicago,Virginia Beach,Houston,Boston,Las Vegas,Philadelphia" autocomplete="off" spellcheck="false">
+              <span class="hint">城市名为英文，可含空格；留空则只按州分配。城市名可能重名或被静默忽略，务必在账号里点「测试代理」确认实际落地城市。</span>
             </div>
             <div class="field">
               <label for="s-pool-password">代理密码</label>

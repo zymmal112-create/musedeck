@@ -22,7 +22,7 @@ const {
 const { buildTurnPrompt, MAX_MEMBERS } = require('./lib/chatroom');
 const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
-const { buildPoolProxy, pickState, poolAppliesTo } = require('./lib/proxypool');
+const { buildPoolProxy, pickState, pickCity, poolAppliesTo } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
 const { exportBackup, importBackup, mergeBackupData } = require('./backup');
 const { isMuseUrl } = require('./windows');
@@ -171,8 +171,10 @@ function registerIpc(ctx) {
     const account = createAccount(ctx.state, payload || {});
     const pool = ctx.state.settings.proxyPool;
     if (pool && pool.enabled && poolAppliesTo(account.proxy)) {
-      const st = pickState(pool.states, ctx.state.accounts.length - 1);
-      const proxy = buildPoolProxy(pool, { st });
+      const index = ctx.state.accounts.length - 1;
+      const st = pickState(pool.states, index);
+      const city = pickCity(pool.cities, index);
+      const proxy = buildPoolProxy(pool, { st, city });
       if (proxy) account.proxy = normalizeProxy(proxy);
     }
     const duplicate = duplicateProxyOwner(account.proxy, account.id);

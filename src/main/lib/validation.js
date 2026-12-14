@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS = {
     port: 3010,
     usernameTemplate: '',
     states: '',
+    cities: '',
     password: '',
     passwordEnc: '',
   },
@@ -143,6 +144,7 @@ function normalizeProxyPool(raw) {
     port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3010,
     usernameTemplate: text(pool.usernameTemplate, 256),
     states: text(pool.states, 256),
+    cities: text(pool.cities, 256),
     password: typeof pool.password === 'string' ? pool.password.slice(0, 256) : '',
     passwordEnc: typeof pool.passwordEnc === 'string' ? pool.passwordEnc.slice(0, 8192) : '',
   };
