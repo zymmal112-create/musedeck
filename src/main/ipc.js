@@ -22,7 +22,7 @@ const {
 const { buildTurnPrompt, MAX_MEMBERS } = require('./lib/chatroom');
 const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
-const { buildPoolProxy, pickState, pickCity, poolAppliesTo } = require('./lib/proxypool');
+const { buildPoolProxy, pickState, pickCity, poolAppliesTo, timezoneForState, geoForCity, poolLocale } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
 const { exportBackup, importBackup, mergeBackupData } = require('./backup');
 const { isMuseUrl } = require('./windows');
@@ -175,7 +175,20 @@ function registerIpc(ctx) {
       const st = pickState(pool.states, index);
       const city = pickCity(pool.cities, index);
       const proxy = buildPoolProxy(pool, { st, city });
-      if (proxy) account.proxy = normalizeProxy(proxy);
+      if (proxy) {
+        account.proxy = normalizeProxy(proxy);
+        // Match fingerprint defaults to the assigned egress so a fresh
+        // account does not inherit the system timezone/locale/geo.
+        if (!account.timezone) account.timezone = timezoneForState(st);
+        if (!account.locale) account.locale = poolLocale(pool);
+        if (!Number.isFinite(account.geoLat) || !Number.isFinite(account.geoLon)) {
+          const geo = geoForCity(city);
+          if (geo) {
+            account.geoLat = geo.lat;
+            account.geoLon = geo.lon;
+          }
+        }
+      }
     }
     const duplicate = duplicateProxyOwner(account.proxy, account.id);
     if (duplicate) {
@@ -841,6 +854,25 @@ function registerIpc(ctx) {
 
   handle('proxy:test', async (payload) => {
     const proxy = normalizeProxy(payload);
+    // The editor leaves the password blank to mean "keep the saved one";
+    // testing with an empty password always 403s, so fall back to the
+    // stored password for the account being edited (or the account whose
+    // username/host/port match) before testing.
+    if (!proxy.password && payload && typeof payload === 'object') {
+      const byId = payload.accountId
+        ? (ctx.state.accounts || []).find((entry) => entry.id === payload.accountId)
+        : null;
+      const byUsername = !byId && proxy.username
+        ? (ctx.state.accounts || []).find((entry) => entry.proxy
+          && entry.proxy.username === proxy.username
+          && entry.proxy.host === proxy.host
+          && Number(entry.proxy.port) === proxy.port)
+        : null;
+      const stored = (byId || byUsername) && (byId || byUsername).proxy
+        ? (byId || byUsername).proxy.password || ''
+        : '';
+      if (stored) proxy.password = stored;
+    }
     return testProxy(proxy, { timeoutMs: 15000 });
   });
 

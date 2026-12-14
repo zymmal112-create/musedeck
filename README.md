@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.6-x64.exe`（安装版）或 `MuseDeck-2.3.6-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.7-x64.exe`（安装版）或 `MuseDeck-2.3.7-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -145,7 +145,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 91 个单元测试
+npm test          # 92 个单元测试
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
 ```
@@ -153,6 +153,12 @@ npm run dist      # 生成安装版与免安装版到 release/
 要求 Node.js 22+。`npm run icon` 可重新生成 `build/icon.ico` 与 `build/icon.png`。
 
 ## 更新记录
+
+### 2.3.7
+
+- 修复编辑账号时点「测试代理」误报密码错误（HTTP 403）：编辑器密码栏留空表示保持已存密码，测试时自动改用该账号已存的密码，不再拿空密码去连代理。
+- 代理池新建账号自动匹配指纹：分配到州/城市后自动填对应时区、US 语言（en-US）和城市地理坐标（已有预设不覆盖），不再默认跟随系统。
+- `npm test` 共 92 项。
 
 ### 2.3.6
 

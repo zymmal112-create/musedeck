@@ -10,6 +10,9 @@ const {
   renderUsername,
   buildPoolProxy,
   poolAppliesTo,
+  timezoneForState,
+  geoForCity,
+  poolLocale,
 } = require('../src/main/lib/proxypool');
 const { normalizeSettings, normalizeState } = require('../src/main/lib/validation');
 
@@ -79,6 +82,20 @@ test('只有跟随系统或直连的账号才自动分配', () => {
   assert.equal(poolAppliesTo({ mode: 'direct' }), true);
   assert.equal(poolAppliesTo({ mode: 'http', host: 'x' }), false);
   assert.equal(poolAppliesTo(null), true);
+});
+
+test('州名映射时区、城市映射坐标、US 模板映射 en-US', () => {
+  assert.equal(timezoneForState('Nevada'), 'America/Los_Angeles');
+  assert.equal(timezoneForState('Texas'), 'America/Chicago');
+  assert.equal(timezoneForState('Florida'), 'America/New_York');
+  assert.equal(timezoneForState('North Carolina'), 'America/New_York');
+  assert.equal(timezoneForState(''), '');
+  assert.deepEqual(geoForCity('Las Vegas'), { lat: 36.1699, lon: -115.1398 });
+  assert.deepEqual(geoForCity('Virginia Beach'), { lat: 36.8529, lon: -75.978 });
+  assert.equal(geoForCity('不存在的城市'), null);
+  assert.equal(poolLocale({ usernameTemplate: 'u-region-US-st-{st}-sid-{sid}' }), 'en-US');
+  assert.equal(poolLocale({ usernameTemplate: 'u-region-GB-sid-{sid}' }), '');
+  assert.equal(poolLocale(null), '');
 });
 
 test('群组规范化过滤不存在的成员并要求至少两人', () => {

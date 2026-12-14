@@ -2847,7 +2847,7 @@ async function testProxy() {
   els.proxyResult.className = 'proxy-result testing';
   els.proxyResult.textContent = '正在测试…';
   try {
-    const result = await api.testProxy(proxy);
+    const result = await api.testProxy({ ...proxy, accountId: state.editingId || '' });
     if (result.ok) {
       els.proxyResult.className = 'proxy-result ok';
       els.proxyResult.textContent = `连通 · 出口 IP ${result.ip || '未知'} · ${result.latencyMs} ms`;
