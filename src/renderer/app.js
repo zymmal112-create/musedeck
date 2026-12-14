@@ -2234,8 +2234,8 @@ function renderChatMessages() {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
-async function chatTurnFor(runId, account, options) {
-  if (runId !== state.chat.runId || state.chat.stopped) return false;
+async function chatTurnResult(runId, account, options) {
+  if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
   setChatStatus(`「${account.name}」正在回复…`);
   const messages = state.chat.messages
     .filter((message) => message.role === 'user' || message.role === 'member')
@@ -2259,12 +2259,13 @@ async function chatTurnFor(runId, account, options) {
       timeoutMs: 180000,
     });
   } catch (err) {
-    if (runId !== state.chat.runId) return false;
+    if (runId !== state.chat.runId) return { ok: false, error: '' };
     state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
     renderChatMessages();
-    return false;
+    persistChatHistorySoon();
+    return { ok: false, error: err.message };
   }
-  if (runId !== state.chat.runId) return false;
+  if (runId !== state.chat.runId) return { ok: false, error: '' };
   const result = response && response.result;
   if (result && result.ok && result.text) {
     const roleLabel = skillNameById(account.skillId) || '';
@@ -2286,6 +2287,13 @@ async function chatTurnFor(runId, account, options) {
     });
   }
   renderChatMessages();
+  persistChatHistorySoon();
+  const turnOk = Boolean(result && result.ok && result.text);
+  return { ok: turnOk, error: turnOk ? '' : ((result && result.error) || '没有收到回复') };
+}
+
+async function chatTurnFor(runId, account, options) {
+  const result = await chatTurnResult(runId, account, options);
   return Boolean(result && result.ok);
 }
 
@@ -2425,10 +2433,18 @@ async function sendChatMessage() {
   }
   const runTurn = async (account) => {
     try {
-      let ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
-      if (!ok && runId === state.chat.runId && !state.chat.stopped) {
+      const first = await chatTurnResult(runId, account, { mode: 'chat', userMessage: prompt });
+      let ok = Boolean(first && first.ok);
+      const errorText = String((first && first.error) || '');
+      // Deterministic failures (not logged in / page never loaded) will
+      // fail identically on retry and only double the wait; retry once
+      // only for transient-looking failures (timeouts, no reply yet).
+      const deterministic = !/等待超时/.test(errorText)
+        && /没有找到输入框|页面没有加载到|账号窗口|不存在/.test(errorText);
+      if (!ok && !deterministic && runId === state.chat.runId && !state.chat.stopped) {
         setChatStatus(`「${account.name}」未回复，正在重试一次…`);
-        ok = await chatTurnFor(runId, account, { mode: 'chat', userMessage: prompt });
+        const second = await chatTurnResult(runId, account, { mode: 'chat', userMessage: prompt });
+        ok = Boolean(second && second.ok);
       }
       return ok;
     } catch {
@@ -2458,16 +2474,31 @@ async function sendChatMessage() {
     }
   };
   if (!isSingle && targets.length > 1) {
-    // First wave runs in parallel across accounts; hand-offs stay sequential.
+    // First wave runs across accounts in batches of 4 (all-at-once with
+    // 8+ members thrashes the shared proxy gateway and renderer memory);
+    // hand-offs stay sequential.
     targets.forEach((account) => turnCounts.set(account.id, 1));
-    const settled = await Promise.allSettled(targets.map(async (account, index) => {
-      if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 700));
-      return { account, ok: await runTurn(account) };
-    }));
-    const wave = settled.map((entry, index) => ({
-      account: targets[index],
-      ok: entry.status === 'fulfilled' && Boolean(entry.value && entry.value.ok),
-    }));
+    const wave = [];
+    let settledCount = 0;
+    for (let start = 0; start < targets.length; start += 4) {
+      if (runId !== state.chat.runId || state.chat.stopped) break;
+      const batch = targets.slice(start, start + 4);
+      const settled = await Promise.allSettled(batch.map(async (account, index) => {
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 700));
+        const ok = await runTurn(account);
+        settledCount += 1;
+        if (runId === state.chat.runId && !state.chat.stopped) {
+          setChatStatus(`本轮回复中… ${settledCount}/${targets.length} 已完成`);
+        }
+        return { account, ok };
+      }));
+      settled.forEach((entry, index) => {
+        wave.push({
+          account: batch[index],
+          ok: entry.status === 'fulfilled' && Boolean(entry.value && entry.value.ok),
+        });
+      });
+    }
     if (runId === state.chat.runId && !state.chat.stopped) {
       wave.forEach(({ account, ok }) => { if (ok) enqueueFromReply(account); });
     }

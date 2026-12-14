@@ -495,13 +495,22 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       return false;
     }
     const dbg = wc.debugger;
+    // A hung renderer never answers CDP commands: bound every command
+    // (and the whole typing loop) so a stuck page falls back to the
+    // script path instead of hanging the turn forever.
+    const sendCmd = (method, params) => Promise.race([
+      dbg.sendCommand(method, params),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`CDP 命令超时 ${method}`)), 10000)),
+    ]);
+    const deadline = Date.now() + 20000;
     const focus = await execWithTimeout(wc, buildFocusComposerScript(), 8000).catch(() => null);
     if (!focus || !focus.ok) return false;
 
     for (const chunk of planTyping(prompt)) {
       if (wc.isDestroyed()) return false;
+      if (Date.now() > deadline) throw new Error('CDP 输入超时');
       if (chunk.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, chunk.delayMs));
-      await dbg.sendCommand('Input.insertText', { text: chunk.text });
+      await sendCmd('Input.insertText', { text: chunk.text });
     }
     await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 250));
 
@@ -514,7 +523,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       const startY = rect.y - 8 - Math.random() * 8;
       for (let step = 1; step <= 3; step += 1) {
         const t = step / 3;
-        await dbg.sendCommand('Input.dispatchMouseEvent', {
+        await sendCmd('Input.dispatchMouseEvent', {
           type: 'mouseMoved',
           x: startX + (rect.x - startX) * t,
           y: startY + (rect.y - startY) * t,
@@ -524,12 +533,12 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       }
       let pressed = false;
       try {
-        await dbg.sendCommand('Input.dispatchMouseEvent', {
+        await sendCmd('Input.dispatchMouseEvent', {
           type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1,
         });
         pressed = true;
         await new Promise((resolve) => setTimeout(resolve, 60 + Math.random() * 50));
-        await dbg.sendCommand('Input.dispatchMouseEvent', {
+        await sendCmd('Input.dispatchMouseEvent', {
           type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1,
         });
       } catch {
@@ -543,10 +552,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     } else {
       // No visible send button: trusted Enter key as the send gesture.
     }
-    await dbg.sendCommand('Input.dispatchKeyEvent', {
+    await sendCmd('Input.dispatchKeyEvent', {
       type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
     });
-    await dbg.sendCommand('Input.dispatchKeyEvent', {
+    await sendCmd('Input.dispatchKeyEvent', {
       type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
     });
     await new Promise((resolve) => setTimeout(resolve, 700));
