@@ -342,8 +342,12 @@ function buildCollectScript() {
     || /^(User message|用户消息)[:：]\\s*/.test(text);
   const logEl = document.querySelector('[role="log"]');
   const logMessages = [];
+  let lastUserChildIndex = -1;
+  let lastAssistantChildIndex = -1;
   if (logEl) {
-    for (const child of Array.from(logEl.children)) {
+    const children = Array.from(logEl.children);
+    for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
+      const child = children[childIndex];
       const cls = String(child.className || '');
       if (cls.includes('text-center')) continue;
       const labels = Array.from(child.querySelectorAll('span.sr-only, [class*="sr-only"]'))
@@ -351,16 +355,27 @@ function buildCollectScript() {
       const bodies = labelBodies(labels);
       if (bodies.length) {
         for (const body of bodies) logMessages.push(body);
+        lastAssistantChildIndex = childIndex;
         continue;
       }
-      if (labels.some(isUserLabel)) continue;
+      if (labels.some(isUserLabel)) {
+        lastUserChildIndex = childIndex;
+        continue;
+      }
       const text = (child.innerText || '').trim();
       if (!text) continue;
       if (text.length < 32 && /^(\\d{1,2}:\\d{2}|[A-Z][a-z]{2,8} \\d{1,2}|\\d{4}年)/.test(text)) continue;
       const cleaned = stripLabel(text).trim();
-      if (cleaned) logMessages.push(cleaned);
+      if (cleaned) {
+        logMessages.push(cleaned);
+        lastAssistantChildIndex = childIndex;
+      }
     }
   }
+  // A reply only counts when its wrapper sits after the latest user
+  // wrapper in the thread; otherwise a still-loading thread's greeting
+  // (rendered after the baseline snapshot) masquerades as the reply.
+  const afterUser = logMessages.length ? lastAssistantChildIndex > lastUserChildIndex : true;
   if (logMessages.length) {
     messages.length = 0;
     for (const text of logMessages) messages.push(text);
@@ -389,6 +404,7 @@ function buildCollectScript() {
   return {
     count: messages.length,
     last: messages.length ? messages[messages.length - 1] : '',
+    afterUser,
     stop,
     listText,
     url: location.href,
@@ -643,7 +659,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       const countGrew = snapshot.count > baseline.count;
       const textChanged = Boolean(snapshot.last) && snapshot.last !== (baseline.last || '');
       if (countGrew) count = snapshot.count;
-      const candidate = countGrew || textChanged ? snapshot.last : '';
+      const candidate = (countGrew || textChanged) && snapshot.afterUser !== false ? snapshot.last : '';
       if (candidate && candidate !== lastText) {
         lastText = candidate;
         lastChange = Date.now();

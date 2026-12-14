@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.8-x64.exe`（安装版）或 `MuseDeck-2.3.8-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.9-x64.exe`（安装版）或 `MuseDeck-2.3.9-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -153,6 +153,11 @@ npm run dist      # 生成安装版与免安装版到 release/
 要求 Node.js 22+。`npm run icon` 可重新生成 `build/icon.ico` 与 `build/icon.png`。
 
 ## 更新记录
+
+### 2.3.9
+
+- 回复识别再收紧：只有出现在用户消息之后的助手气泡才算回复，避免新账号线程还在加载时把开场白误当回复（进而触发无谓接力）。
+- `npm test` 共 92 项。
 
 ### 2.3.8
 

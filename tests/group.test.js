@@ -36,6 +36,7 @@ test('收集脚本可解析、读取 muse sr-only 消息标签且不把 aria-bus
   assert.doesNotThrow(() => new vm.Script(script));
   assert.ok(script.includes('sr-only'));
   assert.ok(script.includes('助手消息'));
+  assert.ok(script.includes('afterUser'));
   assert.ok(!script.includes('aria-busy'));
 });
 
