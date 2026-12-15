@@ -5,6 +5,18 @@ const path = require('node:path');
 
 const SECRET_KEY_RE = /pass(word)?|secret|token|cookie|authorization|api[-_]?key|private[-_]?key/i;
 
+let consoleBroken = false;
+for (const stream of [process.stdout, process.stderr]) {
+  if (stream && typeof stream.on === 'function') {
+    // Packaged Electron apps can be launched under a console whose pipe closes
+    // while the app keeps running. A failed console write must never become an
+    // uncaught exception; the file log below remains authoritative.
+    stream.on('error', () => {
+      consoleBroken = true;
+    });
+  }
+}
+
 function redact(value, depth = 0) {
   if (depth > 4 || value === null || value === undefined) return value;
   if (typeof value === 'string') return value.length > 300 ? `${value.slice(0, 300)}…` : value;
@@ -56,9 +68,13 @@ class Logger {
       ...(meta !== undefined ? { meta: redact(meta) } : {}),
     };
     const json = JSON.stringify(line);
-    if (!process.env.MUSEDECK_QUIET) {
-      const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
-      fn(`[${level}] ${line.message}`, meta !== undefined ? redact(meta) : '');
+    if (!process.env.MUSEDECK_QUIET && !consoleBroken) {
+      try {
+        const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
+        fn(`[${level}] ${line.message}`, meta !== undefined ? redact(meta) : '');
+      } catch {
+        consoleBroken = true;
+      }
     }
     try {
       this.#rotate();

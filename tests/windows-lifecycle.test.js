@@ -275,3 +275,88 @@ test('代理切换会等待挂起的 open 完成，再应用新代理到会话',
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
+
+test('打开中 close 会取消挂起的 open，清理后仍可重新打开', async () => {
+  resetState();
+  userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-lifecycle-'));
+  const account = { id: 'acct-close-pending', name: '丁', proxy: { mode: 'system' } };
+  const windows = createWindows(account);
+  try {
+    proxyGate = new Promise((resolve) => { proxyGateResolve = resolve; });
+    const openPromise = windows.open(account);
+    await proxyStarted;
+    assert.equal(windows.isOpening(account.id), true);
+    assert.equal(windows.close(account.id), true);
+
+    proxyGateResolve();
+    const cancelled = await openPromise;
+    assert.equal(cancelled.cancelled, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(windows.entries.size, 0);
+    assert.equal(windows.opening.size, 0);
+    assert.equal(windows.cancelledOpens.size, 0);
+    assert.equal(browserWindows.length, 1);
+    assert.equal(browserWindows[0].destroyed, true);
+
+    const reopened = await windows.open(account);
+    assert.equal(reopened.cancelled, undefined);
+    assert.equal(windows.entries.size, 1);
+    assert.equal(browserWindows.length, 2);
+    windows.close(account.id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(windows.entries.size, 0);
+  } finally {
+    clearInterval(windows.sweeper);
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('closeAll 会取消挂起的 open，不留下孤儿窗口', async () => {
+  resetState();
+  userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-lifecycle-'));
+  const account = { id: 'acct-closeall-pending', name: '戊', proxy: { mode: 'system' } };
+  const windows = createWindows(account);
+  try {
+    proxyGate = new Promise((resolve) => { proxyGateResolve = resolve; });
+    const openPromise = windows.open(account);
+    await proxyStarted;
+    windows.closeAll();
+    proxyGateResolve();
+    const cancelled = await openPromise;
+    assert.equal(cancelled.cancelled, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(windows.entries.size, 0);
+    assert.equal(windows.opening.size, 0);
+    assert.equal(windows.cancelledOpens.size, 0);
+    assert.equal(browserWindows.length, 1);
+    assert.equal(browserWindows[0].destroyed, true);
+  } finally {
+    clearInterval(windows.sweeper);
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('destroyAll 会取消挂起的 open，避免退出过程中再创建窗口', async () => {
+  resetState();
+  userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-lifecycle-'));
+  const account = { id: 'acct-destroy-pending', name: '己', proxy: { mode: 'system' } };
+  const windows = createWindows(account);
+  try {
+    proxyGate = new Promise((resolve) => { proxyGateResolve = resolve; });
+    const openPromise = windows.open(account);
+    await proxyStarted;
+    windows.destroyAll();
+    proxyGateResolve();
+    const cancelled = await openPromise;
+    assert.equal(cancelled.cancelled, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(windows.entries.size, 0);
+    assert.equal(windows.opening.size, 0);
+    assert.equal(windows.cancelledOpens.size, 0);
+    assert.equal(browserWindows.length, 1);
+    assert.equal(browserWindows[0].destroyed, true);
+  } finally {
+    clearInterval(windows.sweeper);
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});

@@ -53,6 +53,9 @@ function createHarness(state, overrides = {}) {
     logger: { info() {}, warn() {}, error() {} },
     windows: {
       has: () => false,
+      isLive: () => false,
+      liveCount: 0,
+      isEmbeddedMode: () => true,
       listOpen: () => ({}),
       updateTitle() {},
       refreshFingerprint() {},
@@ -284,6 +287,30 @@ test('account:update 在账号打开过程中也会排队应用新代理', async
   });
   assert.equal(result.ok, true);
   assert.deepEqual(applied, ['acct-opening:10.0.0.2']);
+});
+
+test('account:open-all 不把被取消的打开计入 opened', async () => {
+  const state = normalizeState({
+    accounts: [
+      { id: 'acct-open-a', name: '甲' },
+      { id: 'acct-open-b', name: '乙' },
+    ],
+  });
+  const calls = [];
+  const { invoke } = createHarness(state, {
+    ctx: {
+      openAccountById: async (id) => {
+        calls.push(id);
+        return { id, mode: 'embedded', ...(id === 'acct-open-a' ? { cancelled: true } : {}) };
+      },
+    },
+  });
+
+  const result = await invoke('account:open-all');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(calls, ['acct-open-a', 'acct-open-b']);
+  assert.equal(result.data.opened, 1);
+  assert.equal(result.data.failed, 0);
 });
 
 test('agent:update 更换接口地址时必须重新填写 API 密钥，且失败不产生半更新', async () => {

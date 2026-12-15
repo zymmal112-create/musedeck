@@ -96,6 +96,7 @@ class AccountWindows {
     this.entries = new Map();
     this.opening = new Map();
     this.deleting = new Map();
+    this.cancelledOpens = new Set();
     this.automating = new Map();
     this.renderQueue = Promise.resolve();
     this.rescueTokens = new Set();
@@ -452,7 +453,23 @@ class AccountWindows {
       if (this.deleting.has(account.id)) throw new Error('账号正在删除，无法打开');
       return this.open(account, url, { activate });
     }
-    const task = this.#open(account, url, { activate });
+    const task = (async () => {
+      try {
+        const result = await this.#open(account, url, { activate });
+        if (this.cancelledOpens.delete(account.id)) {
+          try {
+            this.#closeNow(account.id);
+          } catch {
+            // Best effort: a failed close must not hide the cancellation.
+          }
+          return { ...result, cancelled: true };
+        }
+        return result;
+      } catch (err) {
+        this.cancelledOpens.delete(account.id);
+        throw err;
+      }
+    })();
     const tracked = task.finally(() => {
       if (this.opening.get(account.id) === tracked) this.opening.delete(account.id);
     });
@@ -1151,6 +1168,11 @@ class AccountWindows {
   }
 
   close(id) {
+    if (this.opening.has(id)) this.cancelledOpens.add(id);
+    return this.#closeNow(id);
+  }
+
+  #closeNow(id) {
     const sleeping = this.sleeping.get(id);
     if (sleeping) {
       this.sleeping.delete(id);
@@ -1160,7 +1182,7 @@ class AccountWindows {
     }
 
     const entry = this.entries.get(id);
-    if (!entry) return false;
+    if (!entry) return this.opening.has(id);
 
     if (entry.kind === 'view') {
       this.#destroyView(entry);
@@ -1183,7 +1205,7 @@ class AccountWindows {
   }
 
   closeAll() {
-    const ids = new Set([...this.entries.keys(), ...this.sleeping.keys()]);
+    const ids = new Set([...this.entries.keys(), ...this.sleeping.keys(), ...this.opening.keys()]);
     for (const id of ids) this.close(id);
     this.activeId = null;
     this.#notifyWorkspace();
@@ -1335,6 +1357,7 @@ class AccountWindows {
   }
 
   destroyAll() {
+    for (const id of this.opening.keys()) this.cancelledOpens.add(id);
     for (const entry of Array.from(this.entries.values())) {
       if (entry.kind === 'view') {
         this.#destroyView(entry);

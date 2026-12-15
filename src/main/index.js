@@ -672,6 +672,9 @@ async function openAccountById(id, url, { activate = true } = {}) {
     throw new Error(`最多同时打开 ${state.settings.maxOpenWindows} 个账号，请先关闭一个或在设置里调高上限`);
   }
   const result = await windows.open(account, url, { activate });
+  if (result && result.cancelled) {
+    return { id, name: account.name, mode: result.mode || 'window', cancelled: true };
+  }
   touchOpened(state, id);
   persist('account-open');
   return { id, name: account.name, mode: result && result.mode ? result.mode : 'window' };

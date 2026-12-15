@@ -410,7 +410,8 @@ function registerIpc(ctx) {
       if (windows.isLive(account.id)) continue;
       if (windows.liveCount >= max) break;
       try {
-        await ctx.openAccountById(account.id, '', { activate: !windows.isEmbeddedMode() });
+        const result = await ctx.openAccountById(account.id, '', { activate: !windows.isEmbeddedMode() });
+        if (result && result.cancelled) continue;
         opened += 1;
       } catch (err) {
         failed += 1;
