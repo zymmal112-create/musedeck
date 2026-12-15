@@ -37,6 +37,17 @@ const MIN_SIDEBAR_WIDTH = 356;
 const MAX_SIDEBAR_WIDTH = 356;
 const SLEEP_SWEEP_MS = 60 * 1000;
 
+function withTimeout(promise, timeoutMs, fallback = null) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallback), timeoutMs);
+      timer.unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function partitionFor(id) {
   return `persist:muse-acct-${id}`;
 }
@@ -83,9 +94,13 @@ class AccountWindows {
     this.userAgent = buildUserAgent();
 
     this.entries = new Map();
+    this.opening = new Map();
+    this.automating = new Map();
     this.fpScripts = new Map();
+    this.fpWatchers = new WeakSet();
     this.sleeping = new Map();
     this.sessionToAccount = new Map();
+    this.sessionUses = new Map();
     this.contentsHook = null;
 
     this.host = null;
@@ -109,6 +124,20 @@ class AccountWindows {
 
   get sleepingCount() {
     return this.sleeping.size;
+  }
+
+  isAutomating(id) {
+    return (this.automating.get(id) || 0) > 0;
+  }
+
+  beginAutomation(id) {
+    this.automating.set(id, (this.automating.get(id) || 0) + 1);
+  }
+
+  endAutomation(id) {
+    const count = (this.automating.get(id) || 0) - 1;
+    if (count > 0) this.automating.set(id, count);
+    else this.automating.delete(id);
   }
 
   has(id) {
@@ -199,6 +228,10 @@ class AccountWindows {
     for (const entry of this.entries.values()) {
       if (entry.kind !== 'view') continue;
       try {
+        // Background opens stay visible in place for hydration: moving the
+        // view outside the host window's content area prevents Chromium
+        // from laying it out at all (verified live: 0x0 rects, composer
+        // never appears), so bounds must remain the normal content rect.
         entry.view.setBounds(bounds);
       } catch {
         // view is closing
@@ -239,6 +272,19 @@ class AccountWindows {
       });
     }
     return { partition, ses };
+  }
+
+  #trackSession(partition, wc) {
+    this.sessionUses.set(partition, (this.sessionUses.get(partition) || 0) + 1);
+    wc.once('destroyed', () => {
+      const count = (this.sessionUses.get(partition) || 0) - 1;
+      if (count > 0) {
+        this.sessionUses.set(partition, count);
+      } else {
+        this.sessionUses.delete(partition);
+        this.sessionToAccount.delete(partition);
+      }
+    });
   }
 
   #themeBackground() {
@@ -329,6 +375,13 @@ class AccountWindows {
   }
 
   #syncFingerprintScript(wc, account, enabled) {
+    if (!this.fpWatchers.has(wc)) {
+      this.fpWatchers.add(wc);
+      wc.once('destroyed', () => {
+        this.fpWatchers.delete(wc);
+        this.fpScripts.delete(wc);
+      });
+    }
     const existing = this.fpScripts.get(wc);
     if (enabled) {
       if (existing) return existing instanceof Promise ? existing : Promise.resolve();
@@ -349,7 +402,6 @@ class AccountWindows {
         }
       })();
       this.fpScripts.set(wc, task);
-      wc.once('destroyed', () => this.fpScripts.delete(wc));
       return task;
     }
     if (existing && typeof existing === 'string') {
@@ -368,24 +420,44 @@ class AccountWindows {
 
   refreshFingerprint(id) {
     const wc = this.getWebContents(id);
-    if (wc) this.#applyFingerprint(wc);
+    if (!wc) return;
+    const account = this.getAccount(id);
+    if (account) this.#applyFingerprint(wc, account);
   }
 
   refreshAllFingerprints() {
     for (const entry of this.entries.values()) {
       const wc = this.getWebContents(entry.id);
-      if (wc) this.#applyFingerprint(wc);
+      if (!wc) continue;
+      const account = this.getAccount(entry.id);
+      if (account) this.#applyFingerprint(wc, account);
     }
   }
 
   /* ---------------- open / focus ---------------- */
 
   async open(account, url, { activate = true } = {}) {
+    const pending = this.opening.get(account.id);
+    if (pending) {
+      await pending;
+      return this.open(account, url, { activate });
+    }
+    const task = this.#open(account, url, { activate });
+    const tracked = task.finally(() => {
+      if (this.opening.get(account.id) === tracked) this.opening.delete(account.id);
+    });
+    this.opening.set(account.id, tracked);
+    return tracked;
+  }
+
+  async #open(account, url, { activate = true } = {}) {
     const sleeping = this.sleeping.get(account.id);
     const targetUrl = (url && isMuseUrl(url) ? url : sleeping && sleeping.url) || 'https://muse.ai/';
     const existingEntry = this.entries.get(account.id);
     const maxLive = Number(this.getSettings().maxOpenWindows) || 8;
-    if (!existingEntry && this.entries.size >= maxLive) {
+    const pendingWithoutEntry = Array.from(this.opening.keys())
+      .filter((pendingId) => !this.entries.has(pendingId)).length;
+    if (!existingEntry && this.entries.size + pendingWithoutEntry >= maxLive) {
       throw new Error(`最多同时打开 ${maxLive} 个账号，请先关闭一个或在设置里调高上限`);
     }
 
@@ -498,10 +570,10 @@ class AccountWindows {
     this.#scheduleHydrateHide(entry);
 
     this.#wireContents(account, view.webContents, this.host, entry);
-    await Promise.race([
+    await withTimeout(
       this.#applyFingerprint(view.webContents, account).catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 1500)),
-    ]);
+      1500,
+    );
     view.webContents.loadURL(target).catch((err) => {
       this.logger.warn('账号页面加载异常', { id: account.id, error: err.message });
     });
@@ -576,16 +648,15 @@ class AccountWindows {
     win.on('closed', () => {
       if (entry.sleeping) return;
       this.entries.delete(account.id);
-      this.sessionToAccount.delete(partition);
       this.onStatus({ type: 'closed', id: account.id, mode: 'window' });
       if (this.activeId === account.id) this.activeId = null;
       this.#notifyWorkspace();
     });
 
-    await Promise.race([
+    await withTimeout(
       this.#applyFingerprint(win.webContents, account).catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 1500)),
-    ]);
+      1500,
+    );
     win.loadURL(target).catch((err) => {
       this.logger.warn('账号窗口加载异常', { id: account.id, error: err.message });
     });
@@ -594,6 +665,7 @@ class AccountWindows {
 
   #wireContents(account, wc, popupParent, entry) {
     const partition = entry.partition;
+    this.#trackSession(partition, wc);
     const notify = (type, extra = {}) => this.onStatus({ type, id: account.id, ...extra });
 
     this.#applyWebRtcPolicy(account.proxy, wc);
@@ -630,8 +702,10 @@ class AccountWindows {
 
     wc.on('did-create-window', (child) => {
       child.setMenuBarVisibility(false);
-      this.#applyWebRtcPolicy(account.proxy, child.webContents);
-      this.#applyFingerprint(child.webContents, account);
+      this.#trackSession(partition, child.webContents);
+      const current = this.getAccount(account.id) || account;
+      this.#applyWebRtcPolicy(current.proxy, child.webContents);
+      this.#applyFingerprint(child.webContents, current);
       child.webContents.setWindowOpenHandler(({ url: target }) => {
         if (target && /^https?:/i.test(target)) shell.openExternal(target).catch(() => {});
         return { action: 'deny' };
@@ -651,9 +725,21 @@ class AccountWindows {
       });
     });
 
-    wc.on('will-navigate', (event, target) => {
-      if (!/^https?:/i.test(target)) event.preventDefault();
-    });
+    const guardMainFrameNavigation = (event, target, _isInPlace, legacyIsMainFrame) => {
+      const mainFrame = event && typeof event.isMainFrame === 'boolean' ? event.isMainFrame : legacyIsMainFrame;
+      if (mainFrame === false) return;
+      const url = typeof target === 'string' && target ? target : (event && event.url) || '';
+      if (!/^https?:/i.test(url)) {
+        event.preventDefault();
+        return;
+      }
+      if (this.isAutomating(account.id) && !isMuseUrl(url)) {
+        event.preventDefault();
+        this.logger.warn('群聊自动化期间阻止账号页离开 muse.ai', { id: account.id, url });
+      }
+    };
+    wc.on('will-navigate', guardMainFrameNavigation);
+    wc.on('will-redirect', guardMainFrameNavigation);
     wc.on('will-attach-webview', (event) => event.preventDefault());
 
     wc.on('page-title-updated', (event, title) => {
@@ -906,6 +992,7 @@ class AccountWindows {
     if (!entry || entry.kind !== 'view') return;
     this.activeId = id;
     entry.lastUsed = Date.now();
+    this.syncBounds();
     this.#applyVisibility();
     this.#updateHostTitle();
     this.#notifyWorkspace();
@@ -1073,6 +1160,7 @@ class AccountWindows {
       if (next) {
         this.activeId = next;
       }
+      this.syncBounds();
       this.#applyVisibility();
       this.#updateHostTitle();
       this.onStatus({ type: 'closed', id, mode: 'embedded' });
@@ -1116,6 +1204,7 @@ class AccountWindows {
     this.sleeping.set(id, { url, since: Date.now(), mode: entry.kind === 'view' ? 'embedded' : 'window' });
     if (this.activeId === id) {
       this.activeId = this.#nextOpenViewId();
+      this.syncBounds();
       this.#applyVisibility();
     }
     this.#updateHostTitle();
@@ -1130,6 +1219,7 @@ class AccountWindows {
     let count = 0;
     for (const [id, entry] of Array.from(this.entries.entries())) {
       if (!includeActive && id === this.activeId) continue;
+      if (this.isAutomating(id)) continue;
       if (entry.kind === 'window' && entry.win.isFocused()) continue;
       const wc = this.getWebContents(id);
       if (wc && !wc.isDestroyed() && wc.isCurrentlyAudible()) continue;
@@ -1154,6 +1244,7 @@ class AccountWindows {
     let count = 0;
     for (const [id, entry] of Array.from(this.entries.entries())) {
       if (id === this.activeId && entry.kind === 'view') continue;
+      if (this.isAutomating(id)) continue;
       if (entry.kind === 'window' && entry.win.isFocused()) continue;
       if (entry.kind === 'view' && !this.activeId) {
         // Hidden dashboard views still count as background work.
@@ -1275,10 +1366,7 @@ class AccountWindows {
     })()`;
     const probe = async (timeoutMs) => {
       try {
-        return await Promise.race([
-          wc.executeJavaScript(probeScript, true),
-          new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-        ]);
+        return await withTimeout(wc.executeJavaScript(probeScript, true), timeoutMs);
       } catch {
         return null;
       }
@@ -1313,10 +1401,7 @@ class AccountWindows {
     // hydrate from scratch, then wait again.
     try {
       const url = wc.getURL() || 'https://muse.ai/';
-      await Promise.race([
-        wc.loadURL(url).catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 30000)),
-      ]);
+      await withTimeout(wc.loadURL(url).catch(() => {}), 30000);
     } catch { /* ignore */ }
     const reloadDeadline = Date.now() + 12000;
     result = await probe(4000);
@@ -1347,9 +1432,10 @@ class AccountWindows {
     const ses = session.fromPartition(partitionFor(id));
     await ses.setProxy(buildProxyConfig(proxy));
     const wc = this.getWebContents(id);
+    const account = this.getAccount(id);
     if (wc) {
       this.#applyWebRtcPolicy(proxy, wc);
-      this.#applyFingerprint(wc);
+      if (account) this.#applyFingerprint(wc, account);
     }
     try {
       await ses.closeAllConnections();

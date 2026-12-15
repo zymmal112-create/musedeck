@@ -245,6 +245,13 @@ function createQuotaManager({ windows, getAccount, onChange, logger }) {
     scanTimers.set(accountId, timer);
   }
 
+  function forget(accountId) {
+    lastScan.delete(accountId);
+    const timer = scanTimers.get(accountId);
+    if (timer) clearTimeout(timer);
+    scanTimers.delete(accountId);
+  }
+
   function stop() {
     for (const timer of scanTimers.values()) clearTimeout(timer);
     scanTimers.clear();
@@ -255,6 +262,7 @@ function createQuotaManager({ windows, getAccount, onChange, logger }) {
     refresh,
     refreshAll,
     scheduleRefresh,
+    forget,
     stop,
   };
 }

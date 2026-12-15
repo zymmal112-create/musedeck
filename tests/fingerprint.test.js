@@ -17,10 +17,14 @@ const { normalizeAccount, normalizeSettings } = require('../src/main/lib/validat
 
 test('时区只接受 IANA 名称或 UTC', () => {
   assert.equal(sanitizeTimezone('Asia/Tokyo'), 'Asia/Tokyo');
+  assert.equal(sanitizeTimezone('America/Argentina/Buenos_Aires'), 'America/Argentina/Buenos_Aires');
+  assert.equal(sanitizeTimezone('Etc/GMT+5'), 'Etc/GMT+5');
+  assert.equal(sanitizeTimezone('America/Port-au-Prince'), 'America/Port-au-Prince');
   assert.equal(sanitizeTimezone(' UTC '), 'UTC');
   assert.equal(sanitizeTimezone(''), '');
   assert.equal(sanitizeTimezone('GMT+9'), '');
   assert.equal(sanitizeTimezone('Asia/Tok yo'), '');
+  assert.equal(sanitizeTimezone('Nope/Zone'), '');
   assert.equal(sanitizeTimezone(null), '');
   assert.equal(sanitizeTimezone('a'.repeat(60)), '');
 });
@@ -42,6 +46,10 @@ test('国家码映射到常用语言，出口地理可生成时区语言建议',
   assert.deepEqual(
     suggestionFromGeo({ timezone: 'Asia/Tokyo', countryCode: 'JP' }),
     { timezone: 'Asia/Tokyo', locale: 'ja-JP' },
+  );
+  assert.deepEqual(
+    suggestionFromGeo({ timezone: 'America/Argentina/Buenos_Aires', countryCode: 'AR' }),
+    { timezone: 'America/Argentina/Buenos_Aires', locale: 'es-AR' },
   );
   assert.equal(suggestionFromGeo({ timezone: 'nope', countryCode: 'JP' }), null);
   assert.equal(suggestionFromGeo(null), null);

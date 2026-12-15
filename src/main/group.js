@@ -44,6 +44,13 @@ const ASSISTANT_SELECTORS = [
   '[data-author-role="assistant"]',
 ];
 
+const USER_SELECTORS = [
+  '[data-message-author-role="user"]',
+  '[data-testid*="user-message" i]',
+  '[data-role="user"]',
+  '[data-author-role="user"]',
+];
+
 const MESSAGE_LIST_SELECTORS = [
   '[data-testid="message-list"]',
   '[data-testid*="chat-messages" i]',
@@ -56,6 +63,16 @@ function clampPrompt(value) {
   return value.replace(/\u0000/g, '').trim().slice(0, MAX_PROMPT);
 }
 
+function isMusePageUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return false;
+    return url.hostname === 'muse.ai' || url.hostname.endsWith('.muse.ai');
+  } catch {
+    return false;
+  }
+}
+
 function jsString(value) {
   return JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (char) => (
     `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
@@ -64,6 +81,9 @@ function jsString(value) {
 
 function buildInjectionScript(prompt) {
   return `(() => {
+  if (!/^https:\\/\\/([a-z0-9-]+\\.)*muse\\.ai(?:\\/|$)/i.test(location.href)) {
+    return { ok: false, reason: 'not-muse' };
+  }
   const prompt = ${jsString(prompt)};
   const composerSelectors = ${jsString(COMPOSER_SELECTORS)};
   const sendSelectors = ${jsString(SEND_SELECTORS)};
@@ -135,21 +155,9 @@ function buildInjectionScript(prompt) {
       }
       if (!clicked) pressEnter();
       setTimeout(() => {
-        // A click that missed (overlay, moved button) leaves the prompt
-        // sitting in the composer; retry once with Enter before giving up.
-        if (readValue().trim() === prompt.trim() && prompt.trim()) {
-          pressEnter();
-          setTimeout(() => {
-            const value = readValue();
-            resolve({
-              ok: true,
-              clicked,
-              cleared: !value || value.trim().length === 0 || value.trim() !== prompt.trim(),
-              composer: tag,
-            });
-          }, 700);
-          return;
-        }
+        // Only one send gesture is ever dispatched. If the composer has not
+        // cleared, report that instead of pressing Enter a second time:
+        // dispatch cannot be cancelled, so a retry could duplicate the message.
         const value = readValue();
         resolve({
           ok: true,
@@ -157,7 +165,7 @@ function buildInjectionScript(prompt) {
           cleared: !value || value.trim().length === 0 || value.trim() !== prompt.trim(),
           composer: tag,
         });
-      }, 700);
+      }, 1500);
     }, 220);
   });
 })()`;
@@ -186,6 +194,9 @@ function buildComposerProbeScript() {
 
 function buildFocusComposerScript() {
   return `(() => {
+  if (!/^https:\\/\\/([a-z0-9-]+\\.)*muse\\.ai(?:\\/|$)/i.test(location.href)) {
+    return { ok: false, reason: 'not-muse' };
+  }
   const selectors = ${jsString(COMPOSER_SELECTORS)};
   const visible = (el) => {
     if (!el || !el.isConnected) return false;
@@ -301,6 +312,7 @@ function planTyping(text) {
 function buildCollectScript() {
   return `(() => {
   const assistantSelectors = ${jsString(ASSISTANT_SELECTORS)};
+  const userSelectors = ${jsString(USER_SELECTORS)};
   const stopSelectors = ${jsString(STOP_SELECTORS)};
   const listSelectors = ${jsString(MESSAGE_LIST_SELECTORS)};
   const visible = (el) => {
@@ -312,6 +324,12 @@ function buildCollectScript() {
   };
   const seen = new Set();
   const messages = [];
+  let lastStructuredAssistant = null;
+  let usedStructuredAssistant = false;
+  const documentOrderAfter = (node, reference) => {
+    if (!node || !reference) return true;
+    try { return Boolean(reference.compareDocumentPosition(node) & 4); } catch { return true; }
+  };
   for (const selector of assistantSelectors) {
     let nodes = [];
     try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
@@ -319,7 +337,11 @@ function buildCollectScript() {
       if (seen.has(node)) continue;
       seen.add(node);
       const text = (node.innerText || '').trim();
-      if (text) messages.push(text);
+      if (text) {
+        messages.push(text);
+        if (documentOrderAfter(node, lastStructuredAssistant)) lastStructuredAssistant = node;
+        usedStructuredAssistant = true;
+      }
     }
   }
   // muse (hatch) has no author-role attributes. History bubbles carry
@@ -375,19 +397,51 @@ function buildCollectScript() {
   // A reply only counts when its wrapper sits after the latest user
   // wrapper in the thread; otherwise a still-loading thread's greeting
   // (rendered after the baseline snapshot) masquerades as the reply.
-  const afterUser = logMessages.length ? lastAssistantChildIndex > lastUserChildIndex : true;
+  let afterUser = logMessages.length ? lastAssistantChildIndex > lastUserChildIndex : true;
+  let labeledFound = false;
   if (logMessages.length) {
     messages.length = 0;
     for (const text of logMessages) messages.push(text);
   } else {
-    const labeled = labelBodies(
-      Array.from(document.querySelectorAll('span.sr-only, [class*="sr-only"]'))
-        .map((node) => node.textContent || ''),
-    );
+    // The role=log walk was not available (or its children were not
+    // classifiable). Fall back to the sr-only labels, but keep the same
+    // "must come after the latest user message" guard by comparing label
+    // positions in document order.
+    const labelNodes = Array.from(document.querySelectorAll('span.sr-only, [class*="sr-only"]'));
+    const labeled = [];
+    let lastAssistantLabelIndex = -1;
+    let lastUserLabelIndex = -1;
+    for (let index = 0; index < labelNodes.length; index += 1) {
+      const text = labelNodes[index].textContent || '';
+      const bodies = labelBodies([text]);
+      if (bodies.length) {
+        for (const body of bodies) labeled.push(body);
+        lastAssistantLabelIndex = index;
+      } else if (isUserLabel(text)) {
+        lastUserLabelIndex = index;
+      }
+    }
     if (labeled.length) {
+      labeledFound = true;
       messages.length = 0;
       for (const text of labeled) messages.push(text);
+      afterUser = lastAssistantLabelIndex > lastUserLabelIndex;
     }
+  }
+  if (!logMessages.length && !labeledFound && usedStructuredAssistant) {
+    let lastStructuredUser = null;
+    for (const selector of userSelectors) {
+      let nodes = [];
+      try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+      for (const node of nodes) {
+        if (documentOrderAfter(node, lastStructuredUser)) lastStructuredUser = node;
+      }
+    }
+    afterUser = Boolean(
+      lastStructuredUser
+      && lastStructuredAssistant
+      && documentOrderAfter(lastStructuredAssistant, lastStructuredUser),
+    );
   }
   let stop = false;
   for (const selector of stopSelectors) {
@@ -416,10 +470,27 @@ function buildCollectScript() {
 // executeJavaScript can hang indefinitely on a page that never got to
 // render (hidden-from-start views); never let one probe stall a turn.
 function execWithTimeout(wc, script, timeoutMs = 8000) {
-  return Promise.race([
-    wc.executeJavaScript(script, true),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('页面脚本执行超时')), timeoutMs)),
-  ]);
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('页面脚本执行超时')), timeoutMs);
+    timer.unref?.();
+  });
+  const run = Promise.resolve().then(() => wc.executeJavaScript(script, true));
+  return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function waitForSendConfirmed(wc, prompt, timeoutMs = 1500) {
+  const expected = String(prompt || '').trim();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!wc || wc.isDestroyed()) return false;
+    const value = await execWithTimeout(wc, buildComposerValueScript(), 4000).catch(() => null);
+    if (typeof value !== 'string') return false;
+    const current = value.trim();
+    if (!current || current !== expected) return true;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return false;
 }
 
 function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logger }) {
@@ -456,8 +527,11 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       if (wc && !wc.isDestroyed()) {
         try {
           const probe = await execWithTimeout(wc, buildComposerProbeScript(), 8000);
-          if (probe) lastProbe = probe;
-          if (probe && probe.ready) return probe;
+          if (probe) {
+            lastProbe = probe;
+            if (!isMusePageUrl(probe.url)) return probe;
+            if (probe.ready) return probe;
+          }
         } catch {
           // page may be navigating / not rendered yet
         }
@@ -473,7 +547,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       const wc = windows.getWebContents(id);
       if (wc && !wc.isDestroyed()) {
         const url = wc.getURL();
-        if (/^https:\/\/([a-z0-9-]+\.)*muse\.ai\//i.test(url)) return true;
+        if (isMusePageUrl(url)) return true;
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
@@ -499,10 +573,9 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
   // Trusted-input send path: focus the composer, type via CDP
   // Input.insertText in human-timed chunks, then dispatch real mouse
-  // events at the send button. A successful send clears the composer;
-  // when the prompt is still sitting there after a click (and a trusted
-  // Enter retry), nothing was sent, so returning false lets callers fall
-  // back to script injection without risking a duplicate message.
+  // events at the send button. Exactly one send gesture is dispatched (click
+  // or Enter); after that a failed confirmation is reported as uncertain and
+  // never retried through another path.
   async function typeAndSendViaCdp(wc, prompt) {
     if (!wc || wc.isDestroyed()) return false;
     try {
@@ -510,20 +583,39 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     } catch {
       return false;
     }
+    if (!isMusePageUrl(wc.getURL())) return false;
     const dbg = wc.debugger;
     // A hung renderer never answers CDP commands: bound every command
     // (and the whole typing loop) so a stuck page falls back to the
     // script path instead of hanging the turn forever.
-    const sendCmd = (method, params) => Promise.race([
-      dbg.sendCommand(method, params),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(`CDP 命令超时 ${method}`)), 10000)),
-    ]);
+    const sendCmd = (method, params) => {
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`CDP 命令超时 ${method}`)), 10000);
+        timer.unref?.();
+      });
+      const run = Promise.resolve().then(() => dbg.sendCommand(method, params));
+      return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
+    };
+    // Once a send gesture (mouse press/release or Enter) is dispatched, a
+    // timeout means its outcome is unknown: never fall back to the script
+    // path, because that could send the message twice.
+    const sendGestureCmd = async (method, params) => {
+      try {
+        return await sendCmd(method, params);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        error.uncertainSend = true;
+        throw error;
+      }
+    };
     const deadline = Date.now() + 20000;
     const focus = await execWithTimeout(wc, buildFocusComposerScript(), 8000).catch(() => null);
     if (!focus || !focus.ok) return false;
 
     for (const chunk of planTyping(prompt)) {
       if (wc.isDestroyed()) return false;
+      if (!isMusePageUrl(wc.getURL())) return false;
       if (Date.now() > deadline) throw new Error('CDP 输入超时');
       if (chunk.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, chunk.delayMs));
       await sendCmd('Input.insertText', { text: chunk.text });
@@ -532,8 +624,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
     const value = await execWithTimeout(wc, buildComposerValueScript(), 8000).catch(() => null);
     if (typeof value !== 'string' || !value.trim()) return false;
+    if (!isMusePageUrl(wc.getURL())) return false;
 
     const rect = await execWithTimeout(wc, buildSendButtonRectScript(), 8000).catch(() => null);
+    if (!isMusePageUrl(wc.getURL())) return false;
     if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.y)) {
       const startX = rect.x - 42 - Math.random() * 30;
       const startY = rect.y - 8 - Math.random() * 8;
@@ -547,51 +641,60 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         });
         await new Promise((resolve) => setTimeout(resolve, 25 + Math.random() * 35));
       }
+      if (!isMusePageUrl(wc.getURL())) return false;
       let pressed = false;
       try {
-        await sendCmd('Input.dispatchMouseEvent', {
+        await sendGestureCmd('Input.dispatchMouseEvent', {
           type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1,
         });
         pressed = true;
         await new Promise((resolve) => setTimeout(resolve, 60 + Math.random() * 50));
-        await sendCmd('Input.dispatchMouseEvent', {
+        await sendGestureCmd('Input.dispatchMouseEvent', {
           type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1,
         });
-      } catch {
+      } catch (err) {
+        if (err && err.uncertainSend) throw err;
         if (!pressed) throw new Error('鼠标点击失败');
       }
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      const afterClick = await execWithTimeout(wc, buildComposerValueScript(), 8000).catch(() => null);
-      if (typeof afterClick === 'string' && !afterClick.trim()) return true;
-      if (typeof afterClick !== 'string') return true;
-      // Click missed: fall through to the trusted Enter retry below.
-    } else {
-      // No visible send button: trusted Enter key as the send gesture.
+      if (await waitForSendConfirmed(wc, prompt)) return true;
+      const error = new Error('CDP 点击发送后未确认输入框清空');
+      error.uncertainSend = true;
+      throw error;
     }
-    await sendCmd('Input.dispatchKeyEvent', {
+    // No visible send button: trusted Enter key as the single send gesture.
+    if (!isMusePageUrl(wc.getURL())) return false;
+    await sendGestureCmd('Input.dispatchKeyEvent', {
       type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
     });
-    await sendCmd('Input.dispatchKeyEvent', {
+    await sendGestureCmd('Input.dispatchKeyEvent', {
       type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
     });
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const afterEnter = await execWithTimeout(wc, buildComposerValueScript(), 8000).catch(() => null);
-    if (typeof afterEnter !== 'string') return true;
-    return !afterEnter.trim();
+    if (await waitForSendConfirmed(wc, prompt)) return true;
+    const error = new Error('CDP 回车发送后未确认输入框清空');
+    error.uncertainSend = true;
+    throw error;
   }
 
   async function sendPromptViaAnyPath(wc, prompt) {
     try {
       if (await typeAndSendViaCdp(wc, prompt)) return { ok: true, clicked: true, via: 'cdp' };
-    } catch {
-      // fall through to the script injection path (nothing was sent yet)
+    } catch (err) {
+      if (err && err.uncertainSend) return { ok: false, reason: 'send-uncertain' };
+      // Only failures before any send gesture reach the script path.
     }
-    const injected = await execWithTimeout(wc, buildInjectionScript(prompt), 12000);
+    let injected;
+    try {
+      injected = await execWithTimeout(wc, buildInjectionScript(prompt), 12000);
+    } catch {
+      // The script may have dispatched its click/Enter before the timeout or
+      // context loss; do not try another path automatically.
+      return { ok: false, reason: 'send-uncertain' };
+    }
     if (!injected || !injected.ok) {
       return { ok: false, reason: injected && injected.reason };
     }
     if (injected.cleared === false) {
-      return { ok: false, reason: 'send-not-confirmed' };
+      return { ok: false, reason: 'send-uncertain' };
     }
     return { ok: true, clicked: Boolean(injected.clicked), via: 'script' };
   }
@@ -602,6 +705,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号窗口已关闭' };
 
     const probe = await waitForComposer(id);
+    if (!probe || !isMusePageUrl(probe.url)) {
+      const where = probe && probe.url ? `（页面：${probe.url}）` : '';
+      return { id, name: account.name, ok: false, error: `账号页面已不在 muse.ai${where}，未发送消息` };
+    }
     if (!probe || !probe.ready) {
       const where = probe && probe.url ? `（页面：${probe.url}）` : '';
       return { id, name: account.name, ok: false, error: `没有找到输入框${where}，请确认已登录且停留在 muse.ai 对话页` };
@@ -611,7 +718,12 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     await new Promise((resolve) => setTimeout(resolve, 500));
     try {
       const snapshot = await execWithTimeout(wc, buildCollectScript(), 8000);
-      if (snapshot) baseline = snapshot;
+      if (snapshot) {
+        if (!isMusePageUrl(snapshot.url)) {
+          return { id, name: account.name, ok: false, error: '账号页面已离开 muse.ai，未发送消息' };
+        }
+        baseline = snapshot;
+      }
     } catch {
       // baseline is optional
     }
@@ -620,7 +732,12 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     try {
       sent = await sendPromptViaAnyPath(wc, prompt);
     } catch (err) {
-      return { id, name: account.name, ok: false, error: `输入问题失败：${err.message}` };
+      return {
+        id,
+        name: account.name,
+        ok: false,
+        error: `发送状态不确定（${err.message}），请先确认消息是否已发出再重试`,
+      };
     }
     if (!sent || !sent.ok) {
       return {
@@ -629,9 +746,11 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         ok: false,
         error: sent && sent.reason === 'composer-missing'
           ? '没有找到输入框，请确认已登录'
-          : sent && sent.reason === 'send-not-confirmed'
-            ? '消息没能发出去（仍留在输入框未发送），请重试'
-            : '无法把问题写入输入框',
+          : sent && sent.reason === 'send-uncertain'
+            ? '发送状态不确定（页面响应超时），请先确认消息是否已发出再重试'
+            : sent && sent.reason === 'not-muse'
+              ? '账号页面已不在 muse.ai，未发送消息'
+              : '无法把问题写入输入框',
       };
     }
 
@@ -656,6 +775,9 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         continue;
       }
       if (!snapshot) continue;
+      if (snapshot.url && !isMusePageUrl(snapshot.url)) {
+        return { id, name: account.name, ok: false, error: '账号页面已离开 muse.ai，回复等待已终止' };
+      }
       const countGrew = snapshot.count > baseline.count;
       const textChanged = Boolean(snapshot.last) && snapshot.last !== (baseline.last || '');
       if (countGrew) count = snapshot.count;
@@ -707,10 +829,14 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
   async function turn({ id, prompt, timeoutMs } = {}) {
     return enqueueAccountTask(id, async () => {
-      const prepared = await prepareAccount(id);
-      const { account, error, renderToken } = prepared;
-      if (error) return { id, name: account.name, ok: false, error };
+      const marked = typeof windows.beginAutomation === 'function' && typeof windows.endAutomation === 'function';
+      if (marked) windows.beginAutomation(id);
+      let renderToken = null;
       try {
+        const prepared = await prepareAccount(id);
+        const { account, error } = prepared;
+        renderToken = prepared.renderToken;
+        if (error) return { id, name: account.name, ok: false, error };
         const cleanPrompt = clampPrompt(prompt);
         if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
         const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
@@ -719,6 +845,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         if (renderToken && typeof windows.restoreAfterAutomation === 'function') {
           try { windows.restoreAfterAutomation(renderToken); } catch { /* ignore */ }
         }
+        if (marked) windows.endAutomation(id);
       }
     });
   }
@@ -736,6 +863,8 @@ module.exports = {
   buildCollectScript,
   planTyping,
   clampPrompt,
+  isMusePageUrl,
+  waitForSendConfirmed,
   MAX_MEMBERS,
   MAX_PROMPT,
 };

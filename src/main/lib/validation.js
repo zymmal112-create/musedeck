@@ -306,6 +306,7 @@ module.exports = {
   normalizeAccount,
   normalizeAgent,
   normalizeAgents,
+  normalizeProxyPool,
   normalizeSettings,
   normalizeState,
 };

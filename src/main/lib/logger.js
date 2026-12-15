@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SECRET_KEY_RE = /pass(word)?|secret|token|cookie|authorization/i;
+const SECRET_KEY_RE = /pass(word)?|secret|token|cookie|authorization|api[-_]?key|private[-_]?key/i;
 
 function redact(value, depth = 0) {
   if (depth > 4 || value === null || value === undefined) return value;

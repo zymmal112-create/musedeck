@@ -1,13 +1,19 @@
 'use strict';
 
-const TIMEZONE_RE = /^([A-Za-z_]+\/[A-Za-z_]+|UTC)$/;
+const TIMEZONE_RE = /^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){1,2})$/;
 const LOCALE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i;
 
 function sanitizeTimezone(value) {
   if (typeof value !== 'string') return '';
   const text = value.trim();
   if (!text || text.length > 48) return '';
-  return TIMEZONE_RE.test(text) ? text : '';
+  if (!TIMEZONE_RE.test(text)) return '';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: text });
+  } catch {
+    return '';
+  }
+  return text;
 }
 
 function sanitizeLocale(value) {

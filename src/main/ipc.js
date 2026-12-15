@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { dialog, shell, nativeImage, clipboard } = require('electron');
 const { createAccount, updateAccount, deleteAccount, reorderAccounts, touchOpened, findAccount } = require('./lib/accounts');
-const { normalizeProxy, normalizeSettings, normalizeAgent, MAX_AVATAR_BYTES } = require('./lib/validation');
-const { testProxy, describeProxy, isRemote } = require('./lib/proxy');
+const { normalizeProxy, normalizeProxyPool, normalizeSettings, normalizeAgent, MAX_AVATAR_BYTES } = require('./lib/validation');
+const { testProxy, describeProxy, isRemote, proxyTargetKey } = require('./lib/proxy');
 const {
   normalizeSkill,
   parseSkillMarkdown,
@@ -24,10 +24,10 @@ const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, pickCity, poolAppliesTo, timezoneForState, geoForCity, poolLocale } = require('./lib/proxypool');
 const { summarizeAudit } = require('./lib/network');
-const { exportBackup, importBackup, mergeBackupData } = require('./backup');
+const { exportBackup, importBackup, mergeBackupData, remapChatHistory } = require('./backup');
 const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
-const { publicState, publicAgent, appInfo } = require('./view');
+const { publicState, publicAccount, publicSettings, publicAgent, appInfo } = require('./view');
 
 async function fetchGeoForIp(ip) {
   try {
@@ -56,6 +56,33 @@ async function fetchGeoForIp(ip) {
   } catch {
     return null;
   }
+}
+
+async function readResponseTextLimited(res, maxBytes) {
+  const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null;
+  if (!reader) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error('文件过大（超过 256 KB）');
+    return text;
+  }
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.byteLength) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw new Error('文件过大（超过 256 KB）');
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 function parseStickyMinutes(username) {
@@ -143,6 +170,15 @@ function registerIpc(ctx) {
     return ctx.state.skills.find((skill) => skill.id === id) || null;
   }
 
+  function proxyPoolTargetKey(pool) {
+    const normalized = normalizeProxyPool(pool);
+    return proxyTargetKey({
+      host: normalized.host,
+      port: normalized.port,
+      username: normalized.usernameTemplate,
+    });
+  }
+
   handle('state:get', () => publicState(ctx.state, windows.listOpen()));
 
   handle('app:info', () => appInfo({ app, paths: ctx.paths, version: app.getVersion() }));
@@ -169,34 +205,40 @@ function registerIpc(ctx) {
 
   handle('account:create', (payload) => {
     const account = createAccount(ctx.state, payload || {});
-    const pool = ctx.state.settings.proxyPool;
-    if (pool && pool.enabled && poolAppliesTo(account.proxy)) {
-      const index = ctx.state.accounts.length - 1;
-      const st = pickState(pool.states, index);
-      const city = pickCity(pool.cities, index);
-      const proxy = buildPoolProxy(pool, { st, city });
-      if (proxy) {
-        account.proxy = normalizeProxy(proxy);
-        // Match fingerprint defaults to the assigned egress so a fresh
-        // account does not inherit the system timezone/locale/geo.
-        if (!account.timezone) account.timezone = timezoneForState(st);
-        if (!account.locale) account.locale = poolLocale(pool);
-        if (!Number.isFinite(account.geoLat) || !Number.isFinite(account.geoLon)) {
-          const geo = geoForCity(city);
-          if (geo) {
-            account.geoLat = geo.lat;
-            account.geoLon = geo.lon;
+    try {
+      const pool = ctx.state.settings.proxyPool;
+      if (pool && pool.enabled && poolAppliesTo(account.proxy)) {
+        const index = ctx.state.accounts.length - 1;
+        const st = pickState(pool.states, index);
+        const city = pickCity(pool.cities, index);
+        const proxy = buildPoolProxy(pool, { st, city });
+        if (proxy) {
+          account.proxy = normalizeProxy(proxy);
+          // Match fingerprint defaults to the assigned egress so a fresh
+          // account does not inherit the system timezone/locale/geo.
+          if (!account.timezone) account.timezone = timezoneForState(st);
+          if (!account.locale) account.locale = poolLocale(pool);
+          if (!Number.isFinite(account.geoLat) || !Number.isFinite(account.geoLon)) {
+            const geo = geoForCity(city);
+            if (geo) {
+              account.geoLat = geo.lat;
+              account.geoLon = geo.lon;
+            }
           }
         }
       }
-    }
-    const duplicate = duplicateProxyOwner(account.proxy, account.id);
-    if (duplicate) {
+      const duplicate = duplicateProxyOwner(account.proxy, account.id);
+      if (duplicate) {
+        throw new Error(`该代理出口已分配给账号「${duplicate.name}」，每个账号需要独立出口`);
+      }
+    } catch (err) {
+      // Do not leave a half-created account in memory when proxy assignment
+      // or duplicate validation fails.
       ctx.state.accounts = ctx.state.accounts.filter((entry) => entry.id !== account.id);
-      throw new Error(`该代理出口已分配给账号「${duplicate.name}」，每个账号需要独立出口`);
+      throw err;
     }
     persist('account-created');
-    return account;
+    return publicAccount(account);
   });
 
   handle('account:update', async (id, payload) => {
@@ -206,15 +248,33 @@ function registerIpc(ctx) {
     delete patch.createdAt;
     delete patch.hasPassword;
     if (patch.proxy) {
-      const proxy = { ...patch.proxy };
+      const proxy = patch.proxy && typeof patch.proxy === 'object' && !Array.isArray(patch.proxy)
+        ? { ...patch.proxy }
+        : {};
       delete proxy.hasPassword;
-      if (proxy.password === undefined) proxy.password = existing.proxy.password;
-      patch.proxy = proxy;
+      const passwordProvided = typeof proxy.password === 'string';
+      if (passwordProvided) {
+        // A new (or intentionally empty) password supersedes ciphertext left
+        // behind by a failed DPAPI decrypt; otherwise keep both halves of the
+        // stored credential so an unrelated edit cannot destroy it.
+        proxy.passwordEnc = '';
+      } else {
+        proxy.password = existing.proxy.password;
+        if (!proxy.passwordEnc && existing.proxy.passwordEnc) {
+          proxy.passwordEnc = existing.proxy.passwordEnc;
+        }
+      }
       const candidate = normalizeProxy({ ...existing.proxy, ...proxy });
       const duplicate = duplicateProxyOwner(candidate, id);
       if (duplicate) {
         throw new Error(`该代理出口已分配给账号「${duplicate.name}」，每个账号需要独立出口`);
       }
+      const hasStoredSecret = Boolean(existing.proxy.password || existing.proxy.passwordEnc);
+      if (!passwordProvided && hasStoredSecret && isRemote(candidate)
+        && proxyTargetKey(existing.proxy) !== proxyTargetKey(candidate)) {
+        throw new Error('修改代理地址、端口或用户名后，请重新填写代理密码');
+      }
+      patch.proxy = candidate;
     }
     const updated = updateAccount(ctx.state, id, patch);
     const proxyChanged = JSON.stringify(existing.proxy) !== JSON.stringify(updated.proxy);
@@ -231,7 +291,7 @@ function registerIpc(ctx) {
     }
     windows.updateTitle(id, updated.name);
     persist('account-updated');
-    return updated;
+    return publicAccount(updated);
   });
 
   handle('chatgroup:create', (payload) => {
@@ -287,6 +347,13 @@ function registerIpc(ctx) {
       ctx.state.groups = ctx.state.groups
         .map((group) => ({ ...group, memberIds: group.memberIds.filter((mid) => mid !== id) }))
         .filter((group) => group.memberIds.length >= 2);
+    }
+    if (typeof ctx.onAccountRemoved === 'function') {
+      try {
+        ctx.onAccountRemoved(id);
+      } catch (err) {
+        logger.warn('清理账号运行态失败', { id, error: err.message });
+      }
     }
     persist('account-deleted');
     return { id, name: account.name };
@@ -526,16 +593,32 @@ function registerIpc(ctx) {
     const agent = (ctx.state.agents || []).find((entry) => entry.id === id);
     if (!agent) throw new Error('Agent 不存在或已被删除');
     const patch = payload || {};
-    if (typeof patch.name === 'string' && patch.name.trim()) agent.name = patch.name.trim().slice(0, 40);
-    if (['openai', 'opencode', 'webhook'].includes(patch.kind)) agent.kind = patch.kind;
-    if (typeof patch.baseUrl === 'string') agent.baseUrl = patch.baseUrl.trim().slice(0, 500);
-    if (typeof patch.model === 'string') agent.model = patch.model.trim().slice(0, 120);
-    if (typeof patch.skillId === 'string') agent.skillId = skillById(patch.skillId) ? patch.skillId : '';
-    if (typeof patch.apiKey === 'string' && patch.apiKey) {
-      agent.apiKey = patch.apiKey.slice(0, 500);
-      agent.apiKeyEnc = '';
+    const next = {
+      name: agent.name,
+      kind: agent.kind,
+      baseUrl: agent.baseUrl,
+      model: agent.model,
+      skillId: agent.skillId,
+      apiKey: agent.apiKey,
+      apiKeyEnc: agent.apiKeyEnc,
+    };
+    if (typeof patch.name === 'string' && patch.name.trim()) next.name = patch.name.trim().slice(0, 40);
+    if (['openai', 'opencode', 'webhook'].includes(patch.kind)) next.kind = patch.kind;
+    if (typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl.trim().slice(0, 500);
+    if (typeof patch.model === 'string') next.model = patch.model.trim().slice(0, 120);
+    if (typeof patch.skillId === 'string') next.skillId = skillById(patch.skillId) ? patch.skillId : '';
+    const keyProvided = typeof patch.apiKey === 'string' && Boolean(patch.apiKey);
+    if (keyProvided) {
+      next.apiKey = patch.apiKey.slice(0, 500);
+      next.apiKeyEnc = '';
     }
-    if (agent.kind === 'openai' && !agent.model) throw new Error('OpenAI 兼容接口请填写模型名');
+    const hasStoredKey = Boolean(agent.apiKey || agent.apiKeyEnc);
+    if (!keyProvided && hasStoredKey && typeof patch.baseUrl === 'string'
+      && next.baseUrl !== agent.baseUrl) {
+      throw new Error('修改 Agent 接口地址后，请重新填写 API 密钥');
+    }
+    if (next.kind === 'openai' && !next.model) throw new Error('OpenAI 兼容接口请填写模型名');
+    Object.assign(agent, next);
     agent.updatedAt = new Date().toISOString();
     persist('agent-updated');
     return publicAgent(agent);
@@ -564,7 +647,8 @@ function registerIpc(ctx) {
 
   handle('skill:create', (payload) => {
     if (ctx.state.skills.length >= MAX_SKILLS) throw new Error(`技能数量已达上限（${MAX_SKILLS} 个）`);
-    const skill = normalizeSkill(payload || {});
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const skill = normalizeSkill({ ...raw, id: '', createdAt: '', updatedAt: '' });
     if (!skill.content.trim()) throw new Error('技能内容不能为空');
     ctx.state.skills.push(skill);
     persist('skill-created');
@@ -594,6 +678,9 @@ function registerIpc(ctx) {
     const [removed] = ctx.state.skills.splice(index, 1);
     for (const account of ctx.state.accounts) {
       if (account.skillId === id) account.skillId = '';
+    }
+    for (const agent of ctx.state.agents || []) {
+      if (agent.skillId === id) agent.skillId = '';
     }
     persist('skill-deleted');
     return { id: removed.id, name: removed.name };
@@ -749,8 +836,7 @@ function registerIpc(ctx) {
     if (!res.ok) throw new Error(`下载失败：GitHub 返回 ${res.status}`);
     const declared = Number(res.headers.get('content-length') || 0);
     if (declared > MAX_ONLINE_SKILL_BYTES) throw new Error('文件过大（超过 256 KB）');
-    const text = await res.text();
-    if (Buffer.byteLength(text, 'utf8') > MAX_ONLINE_SKILL_BYTES) throw new Error('文件过大（超过 256 KB）');
+    const text = await readResponseTextLimited(res, MAX_ONLINE_SKILL_BYTES);
     let fileName = 'skill.md';
     try {
       fileName = decodeURIComponent(new URL(target).pathname.split('/').filter(Boolean).pop() || fileName);
@@ -855,21 +941,20 @@ function registerIpc(ctx) {
   handle('proxy:test', async (payload) => {
     const proxy = normalizeProxy(payload);
     // The editor leaves the password blank to mean "keep the saved one";
-    // testing with an empty password always 403s, so fall back to the
-    // stored password for the account being edited (or the account whose
-    // username/host/port match) before testing.
+    // testing with an empty password always 403s. Reuse a stored password
+    // only for the exact host/port/username it belongs to, never for a new
+    // target the renderer just pointed the test at.
     if (!proxy.password && payload && typeof payload === 'object') {
       const byId = payload.accountId
         ? (ctx.state.accounts || []).find((entry) => entry.id === payload.accountId)
         : null;
       const byUsername = !byId && proxy.username
         ? (ctx.state.accounts || []).find((entry) => entry.proxy
-          && entry.proxy.username === proxy.username
-          && entry.proxy.host === proxy.host
-          && Number(entry.proxy.port) === proxy.port)
+          && proxyTargetKey(entry.proxy) === proxyTargetKey(proxy))
         : null;
-      const stored = (byId || byUsername) && (byId || byUsername).proxy
-        ? (byId || byUsername).proxy.password || ''
+      const owner = byId || byUsername;
+      const stored = owner && owner.proxy && proxyTargetKey(owner.proxy) === proxyTargetKey(proxy)
+        ? owner.proxy.password || ''
         : '';
       if (stored) proxy.password = stored;
     }
@@ -951,27 +1036,18 @@ function registerIpc(ctx) {
     ctx.state.agents.push(...(merged.agentsToAppend || []));
     if (!Array.isArray(ctx.state.groups)) ctx.state.groups = [];
     ctx.state.groups.push(...merged.groupsToAppend);
-    if (ctx.getChatHistory && ctx.saveChatHistory) {
-      const remapped = {};
-      for (const [key, list] of Object.entries(result.chatHistory || {})) {
-        let nextKey = null;
-        if (key.startsWith('s:')) {
-          const mapped = merged.accountIdMap[key.slice(2)] || (merged.agentIdMap || {})[key.slice(2)];
-          if (mapped) nextKey = `s:${mapped}`;
-        } else if (key.startsWith('g:')) {
-          const mapped = merged.groupIdMap[key.slice(2)];
-          if (mapped) nextKey = `g:${mapped}`;
-        }
-        if (nextKey && Array.isArray(list)) remapped[nextKey] = list;
+    const remappedChatHistory = remapChatHistory(result.chatHistory, {
+      accountIdMap: merged.accountIdMap,
+      agentIdMap: merged.agentIdMap,
+      groupIdMap: merged.groupIdMap,
+    });
+    if (ctx.getChatHistory && ctx.saveChatHistory && Object.keys(remappedChatHistory).length) {
+      const current = ctx.getChatHistory() || {};
+      for (const [key, list] of Object.entries(remappedChatHistory)) {
+        current[key] = [...(current[key] || []), ...list]
+          .sort((a, b) => (Number(a && a.ts) || 0) - (Number(b && b.ts) || 0));
       }
-      if (Object.keys(remapped).length) {
-        const current = ctx.getChatHistory() || {};
-        for (const [key, list] of Object.entries(remapped)) {
-          current[key] = [...(current[key] || []), ...list]
-            .sort((a, b) => (Number(a && a.ts) || 0) - (Number(b && b.ts) || 0));
-        }
-        ctx.saveChatHistory(current);
-      }
+      ctx.saveChatHistory(current);
     }
     persist('backup-imported');
     return {
@@ -982,15 +1058,32 @@ function registerIpc(ctx) {
       cookiesRestored: result.cookiesRestored,
       cookiesFailed: result.cookiesFailed,
       exportedAt: result.exportedAt,
+      chatHistory: remappedChatHistory,
     };
   });
 
   handle('settings:update', (patch) => {
     const previousSpoof = ctx.state.settings.fingerprintSpoof !== false;
     const incoming = { ...(patch || {}) };
-    if (incoming.proxyPool && !incoming.proxyPool.password && ctx.state.settings.proxyPool
-      && ctx.state.settings.proxyPool.password) {
-      incoming.proxyPool = { ...incoming.proxyPool, password: ctx.state.settings.proxyPool.password };
+    const currentPool = ctx.state.settings.proxyPool || {};
+    if (incoming.proxyPool && typeof incoming.proxyPool === 'object' && !Array.isArray(incoming.proxyPool)) {
+      const pool = { ...incoming.proxyPool };
+      const passwordProvided = typeof pool.password === 'string' && Boolean(pool.password);
+      if (passwordProvided) {
+        // A newly entered pool password must not be shadowed by stale
+        // ciphertext if DPAPI encryption fails on the next save.
+        pool.passwordEnc = '';
+      } else if (currentPool.password) {
+        pool.password = currentPool.password;
+      } else if (!pool.passwordEnc && currentPool.passwordEnc) {
+        pool.passwordEnc = currentPool.passwordEnc;
+      }
+      const hasStoredSecret = Boolean(currentPool.password || currentPool.passwordEnc);
+      if (!passwordProvided && hasStoredSecret
+        && proxyPoolTargetKey(currentPool) !== proxyPoolTargetKey(pool)) {
+        throw new Error('修改代理池地址、端口或用户名模板后，请重新填写代理池密码');
+      }
+      incoming.proxyPool = pool;
     }
     const next = normalizeSettings({ ...ctx.state.settings, ...incoming });
     ctx.state.settings = next;
@@ -999,7 +1092,7 @@ function registerIpc(ctx) {
     }
     ctx.applySettings();
     persist('settings-updated');
-    return next;
+    return publicSettings(next);
   });
 
   handle('shell:open-data-dir', async () => {

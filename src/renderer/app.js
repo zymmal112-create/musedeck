@@ -471,6 +471,7 @@ async function runUpdateAction() {
 
 function render() {
   if (!state.data) return;
+  reconcileChatHistory();
   const accounts = state.data.accounts;
   const runtime = state.data.runtime || {};
   const settings = state.data.settings;
@@ -563,7 +564,9 @@ function saveCurrentConvMessages() {
 }
 
 let chatHistoryTimer = null;
+let chatHistoryHold = 0;
 function persistChatHistoryNow() {
+  if (chatHistoryHold > 0) return Promise.resolve();
   try {
     const merged = { ...state.groupMessages };
     const key = currentConvKey();
@@ -572,14 +575,57 @@ function persistChatHistoryNow() {
     for (const [k, list] of Object.entries(merged)) {
       if (Array.isArray(list) && list.length) snapshot[k] = list.slice(-300).map((m) => ({ ...m }));
     }
-    api.saveChatHistory(snapshot).catch(() => {});
+    return api.saveChatHistory(snapshot).catch(() => {});
   } catch {
     // best effort
+    return Promise.resolve();
   }
 }
 function persistChatHistorySoon() {
   clearTimeout(chatHistoryTimer);
   chatHistoryTimer = setTimeout(persistChatHistoryNow, 300);
+}
+
+// Drop chat histories (and any active chat) whose account/agent/group no
+// longer exists. Account/agent deletions can also remove two-person groups
+// automatically, so this reconciliation must not depend on which button the
+// renderer happened to press.
+function reconcileChatHistory() {
+  if (!state.data) return;
+  const validKeys = new Set();
+  for (const account of state.data.accounts || []) validKeys.add(`s:${account.id}`);
+  for (const agent of state.data.agents || []) validKeys.add(`s:${agent.id}`);
+  for (const group of state.data.groups || []) validKeys.add(`g:${group.id}`);
+
+  let changed = false;
+  for (const key of Object.keys(state.groupMessages)) {
+    if (validKeys.has(key)) continue;
+    delete state.groupMessages[key];
+    changed = true;
+  }
+
+  const currentGone = (state.chat.groupId && !validKeys.has(`g:${state.chat.groupId}`))
+    || (state.chat.singleId && !validKeys.has(`s:${state.chat.singleId}`));
+  if (currentGone) {
+    state.chat.runId += 1;
+    state.chat.busy = false;
+    state.chat.stopped = false;
+    state.chat.groupId = null;
+    state.chat.singleId = null;
+    state.chat.messages = [];
+    state.chat.topic = '';
+    state.chat.started = false;
+    state.chat.status = '';
+    changed = true;
+  }
+
+  if (state.lastChatConv && (
+    (state.lastChatConv.kind === 'group' && !validKeys.has(`g:${state.lastChatConv.id}`))
+    || (state.lastChatConv.kind === 'single' && !validKeys.has(`s:${state.lastChatConv.id}`))
+  )) {
+    state.lastChatConv = null;
+  }
+  if (changed) persistChatHistorySoon();
 }
 
 function lastConvPreview(key) {
@@ -2263,7 +2309,7 @@ async function chatTurnResult(runId, account, options) {
     state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
     renderChatMessages();
     persistChatHistorySoon();
-    return { ok: false, error: err.message };
+    return { ok: false, error: err.message, retryable: false };
   }
   if (runId !== state.chat.runId) return { ok: false, error: '' };
   const result = response && response.result;
@@ -2436,12 +2482,12 @@ async function sendChatMessage() {
       const first = await chatTurnResult(runId, account, { mode: 'chat', userMessage: prompt });
       let ok = Boolean(first && first.ok);
       const errorText = String((first && first.error) || '');
-      // Deterministic failures (not logged in / page never loaded) will
-      // fail identically on retry and only double the wait; retry once
-      // only for transient-looking failures (timeouts, no reply yet).
-      const deterministic = !/等待超时/.test(errorText)
-        && /没有找到输入框|页面没有加载到|账号窗口|不存在/.test(errorText);
-      if (!ok && !deterministic && runId === state.chat.runId && !state.chat.stopped) {
+      // Never resend once a prompt may have gone out. "等待超时" means the
+      // send was confirmed but the reply was not recognized; "发送状态不确定"
+      // means it cannot be ruled out. Only pre-send/transient failures retry.
+      const noRetry = Boolean(first && first.retryable === false)
+        || /等待超时|没有找到输入框|页面没有加载到|账号窗口|不存在|发送状态不确定|不在 muse\.ai|离开 muse\.ai/.test(errorText);
+      if (!ok && !noRetry && runId === state.chat.runId && !state.chat.stopped) {
         setChatStatus(`「${account.name}」未回复，正在重试一次…`);
         const second = await chatTurnResult(runId, account, { mode: 'chat', userMessage: prompt });
         ok = Boolean(second && second.ok);
@@ -3166,14 +3212,36 @@ async function submitPassword(event) {
 
   els.passwordSubmit.disabled = true;
   els.passwordSubmit.textContent = mode === 'export' ? '加密中…' : '导入中…';
+  let importHold = false;
   try {
+    // Flush the debounced renderer history first; the backup IPC reads/writes
+    // the on-disk store and must see the latest messages in both directions.
+    clearTimeout(chatHistoryTimer);
+    chatHistoryTimer = null;
+    await persistChatHistoryNow();
     if (mode === 'export') {
       const result = await api.exportBackup(password);
       if (!result) return;
       toast('success', `已导出 ${result.accounts} 个账号（${result.cookies} 条 Cookie）\n${result.filePath}`);
       closeModal(els.passwordModal);
     } else {
+      chatHistoryHold += 1;
+      importHold = true;
       const result = await api.importBackup(state.password.filePath, password);
+      // The main process returns the remapped imported history. Merge those
+      // keys immediately while debounced saves are held, so a concurrent
+      // chat completion cannot overwrite the imported conversations.
+      let history = result.chatHistory;
+      if (!history || typeof history !== 'object' || Array.isArray(history)) {
+        history = await api.getChatHistory().catch(() => null);
+      }
+      if (history && typeof history === 'object' && !Array.isArray(history)) {
+        for (const [key, list] of Object.entries(history)) {
+          if (!Array.isArray(state.groupMessages[key]) || !state.groupMessages[key].length) {
+            state.groupMessages[key] = list;
+          }
+        }
+      }
       toast('success', `已导入 ${result.imported} 个账号，恢复 ${result.cookiesRestored} 条 Cookie`);
       if (result.cookiesFailed) {
         toast('info', `${result.cookiesFailed} 条 Cookie 未能恢复，对应账号可能需要重新登录`);
@@ -3184,6 +3252,12 @@ async function submitPassword(event) {
   } catch (err) {
     showPasswordError(err.message);
   } finally {
+    if (importHold) {
+      chatHistoryHold = Math.max(0, chatHistoryHold - 1);
+      clearTimeout(chatHistoryTimer);
+      chatHistoryTimer = null;
+      await persistChatHistoryNow();
+    }
     els.passwordSubmit.disabled = false;
     els.passwordSubmit.textContent = mode === 'export' ? '导出' : '导入';
   }

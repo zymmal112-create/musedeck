@@ -26,6 +26,7 @@ function cookieForExport(cookie) {
     name: cookie.name,
     value: cookie.value,
     domain: cookie.domain,
+    hostOnly: Boolean(cookie.hostOnly),
     path: cookie.path,
     secure: cookie.secure,
     httpOnly: cookie.httpOnly,
@@ -33,6 +34,29 @@ function cookieForExport(cookie) {
     session: cookie.session,
     expirationDate: cookie.expirationDate,
   };
+}
+
+function cookieRestoreDetails(cookie) {
+  if (!cookie || !cookie.name || typeof cookie.value !== 'string') return null;
+  const details = {
+    url: cookieUrl(cookie),
+    name: cookie.name,
+    value: cookie.value,
+    path: cookie.path && cookie.path.startsWith('/') ? cookie.path : '/',
+    secure: Boolean(cookie.secure),
+    httpOnly: Boolean(cookie.httpOnly),
+  };
+  // Electron's cookies.set normalizes a supplied domain with a leading dot,
+  // which widens a host-only cookie to subdomains. Omitting domain keeps the
+  // cookie host-only for the URL host.
+  if (!cookie.hostOnly) details.domain = cookie.domain;
+  if (['unspecified', 'no_restriction', 'lax', 'strict'].includes(cookie.sameSite)) {
+    details.sameSite = cookie.sameSite;
+  }
+  if (!cookie.session && Number.isFinite(cookie.expirationDate)) {
+    details.expirationDate = cookie.expirationDate;
+  }
+  return details;
 }
 
 async function exportBackup({ accounts, settings, skills = [], agents = [], groups = [], chatHistory = {}, password, filePath, appVersion }) {
@@ -82,24 +106,9 @@ async function restoreCookies(account, cookies) {
   let failed = 0;
   let firstError = '';
   for (const cookie of Array.isArray(cookies) ? cookies : []) {
-    if (!cookie || !cookie.name || typeof cookie.value !== 'string') continue;
-    const url = cookieUrl(cookie);
+    const details = cookieRestoreDetails(cookie);
+    if (!details) continue;
     try {
-      const details = {
-        url,
-        name: cookie.name,
-        value: cookie.value,
-        domain: cookie.domain,
-        path: cookie.path && cookie.path.startsWith('/') ? cookie.path : '/',
-        secure: Boolean(cookie.secure),
-        httpOnly: Boolean(cookie.httpOnly),
-      };
-      if (['unspecified', 'no_restriction', 'lax', 'strict'].includes(cookie.sameSite)) {
-        details.sameSite = cookie.sameSite;
-      }
-      if (!cookie.session && Number.isFinite(cookie.expirationDate)) {
-        details.expirationDate = cookie.expirationDate;
-      }
       await ses.cookies.set(details);
       restored += 1;
     } catch (err) {
@@ -225,4 +234,46 @@ function mergeBackupData(current, imported) {
   };
 }
 
-module.exports = { exportBackup, importBackup, mergeBackupData, FORMAT };
+function lookupMappedId(map, id) {
+  if (!map || typeof map !== 'object' || typeof id !== 'string' || !id) return '';
+  return Object.prototype.hasOwnProperty.call(map, id) ? map[id] : '';
+}
+
+// Remaps chat-history conversation keys and the member ids stored on each
+// message so imported conversations keep linking to the newly created
+// accounts/agents/groups instead of the old ids from the backup.
+function remapChatHistory(history, { accountIdMap = {}, agentIdMap = {}, groupIdMap = {} } = {}) {
+  const out = {};
+  if (!history || typeof history !== 'object' || Array.isArray(history)) return out;
+  for (const [key, list] of Object.entries(history)) {
+    if (!Array.isArray(list)) continue;
+    let nextKey = '';
+    if (key.startsWith('s:')) {
+      const oldId = key.slice(2);
+      const mapped = lookupMappedId(accountIdMap, oldId) || lookupMappedId(agentIdMap, oldId);
+      if (mapped) nextKey = `s:${mapped}`;
+    } else if (key.startsWith('g:')) {
+      const mapped = lookupMappedId(groupIdMap, key.slice(2));
+      if (mapped) nextKey = `g:${mapped}`;
+    }
+    if (!nextKey) continue;
+    out[nextKey] = list.map((message) => {
+      if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.id !== 'string') {
+        return message;
+      }
+      const mapped = lookupMappedId(accountIdMap, message.id) || lookupMappedId(agentIdMap, message.id);
+      return mapped ? { ...message, id: mapped } : message;
+    });
+  }
+  return out;
+}
+
+module.exports = {
+  exportBackup,
+  importBackup,
+  mergeBackupData,
+  remapChatHistory,
+  cookieForExport,
+  cookieRestoreDetails,
+  FORMAT,
+};

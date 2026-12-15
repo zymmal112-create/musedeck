@@ -11,6 +11,16 @@ function isRemote(proxy) {
   return proxy && ['http', 'https', 'socks5'].includes(proxy.mode);
 }
 
+// Identity of the server a stored proxy credential is bound to. A password
+// may only be reused when host, port and username are unchanged.
+function proxyTargetKey(proxy) {
+  if (!proxy || typeof proxy !== 'object') return '';
+  const host = String(proxy.host || '').trim().toLowerCase();
+  const port = Number(proxy.port) || 0;
+  if (!host || !port) return '';
+  return JSON.stringify([host, port, String(proxy.username || '')]);
+}
+
 function buildProxyConfig(proxy) {
   if (!proxy || proxy.mode === 'system') return { mode: 'system' };
   if (proxy.mode === 'direct') return { mode: 'direct' };
@@ -437,5 +447,6 @@ module.exports = {
   buildProxyConfig,
   describeProxy,
   isRemote,
+  proxyTargetKey,
   testProxy,
 };

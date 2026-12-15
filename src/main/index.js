@@ -201,6 +201,15 @@ async function start() {
       chatHistoryStore.save(clean);
       return clean;
     },
+    onAccountRemoved: (id) => {
+      loadNoticeAt.delete(id);
+      relayCooldown.delete(id);
+      if (quota && typeof quota.forget === 'function') quota.forget(id);
+      if (state && state.settings) {
+        state.settings.lastOpenAccountIds = (state.settings.lastOpenAccountIds || [])
+          .filter((accountId) => accountId !== id);
+      }
+    },
   });
 
   app.on('login', handleProxyLogin);
