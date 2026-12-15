@@ -96,6 +96,9 @@ class AccountWindows {
     this.entries = new Map();
     this.opening = new Map();
     this.automating = new Map();
+    this.renderQueue = Promise.resolve();
+    this.rescueTokens = new Set();
+    this.preRescueActiveId = null;
     this.fpScripts = new Map();
     this.fpWatchers = new WeakSet();
     this.sleeping = new Map();
@@ -1345,10 +1348,13 @@ class AccountWindows {
   // actually laid out / hydrated. A page that loaded while its view was
   // hidden from the start reports 0x0 rects and empty innerText forever,
   // and a fresh document reload while hidden lands in the same state.
-  // Probe for real rendering; if the page is not rendered yet, briefly
-  // show the view (reloading once while visible if needed) and return a
-  // token for restoreAfterAutomation(). Returns null when the page was
-  // already rendered, so the common path never disturbs the UI.
+  // Probe for real rendering; if the page is not rendered yet, bring the
+  // view to the front as the active workspace view (merely setting it
+  // visible is not enough: another account's view covering it keeps it
+  // unrendered) and reload once while frontmost if needed. Rescues are
+  // serialized so parallel group turns cannot occlude each other; once
+  // rendered, a view stays usable after being hidden again. Returns a
+  // token for restoreAfterAutomation(), or null when already rendered.
   async ensureRendered(id) {
     const entry = this.entries.get(id);
     if (!entry) return null;
@@ -1374,46 +1380,56 @@ class AccountWindows {
     const isRendered = (result) => Boolean(result && (result.rectOk || result.bodyLen > 20));
     if (isRendered(await probe(4000))) return null;
 
-    let token = null;
-    if (entry.kind === 'view') {
-      const wasVisible = (() => { try { return entry.view.getVisible(); } catch { return false; } })();
-      if (!wasVisible) {
+    const rescue = async () => {
+      if (isRendered(await probe(4000))) return null;
+      let token = null;
+      if (entry.kind === 'view') {
+        if (this.rescueTokens.size === 0) this.preRescueActiveId = this.activeId;
         token = { id, kind: 'view' };
+        this.rescueTokens.add(token);
         entry.hydrateUntil = Date.now() + 60000;
         this.#scheduleHydrateHide(entry);
-        try { entry.view.setVisible(true); } catch { /* ignore */ }
+        // Bring this view to the front as the active workspace view;
+        // merely setting it visible leaves it occluded under the active
+        // account's view, and occluded views never lay out.
+        try { this.#showOnly(id); } catch { /* ignore */ }
         try { wc.focus(); } catch { /* ignore */ }
+      } else if (entry.kind === 'window' && entry.win && !entry.win.isDestroyed() && !entry.win.isVisible()) {
+        token = { id, kind: 'window' };
+        entry.win.show();
       }
-    } else if (entry.kind === 'window' && entry.win && !entry.win.isDestroyed() && !entry.win.isVisible()) {
-      token = { id, kind: 'window' };
-      entry.win.show();
-    }
 
-    const deadline = Date.now() + 10000;
-    let result = await probe(4000);
-    while (!isRendered(result) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      result = await probe(4000);
-    }
-    if (isRendered(result)) return token;
+      const deadline = Date.now() + 10000;
+      let result = await probe(4000);
+      while (!isRendered(result) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        result = await probe(4000);
+      }
+      if (isRendered(result)) return token;
 
-    // Still a 0x0 shell: reload once while visible so the SPA can
-    // hydrate from scratch, then wait again.
-    try {
-      const url = wc.getURL() || 'https://muse.ai/';
-      await withTimeout(wc.loadURL(url).catch(() => {}), 30000);
-    } catch { /* ignore */ }
-    const reloadDeadline = Date.now() + 12000;
-    result = await probe(4000);
-    while (!isRendered(result) && Date.now() < reloadDeadline) {
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      // Still a 0x0 shell: reload once while frontmost so the SPA can
+      // hydrate from scratch, then wait again.
+      try {
+        const url = wc.getURL() || 'https://muse.ai/';
+        await withTimeout(wc.loadURL(url).catch(() => {}), 30000);
+      } catch { /* ignore */ }
+      const reloadDeadline = Date.now() + 12000;
       result = await probe(4000);
-    }
-    return token;
+      while (!isRendered(result) && Date.now() < reloadDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        result = await probe(4000);
+      }
+      return token;
+    };
+
+    const task = this.renderQueue.catch(() => {}).then(rescue);
+    this.renderQueue = task.catch(() => {});
+    return task;
   }
 
   restoreAfterAutomation(token) {
     if (!token || !token.id) return;
+    this.rescueTokens.delete(token);
     const entry = this.entries.get(token.id);
     if (!entry) return;
     if (token.kind === 'view') {
@@ -1422,7 +1438,24 @@ class AccountWindows {
         clearTimeout(entry.hydrateTimer);
         entry.hydrateTimer = null;
       }
-      this.#applyVisibility();
+      // Only the last finishing rescue restores the pre-rescue active
+      // view (or dashboard); while other rescues/turns are still active,
+      // leave the frontmost view alone.
+      if (this.rescueTokens.size === 0 && this.activeId === token.id) {
+        const prevId = this.preRescueActiveId;
+        const prevEntry = prevId && prevId !== token.id ? this.entries.get(prevId) : null;
+        this.preRescueActiveId = null;
+        if (prevEntry && prevEntry.kind === 'view') {
+          this.#showOnly(prevId);
+        } else {
+          this.activeId = null;
+          this.#applyVisibility();
+          this.#updateHostTitle();
+          this.#notifyWorkspace();
+        }
+      } else {
+        this.#applyVisibility();
+      }
     } else if (token.kind === 'window' && entry.win && !entry.win.isDestroyed()) {
       if (!entry.win.isFocused()) entry.win.hide();
     }

@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.10-x64.exe`（安装版）或 `MuseDeck-2.3.10-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.11-x64.exe`（安装版）或 `MuseDeck-2.3.11-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -145,7 +145,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 113 个单元测试
+npm test          # 114 个单元测试
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
 ```
@@ -153,6 +153,11 @@ npm run dist      # 生成安装版与免安装版到 release/
 要求 Node.js 22+。`npm run icon` 可重新生成 `build/icon.ico` 与 `build/icon.png`。
 
 ## 更新记录
+
+### 2.3.11
+
+- 未渲染页面的救援改为顶到前台并串行进行：账号页在加载完成前被切走/被其他账号页遮挡时会一直空白（找不到输入框），旧救援只是把它设为可见、仍被遮挡。现在救援时把该账号顶为活动视图渲染完成后再恢复原界面，多个账号同时救援时排队进行，避免互相遮挡导致整轮群聊卡住。
+- `npm test` 共 114 项。
 
 ### 2.3.10
 

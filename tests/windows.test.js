@@ -153,6 +153,66 @@ test('群聊自动化中的账号不会被休眠扫描回收', () => {
   }
 });
 
+test('ensureRendered 把未渲染账号顶到前台再恢复原活动视图', async () => {
+  const accounts = {
+    a: { id: 'a', name: '甲', proxy: { mode: 'http', host: '127.0.0.1', port: 3010 } },
+    b: { id: 'b', name: '乙', proxy: { mode: 'http', host: '127.0.0.1', port: 3010 } },
+  };
+  const windows = new AccountWindows({
+    getAccount: (id) => accounts[id] || null,
+    getAccounts: () => Object.values(accounts),
+    getSettings: () => ({ singleWindow: true, maxOpenWindows: 8, theme: 'light' }),
+    onStatus() {},
+    onWorkspace() {},
+    logger: { info() {}, warn() {}, error() {} },
+    iconPath: '',
+  });
+  try {
+    windows.host = {
+      isDestroyed: () => false,
+      getContentSize: () => [1000, 700],
+      setTitle() {},
+    };
+    const makeView = (id) => {
+      const view = {
+        visible: false,
+        bounds: null,
+        setBounds(bounds) { this.bounds = bounds; },
+        setVisible(value) { this.visible = value; },
+        getVisible() { return this.visible; },
+        webContents: {
+          isDestroyed: () => false,
+          getURL: () => 'https://muse.ai/',
+          focus() {},
+          loadURL: async () => {},
+          executeJavaScript: async () => (windows.activeId === id
+            ? { rectOk: true, bodyLen: 100 }
+            : { rectOk: false, bodyLen: 0 }),
+        },
+      };
+      return view;
+    };
+    const viewA = makeView('a');
+    const viewB = makeView('b');
+    windows.entries.set('a', { id: 'a', kind: 'view', view: viewA, hydrateUntil: 0, loaded: true });
+    windows.entries.set('b', { id: 'b', kind: 'view', view: viewB, hydrateUntil: 0, loaded: true });
+    windows.activeId = 'a';
+    viewA.visible = true;
+
+    const token = await windows.ensureRendered('b');
+    assert.ok(token, '未渲染时应返回救援 token');
+    assert.equal(windows.activeId, 'b', '救援期间目标视图应被顶到前台');
+    assert.equal(viewB.visible, true);
+
+    windows.restoreAfterAutomation(token);
+    assert.equal(windows.activeId, 'a', '恢复后应回到救援前的活动视图');
+    assert.equal(viewA.visible, true);
+    assert.equal(viewB.visible, false);
+  } finally {
+    clearInterval(windows.sweeper);
+  }
+});
+
 test('后台 hydration 的账号视图保持在宿主区域内原地渲染', () => {
   const windows = new AccountWindows({
     getAccount: () => null,
