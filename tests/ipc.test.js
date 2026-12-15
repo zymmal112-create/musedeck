@@ -41,10 +41,11 @@ try {
   Module._load = originalLoad;
 }
 const { normalizeState } = require('../src/main/lib/validation');
+const { IPC_CONTRACTS, validateIpcArgs } = require('../src/main/lib/ipcContract');
 
 const TRUSTED_EVENT = { senderFrame: { url: 'file:///C:/MuseDeck/src/renderer/index.html' } };
 
-function createHarness(state) {
+function createHarness(state, overrides = {}) {
   const handlers = new Map();
   const ctx = {
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
@@ -57,9 +58,12 @@ function createHarness(state) {
       refreshFingerprint() {},
       refreshAllFingerprints() {},
       applyProxy: async () => {},
+      removeAccount: async () => {},
+      isOpening: () => false,
+      ...(overrides.windows || {}),
     },
     state,
-    persist() {},
+    persist: overrides.persist || (() => {}),
     broadcast() {},
     updater: null,
     quota: null,
@@ -69,10 +73,14 @@ function createHarness(state) {
     applySettings() {},
     openAccountById: async () => ({}),
     getChatHistory: () => ({}),
-    saveChatHistory() {},
+    applyChatHistory: (patch) => patch,
+    mergeChatHistory: (history) => ({ history, changed: true, revision: 1 }),
+    pruneChatHistory() {},
+    ...(overrides.ctx || {}),
   };
   registerIpc(ctx);
   return {
+    channels: [...handlers.keys()],
     invoke: (channel, ...args) => handlers.get(channel)(TRUSTED_EVENT, ...args),
   };
 }
@@ -215,6 +223,67 @@ test('account:create 在代理池配置非法时回滚，不留下半创建账�
   const result = await invoke('account:create', { name: '半成品' });
   assert.equal(result.ok, false);
   assert.equal(state.accounts.length, 0);
+});
+
+test('account:delete 等待窗口层完成清理后再删除账号状态和群成员', async () => {
+  const state = normalizeState({
+    accounts: [
+      { id: 'acct-delete-a', name: '甲' },
+      { id: 'acct-delete-b', name: '乙' },
+    ],
+    groups: [{ id: 'group-delete', name: '测试群', memberIds: ['acct-delete-a', 'acct-delete-b'] }],
+  });
+  const events = [];
+  const { invoke } = createHarness(state, {
+    windows: {
+      removeAccount: async (id) => {
+        events.push(`remove-start:${id}`);
+        assert.equal(state.accounts.some((account) => account.id === id), true);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        assert.equal(state.accounts.some((account) => account.id === id), true);
+        events.push(`remove-end:${id}`);
+      },
+    },
+    persist: (reason) => events.push(`persist:${reason}`),
+    ctx: {
+      pruneChatHistory: (validKeys) => events.push(`prune:${[...validKeys].sort().join(',')}`),
+    },
+  });
+
+  const result = await invoke('account:delete', 'acct-delete-a');
+  assert.equal(result.ok, true);
+  assert.equal(state.accounts.some((account) => account.id === 'acct-delete-a'), false);
+  assert.equal(state.groups.length, 0);
+  assert.deepEqual(events, [
+    'remove-start:acct-delete-a',
+    'remove-end:acct-delete-a',
+    'prune:s:acct-delete-b',
+    'persist:account-deleted',
+  ]);
+});
+
+test('account:update 在账号打开过程中也会排队应用新代理', async () => {
+  const state = normalizeState({
+    accounts: [{
+      id: 'acct-opening',
+      name: '甲',
+      proxy: { mode: 'http', host: '127.0.0.1', port: 8080, username: 'user', password: 'saved' },
+    }],
+  });
+  const applied = [];
+  const { invoke } = createHarness(state, {
+    windows: {
+      has: () => false,
+      isOpening: (id) => id === 'acct-opening',
+      applyProxy: async (id, proxy) => applied.push(`${id}:${proxy.host}`),
+    },
+  });
+
+  const result = await invoke('account:update', 'acct-opening', {
+    proxy: { mode: 'http', host: '10.0.0.2', port: 8080, username: 'user', password: 'new-secret' },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(applied, ['acct-opening:10.0.0.2']);
 });
 
 test('agent:update 更换接口地址时必须重新填写 API 密钥，且失败不产生半更新', async () => {
@@ -370,4 +439,73 @@ test('skill:create 忽略客户端传入的 id 与时间戳，避免重复技能
   assert.equal(state.skills[1].id, result.data.id);
   assert.notEqual(state.skills[1].createdAt, '1999-01-01');
   assert.notEqual(state.skills[1].updatedAt, '1999-01-01');
+});
+
+test('chat-history:apply 只把增量 patch 交给主进程存储', async () => {
+  const state = normalizeState({
+    accounts: [{ id: 'acct-chat', name: '甲' }],
+  });
+  let received = null;
+  const { invoke } = createHarness(state, {
+    ctx: {
+      applyChatHistory: (patch) => {
+        received = patch;
+        return { changed: true, revision: 7 };
+      },
+    },
+  });
+  const patch = {
+    upsert: { 's:acct-chat': [{ role: 'user', text: '你好', ts: 1 }] },
+    remove: ['s:old'],
+  };
+  const result = await invoke('chat-history:apply', patch);
+  assert.equal(result.ok, true);
+  assert.deepEqual(received, {
+    upsert: { 's:acct-chat': [{ role: 'user', text: '你好', ts: 1 }] },
+    remove: ['s:old'],
+  });
+  assert.equal(result.data.revision, 7);
+});
+
+test('chat-history:apply 拒绝已删除账号或群聊的会话，并覆盖其陈旧写入', async () => {
+  const state = normalizeState({
+    accounts: [{ id: 'acct-chat', name: '甲' }],
+  });
+  let received = null;
+  const { invoke } = createHarness(state, {
+    ctx: {
+      applyChatHistory: (patch) => {
+        received = patch;
+        return { changed: true, revision: 3 };
+      },
+    },
+  });
+  const result = await invoke('chat-history:apply', {
+    upsert: {
+      's:acct-chat': [{ role: 'user', text: '有效', ts: 1 }],
+      's:ghost': [{ role: 'user', text: '已删除账号', ts: 2 }],
+    },
+    remove: ['s:other'],
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(Object.keys(received.upsert), ['s:acct-chat']);
+  assert.deepEqual(received.remove.sort(), ['s:ghost', 's:other']);
+  assert.deepEqual(result.data.rejected, ['s:ghost']);
+});
+
+test('所有 IPC 通道都有参数契约，且契约拒绝缺失、多余与错误类型参数', () => {
+  const { channels } = createHarness(normalizeState({}));
+  assert.deepEqual([...channels].sort(), Object.keys(IPC_CONTRACTS).sort());
+
+  assert.deepEqual(validateIpcArgs('account:update', ['a', {}]), ['a', {}]);
+  assert.deepEqual(validateIpcArgs('account:open', ['a']), ['a']);
+  assert.equal(validateIpcArgs('account:open', ['a', undefined]).length, 2);
+  assert.equal(validateIpcArgs('skill:online-import', ['https://github.com/a/b'])[0], 'https://github.com/a/b');
+  assert.equal(validateIpcArgs('skill:online-import', [{ downloadUrl: 'https://github.com/a/b' }]).length, 1);
+
+  assert.throws(() => validateIpcArgs('account:update', ['a']), /缺少第 2 个参数/);
+  assert.throws(() => validateIpcArgs('account:update', ['a', 'not-object']), /第 2 个参数应为 object/);
+  assert.throws(() => validateIpcArgs('account:update', ['a', {}, 'extra']), /参数数量过多/);
+  assert.throws(() => validateIpcArgs('account:reorder', [['a', 1]]), /string\[\]/);
+  assert.throws(() => validateIpcArgs('no-such-channel', []), /未注册的 IPC 通道/);
 });

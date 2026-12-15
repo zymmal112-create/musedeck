@@ -28,7 +28,13 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Run Electron group E2E
+        run: npm run test:e2e
+
       - name: Build installers
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist
 
       - name: Upload build artifacts

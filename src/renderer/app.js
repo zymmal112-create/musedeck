@@ -81,6 +81,9 @@ const state = {
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+const chatHistorySync = window.MuseDeckChatHistorySync;
+let persistedChatHistory = {};
+let chatHistoryLoaded = false;
 
 const els = {
   convList: $('#conv-list'),
@@ -315,9 +318,14 @@ async function init() {
     applyInfo();
     try {
       const history = await api.getChatHistory();
-      if (history && typeof history === 'object' && !Array.isArray(history)) state.groupMessages = history;
+      if (history && typeof history === 'object' && !Array.isArray(history)) {
+        state.groupMessages = history;
+        persistedChatHistory = chatHistorySync.snapshotHistory(history, null, []);
+      }
     } catch {
       // chat history is best-effort
+    } finally {
+      chatHistoryLoaded = true;
     }
     render();
     renderUpdate();
@@ -565,21 +573,30 @@ function saveCurrentConvMessages() {
 
 let chatHistoryTimer = null;
 let chatHistoryHold = 0;
+let chatHistorySaveQueue = Promise.resolve();
+function buildChatHistorySnapshot() {
+  return chatHistorySync.snapshotHistory(state.groupMessages, currentConvKey(), state.chat.messages);
+}
 function persistChatHistoryNow() {
-  if (chatHistoryHold > 0) return Promise.resolve();
-  try {
-    const merged = { ...state.groupMessages };
-    const key = currentConvKey();
-    if (key) merged[key] = state.chat.messages;
-    const snapshot = {};
-    for (const [k, list] of Object.entries(merged)) {
-      if (Array.isArray(list) && list.length) snapshot[k] = list.slice(-300).map((m) => ({ ...m }));
+  if (chatHistoryHold > 0 || !chatHistoryLoaded) return Promise.resolve();
+  const run = async () => {
+    if (chatHistoryHold > 0) return;
+    try {
+      const snapshot = buildChatHistorySnapshot();
+      const { upsert, remove } = chatHistorySync.diffHistory(persistedChatHistory, snapshot);
+      if (!Object.keys(upsert).length && !remove.length) return;
+      const result = await api.applyChatHistory({ upsert, remove });
+      for (const [key, list] of Object.entries(upsert)) persistedChatHistory[key] = list;
+      for (const key of remove) delete persistedChatHistory[key];
+      if (result && Array.isArray(result.rejected)) {
+        for (const key of result.rejected) delete persistedChatHistory[key];
+      }
+    } catch {
+      // Keep the last known baseline so a later save retries the same delta.
     }
-    return api.saveChatHistory(snapshot).catch(() => {});
-  } catch {
-    // best effort
-    return Promise.resolve();
-  }
+  };
+  chatHistorySaveQueue = chatHistorySaveQueue.then(run, run);
+  return chatHistorySaveQueue;
 }
 function persistChatHistorySoon() {
   clearTimeout(chatHistoryTimer);
@@ -3228,18 +3245,23 @@ async function submitPassword(event) {
       chatHistoryHold += 1;
       importHold = true;
       const result = await api.importBackup(state.password.filePath, password);
-      // The main process returns the remapped imported history. Merge those
-      // keys immediately while debounced saves are held, so a concurrent
-      // chat completion cannot overwrite the imported conversations.
-      let history = result.chatHistory;
-      if (!history || typeof history !== 'object' || Array.isArray(history)) {
-        history = await api.getChatHistory().catch(() => null);
-      }
+      // The main process has already merged the remapped imported history into
+      // its authoritative store and returns only the imported lists. Merge
+      // those into the local mirror and advance the baseline by exactly the
+      // same delta; any messages that arrived during the import stay dirty.
+      const history = result.chatHistory;
       if (history && typeof history === 'object' && !Array.isArray(history)) {
+        const activeKey = currentConvKey();
         for (const [key, list] of Object.entries(history)) {
-          if (!Array.isArray(state.groupMessages[key]) || !state.groupMessages[key].length) {
-            state.groupMessages[key] = list;
+          if (!Array.isArray(list) || !list.length) continue;
+          if (key === activeKey) {
+            state.chat.messages = chatHistorySync.mergeMessages(state.chat.messages, list);
+            state.chat.started = state.chat.messages.length > 0;
+            state.groupMessages[key] = state.chat.messages;
+          } else {
+            state.groupMessages[key] = chatHistorySync.mergeMessages(state.groupMessages[key], list);
           }
+          persistedChatHistory[key] = chatHistorySync.mergeMessages(persistedChatHistory[key], list);
         }
       }
       toast('success', `已导入 ${result.imported} 个账号，恢复 ${result.cookiesRestored} 条 Cookie`);

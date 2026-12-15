@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "test:e2e": "electron scripts/e2e-group.js",
     "smoke": "electron . --smoke-test",
     "icon": "electron scripts/gen-icon.js",
     "dist": "electron-builder --win nsis portable --publish never",
@@ -34,6 +35,13 @@
       "LICENSE",
       "README.md"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeCliInspectArguments": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true
+    },
     "win": {
       "target": [
         {

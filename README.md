@@ -41,7 +41,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
-> Windows 10/11 x64。安装包未做代码签名，SmartScreen 可能提示"未知发布者"，选择「更多信息 → 仍要运行」即可。
+> Windows 10/11 x64。默认构建未做代码签名，SmartScreen 可能提示"未知发布者"，选择「更多信息 → 仍要运行」即可；在仓库 Secrets 中配置 `WIN_CSC_LINK` 与 `WIN_CSC_KEY_PASSWORD` 后，CI 构建会自动签名。
 
 ## 使用说明
 
@@ -135,7 +135,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 主要文件：
 
 - `state.json`：账号配置与设置（原子写入，自动保留 4 份轮转备份）
-- `chat-history.json`：单聊与群聊记录（原子写入）
+- `chat-history.json`：单聊与群聊记录（主进程按会话增量持久化，原子写入）
 - `Partitions/`：每个账号的独立会话数据
 - `logs/`：运行日志（按大小轮转）
 
@@ -145,12 +145,15 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 114 个单元测试
+npm test          # 130 个单元测试
+npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
 ```
 
-要求 Node.js 22+。`npm run icon` 可重新生成 `build/icon.ico` 与 `build/icon.png`。
+要求 Node.js 22+；`test:e2e` 与 `smoke` 需要可用的桌面图形会话。`npm run icon` 可重新生成 `build/icon.ico` 与 `build/icon.png`。
+
+发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
 

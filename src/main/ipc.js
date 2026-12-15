@@ -28,6 +28,7 @@ const { exportBackup, importBackup, mergeBackupData, remapChatHistory } = requir
 const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, publicAccount, publicSettings, publicAgent, appInfo } = require('./view');
+const { validateIpcArgs } = require('./lib/ipcContract');
 
 async function fetchGeoForIp(ip) {
   try {
@@ -132,7 +133,7 @@ function registerIpc(ctx) {
     ipcMain.handle(channel, async (event, ...args) => {
       try {
         assertTrusted(event);
-        const data = await fn(...args);
+        const data = await fn(...validateIpcArgs(channel, args));
         return { ok: true, data };
       } catch (err) {
         logger.warn(`IPC ${channel} 失败：${err.message}`);
@@ -143,6 +144,23 @@ function registerIpc(ctx) {
 
   function persist(reason) {
     ctx.persist(reason);
+  }
+
+  function chatHistoryValidKeys() {
+    const validKeys = new Set();
+    for (const account of ctx.state.accounts || []) validKeys.add(`s:${account.id}`);
+    for (const agent of ctx.state.agents || []) validKeys.add(`s:${agent.id}`);
+    for (const group of ctx.state.groups || []) validKeys.add(`g:${group.id}`);
+    return validKeys;
+  }
+
+  function pruneChatHistory() {
+    if (typeof ctx.pruneChatHistory !== 'function') return;
+    try {
+      ctx.pruneChatHistory(chatHistoryValidKeys());
+    } catch (err) {
+      logger.warn('清理失效聊天历史失败', { error: err.message });
+    }
   }
 
   function requireAccount(id) {
@@ -278,7 +296,8 @@ function registerIpc(ctx) {
     }
     const updated = updateAccount(ctx.state, id, patch);
     const proxyChanged = JSON.stringify(existing.proxy) !== JSON.stringify(updated.proxy);
-    if (proxyChanged && windows.has(id)) {
+    const opening = typeof windows.isOpening === 'function' && windows.isOpening(id);
+    if (proxyChanged && (windows.has(id) || opening)) {
       try {
         await windows.applyProxy(id, updated.proxy);
       } catch (err) {
@@ -331,17 +350,16 @@ function registerIpc(ctx) {
     const index = groups.findIndex((entry) => entry.id === id);
     if (index < 0) throw new Error('群聊不存在或已被删除');
     const [removed] = groups.splice(index, 1);
+    pruneChatHistory();
     persist('chatgroup-deleted');
     return { id: removed.id, name: removed.name };
   });
 
   handle('account:delete', async (id) => {
     const account = requireAccount(id);
-    if (windows.has(id)) {
-      windows.close(id);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    await windows.clearAccountData(id);
+    // Let the window layer wait for a pending open and actual window closure;
+    // the account record is removed only after partition data is cleared.
+    await windows.removeAccount(id);
     deleteAccount(ctx.state, id);
     if (Array.isArray(ctx.state.groups)) {
       ctx.state.groups = ctx.state.groups
@@ -355,6 +373,7 @@ function registerIpc(ctx) {
         logger.warn('清理账号运行态失败', { id, error: err.message });
       }
     }
+    pruneChatHistory();
     persist('account-deleted');
     return { id, name: account.name };
   });
@@ -634,15 +653,31 @@ function registerIpc(ctx) {
         .map((group) => ({ ...group, memberIds: group.memberIds.filter((mid) => mid !== id) }))
         .filter((group) => group.memberIds.length >= 2);
     }
+    pruneChatHistory();
     persist('agent-deleted');
     return { id, name: removed.name };
   });
 
   handle('chat-history:get', () => (ctx.getChatHistory ? ctx.getChatHistory() : {}));
 
-  handle('chat-history:save', (payload) => {
-    if (!ctx.saveChatHistory) throw new Error('聊天历史存储未就绪');
-    return ctx.saveChatHistory(payload);
+  handle('chat-history:apply', (patch) => {
+    if (!ctx.applyChatHistory) throw new Error('聊天历史存储未就绪');
+    const validKeys = chatHistoryValidKeys();
+    const incoming = patch && patch.upsert && typeof patch.upsert === 'object' && !Array.isArray(patch.upsert)
+      ? patch.upsert
+      : {};
+    const upsert = {};
+    const rejected = [];
+    for (const [key, list] of Object.entries(incoming)) {
+      if (validKeys.has(key)) upsert[key] = list;
+      else rejected.push(key);
+    }
+    const remove = new Set(Array.isArray(patch && patch.remove)
+      ? patch.remove.filter((key) => typeof key === 'string')
+      : []);
+    for (const key of rejected) remove.add(key);
+    const result = ctx.applyChatHistory({ upsert, remove: [...remove] });
+    return { ...(result || {}), rejected };
   });
 
   handle('skill:create', (payload) => {
@@ -1041,13 +1076,8 @@ function registerIpc(ctx) {
       agentIdMap: merged.agentIdMap,
       groupIdMap: merged.groupIdMap,
     });
-    if (ctx.getChatHistory && ctx.saveChatHistory && Object.keys(remappedChatHistory).length) {
-      const current = ctx.getChatHistory() || {};
-      for (const [key, list] of Object.entries(remappedChatHistory)) {
-        current[key] = [...(current[key] || []), ...list]
-          .sort((a, b) => (Number(a && a.ts) || 0) - (Number(b && b.ts) || 0));
-      }
-      ctx.saveChatHistory(current);
+    if (ctx.mergeChatHistory && Object.keys(remappedChatHistory).length) {
+      ctx.mergeChatHistory(remappedChatHistory);
     }
     persist('backup-imported');
     return {

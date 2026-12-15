@@ -49,7 +49,7 @@ contextBridge.exposeInMainWorld('musedeck', {
   updateAgent: (id, payload) => call('agent:update', id, payload),
   deleteAgent: (id) => call('agent:delete', id),
   getChatHistory: () => call('chat-history:get'),
-  saveChatHistory: (payload) => call('chat-history:save', payload),
+  applyChatHistory: (payload) => call('chat-history:apply', payload),
   createChatGroup: (payload) => call('chatgroup:create', payload),
   updateChatGroup: (payload) => call('chatgroup:update', payload),
   deleteChatGroup: (id) => call('chatgroup:delete', id),

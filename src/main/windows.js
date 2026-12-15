@@ -95,6 +95,7 @@ class AccountWindows {
 
     this.entries = new Map();
     this.opening = new Map();
+    this.deleting = new Map();
     this.automating = new Map();
     this.renderQueue = Promise.resolve();
     this.rescueTokens = new Set();
@@ -149,6 +150,10 @@ class AccountWindows {
 
   isLive(id) {
     return this.entries.has(id);
+  }
+
+  isOpening(id) {
+    return this.opening.has(id);
   }
 
   isSleeping(id) {
@@ -440,9 +445,11 @@ class AccountWindows {
   /* ---------------- open / focus ---------------- */
 
   async open(account, url, { activate = true } = {}) {
+    if (this.deleting.has(account.id)) throw new Error('账号正在删除，无法打开');
     const pending = this.opening.get(account.id);
     if (pending) {
       await pending;
+      if (this.deleting.has(account.id)) throw new Error('账号正在删除，无法打开');
       return this.open(account, url, { activate });
     }
     const task = this.#open(account, url, { activate });
@@ -1462,6 +1469,18 @@ class AccountWindows {
   }
 
   async applyProxy(id, proxy) {
+    // An account opened concurrently with a proxy edit must finish preparing
+    // its session first; otherwise the old snapshot can overwrite the new
+    // proxy. Deletion wins over a concurrent proxy change.
+    const pending = this.opening.get(id);
+    if (pending) {
+      try {
+        await pending;
+      } catch {
+        // The open failed; applying the proxy for future opens is still safe.
+      }
+    }
+    if (this.deleting.has(id)) return;
     const ses = session.fromPartition(partitionFor(id));
     await ses.setProxy(buildProxyConfig(proxy));
     const wc = this.getWebContents(id);
@@ -1485,6 +1504,75 @@ class AccountWindows {
       entry.win.setTitle(`${name} — MuseDeck`);
     }
     if (this.activeId === id) this.#updateHostTitle();
+  }
+
+  async removeAccount(id) {
+    const existing = this.deleting.get(id);
+    if (existing) return existing;
+    const task = this.#removeAccount(id);
+    this.deleting.set(id, task);
+    try {
+      return await task;
+    } finally {
+      if (this.deleting.get(id) === task) this.deleting.delete(id);
+    }
+  }
+
+  async #removeAccount(id) {
+    // A delete may race with an open that is still preparing its session. Let
+    // that open finish first, then tear the resulting window down; otherwise
+    // the window would be created after its partition data was cleared.
+    const pending = this.opening.get(id);
+    if (pending) {
+      try {
+        await pending;
+      } catch {
+        // A failed open has no entry to close; the cleanup below still runs.
+      }
+    }
+
+    const entry = this.entries.get(id);
+    if (entry) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, 3000);
+        timer.unref?.();
+        if (entry.kind === 'window' && entry.win && !entry.win.isDestroyed()) {
+          entry.win.once('closed', finish);
+          try {
+            entry.win.destroy();
+          } catch {
+            finish();
+          }
+        } else {
+          try {
+            this.close(id);
+          } catch {
+            finish();
+          }
+        }
+        if (!this.entries.has(id)) finish();
+      });
+      const lingering = this.entries.get(id);
+      if (lingering && lingering.kind === 'window' && lingering.win && !lingering.win.isDestroyed()) {
+        try {
+          lingering.win.destroy();
+        } catch {
+          // Best effort; clearAccountData below still runs.
+        }
+      }
+      if (this.entries.has(id)) {
+        this.logger.warn('删除账号时窗口未完全关闭', { id });
+      }
+    }
+    if (this.sleeping.has(id)) this.close(id);
+    await this.clearAccountData(id);
   }
 
   async clearAccountData(id) {

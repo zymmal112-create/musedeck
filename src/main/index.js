@@ -16,7 +16,7 @@ const { createUpdater } = require('./updater');
 const { createQuotaManager } = require('./quota');
 const { createGroupManager } = require('./group');
 const { isExhausted, chooseAutoCandidate } = require('./lib/quota');
-const { normalizeChatHistory } = require('./lib/chatroom');
+const { ChatHistoryStore } = require('./lib/chatHistory');
 
 const isSmoke = process.argv.includes('--smoke-test');
 const startHidden = process.argv.includes('--hidden');
@@ -50,7 +50,7 @@ if (isSmoke) {
 
 let state = null;
 let store = null;
-let chatHistoryStore = null;
+let chatHistory = null;
 let logger = null;
 let paths = null;
 let windows = null;
@@ -106,10 +106,7 @@ async function start() {
 
   const defaults = { version: 1, settings: normalizeSettings({}), accounts: [], skills: [] };
   store = new JsonStore(paths.stateFile, { defaults, normalize: normalizeWithSecrets });
-  chatHistoryStore = new JsonStore(path.join(paths.dataDir, 'chat-history.json'), {
-    defaults: {},
-    normalize: normalizeChatHistory,
-  });
+  chatHistory = new ChatHistoryStore(path.join(paths.dataDir, 'chat-history.json'));
   try {
     state = store.load();
   } catch (err) {
@@ -190,17 +187,15 @@ async function start() {
     openAccountById,
     getChatHistory: () => {
       try {
-        return chatHistoryStore.load();
+        return chatHistory.load();
       } catch (err) {
         logger.warn('聊天历史读取失败', { error: err.message });
         return {};
       }
     },
-    saveChatHistory: (history) => {
-      const clean = normalizeChatHistory(history);
-      chatHistoryStore.save(clean);
-      return clean;
-    },
+    applyChatHistory: (patch) => chatHistory.apply(patch),
+    mergeChatHistory: (imported) => chatHistory.merge(imported),
+    pruneChatHistory: (validKeys) => chatHistory.prune(validKeys),
     onAccountRemoved: (id) => {
       loadNoticeAt.delete(id);
       relayCooldown.delete(id);
@@ -995,6 +990,35 @@ async function runSmoke() {
     }))()`, true);
   } catch (err) {
     result.consoleErrors.push(`chat pane check failed: ${err.message}`);
+  }
+
+  try {
+    const probe = await win.webContents.executeJavaScript(`(async () => {
+      const id = state.data.accounts[0] && state.data.accounts[0].id;
+      if (!id) return { skipped: 'no-account' };
+      const key = 's:' + id;
+      const marker = 'smoke-history-' + Date.now();
+      const message = { role: 'user', name: '我', text: marker, ts: Date.now() };
+      if (currentConvKey() === key) {
+        state.chat.messages.push(message);
+      } else {
+        state.groupMessages[key] = [...(state.groupMessages[key] || []), message];
+      }
+      await persistChatHistoryNow();
+      return { key, marker };
+    })()`, true);
+    if (probe && probe.skipped) {
+      result.chatHistoryPersistence = probe;
+    } else if (probe) {
+      const saved = chatHistory.load();
+      const list = Array.isArray(saved[probe.key]) ? saved[probe.key] : [];
+      result.chatHistoryPersistence = {
+        key: probe.key,
+        persisted: list.some((message) => message && message.text === probe.marker),
+      };
+    }
+  } catch (err) {
+    result.consoleErrors.push(`chat history check failed: ${err.message}`);
   }
 
   try {
