@@ -1,6 +1,6 @@
-# MuseDeck 全系列模式集成设计（v0.3：验证结论 + P1 薄封装落地）
+# MuseDeck 全系列模式集成设计（v0.4：验证结论 + P1 薄封装落地 + pilot 清单）
 
-> 版本：v0.3（2026-12-16）｜v0.2 收敛架构 + P0 直接验证结论 + P1 实现状态
+> 版本：v0.4（2026-12-16）｜v0.2 收敛架构 + P0 直接验证结论 + P1 实现状态；本轮复核：P1 已提交推送（v2.3.30）、#5/#8 代码层验证完成、新增 pilot 执行清单（第 10 节）
 > 目标：不重复造轮子，用最小改动让 MuseDeck 覆盖全品类/全连载内容，并接上现成的无限画布与 3D 白模预演能力。
 
 ---
@@ -11,13 +11,11 @@
 |---|---|---|---|
 | 1 | Muse 对话页能否手动附加文件 | **能**。页面有隐藏的 `<input type="file" multiple>`，发送区有「附加文件」按钮（`aria-label="附加文件"`），另有「文件库」入口。官方 `/support` 只是联系表单，`/terms` 是 Meta 补充条款；没有可编程上传 API | 泳道 A 仍是 **MuseDeck 群聊只发文本**，参考图/文件由人在 Muse 页面手动附加；不把“自动上传给 Muse”写进任何功能 |
 | 2 | Toonflow 接口 | **官方带 MCP**（仓库 `packages/mcp`）：默认关闭；在设置→MCP 打开后监听 `http://127.0.0.1:10588/mcp`（后续端口顺延，首选端口可配），要求 `Authorization: Bearer <访问凭证>`（≥32 字符）；stdio 入口只是连接已运行的 Toonflow；桌面网关用随机本机端口 + Host/Origin 校验；独立 server 的 3000 端口无鉴权（仅限本机）。工具含 `getAppState`、画布读写（`getCanvas`/`switchCanvas`/节点操作）、workspace/agent/media/skills/plugins；业务工具参数为 `target {connectionId, directory, canvasId} + args`；画布渲染需要 Toonflow 窗口打开，workspace 类工具不依赖前端 | 文件夹协议仍是 MVP 主通路（零耦合、人工可完成）；P2 可把官方 MCP 作为自动适配器，但需处理“Toonflow 在运行 + 设置已开 + 凭证”三个前提 |
-| 3 | 本机 Toonflow 状态 | 已安装但**当前未运行**；`data/settings.json` 无 mcp 配置；`data/tools/` 有 `canvas`/`workspace`/`ffmpeg` 等工具；`data/skills/` 已装 `short-drama-*`；启动程序在 `%LOCALAPPDATA%\local.toonflow.desktop\stable\app\Resources\app\startupLauncher.exe`；已有 workspace `demo-manju`、`tech-test-15s`；未发现 `mcpRuntime*.json` | “打开 Toonflow”按此路径自动探测，可手动配置；MCP 实测（开关/端口/鉴权/工具行为）留到 P2 前补做 |
+| 3 | 本机 Toonflow 状态 | 已安装但**当前未运行**（2026-12-16 复核：无 Toonflow 进程）；安装目录 `%LOCALAPPDATA%\local.toonflow.desktop\stable\app\Resources\app\` 下 `mcp\` 含 `index.js`/`stdio.js`/`README.md`/`package.json`（`@toonflow/mcp`，工具含 `getAppState`、画布节点读写、`listAppOperations`/`appOperation`（31 项管理操作）、`runAgent`、`workspaceFiles`（Base64 ≤20MiB）、文档读写、插件市场，以其 README 与实际 `tools/list` 为准）；`tools\` 有 `canvas`/`workspace`/`ffmpeg` 等 `*.tool.js`；启动程序在该目录 `startupLauncher.exe`；已有 workspace `demo-manju`（仅空画布 `画布1.json`，79B）、`tech-test-15s`（含 short-drama 五份文档），均无已导出媒体文件；未发现 `mcpRuntime*.json`（MCP 未开启时不生成） | “打开 Toonflow”按此路径自动探测，可手动配置；MCP 实测（开关/端口/鉴权/工具行为）留到 P2 前补做；导出格式随 pilot 清单第 3 步实测 |
 | 4 | `short-drama` 脚本本机可用性 | **通过**。`project_tool.py init` → `scaffold-episode` → `export` → `verify` 全链路成功（生成 `<项目>/剧集/EP001/{剧本,视觉设定,分镜,图片提示词,视频提示词}.md` 与 `short-drama.json`，导出校验 `verified`） | 直接沿用项目目录与脚本，不重写项目脚手架 |
 | 5 | 剪映官方与社区接口 | 官方 `capcut.cn` 有「Skill 广场」（剪映专业版内 1000+ skills）和官方「插件/MCP」入口页（面向豆包/TRae/ChatGPT(Codex)/其他，宣传“挑镜头、调节奏、加字幕”）；开放平台 wiki 链接 302 读不到细节。社区：`capcut-mate`（Apache-2.0，★2305，剪映小助手/API）、`capcut-mate-skill`（MIT）、`pyJianYingDraft`（Apache-2.0，★5297，Python 生成剪映草稿，支持剪映 10.8）、`cutcli-cookbook`（MIT） | 成片接口**不写死在 MVP**；P3 首选“人工剪映 + 可选 `pyJianYingDraft`/`capcut-mate` 生成草稿”，官方 MCP 细节读通后再评估 |
 
 ---
-
-## 0. 相对 v0.1 的关键修订
 
 ## 0. 相对 v0.1 的关键修订
 
@@ -268,9 +266,27 @@
 
 ### P0：验证 + 人肉 pilot
 - 技术查证（第 11 节 #1–#4）已完成，结论见 0.1；
-- **仍需人肉 pilot 的部分**：#5–#8（第三方 skill 截断、11 人接力实测、参考图对首帧一致性的收益、额度差读取）——用现有工具手工跑通一条 30–60 秒漫剧/口播小样，记录真实耗时与卡点。
+- #5（技能截断行为）与 #8（额度读取通路）已在代码层确认，结论见第 11 节；
+- **仍需 pilot 实测的部分**：#1 的单次生成上限（张数/时长）、#3 的实际导出格式、#6 的 11 人接力耗时/额度/失败率、#7 的参考图一致性收益、#8 的每轮额度差值记录——用现有工具手工跑通一条 30–60 秒漫剧/口播小样，按下方清单记录真实耗时与卡点。
 
-### P1：薄封装（已落地，工作树未提交；旧短视频 8 站与 `pipeline-policy.js` 未动）
+**Pilot 执行清单（一次跑完 #1/#3/#6/#7/#8 + P1 验收；约半天，消耗少量 Muse 额度）：**
+
+1. 准备：用 `short-drama` 脚手架建 1 个 30–60 秒漫剧小样项目（2 角色 + 2 场景），在全系列工作台登记；装好岗位卡（可先只用小剧组子集派工，不必凑满 11 人）。
+2. #1：Muse 对话页手动附加 1 张参考图 + 1 个文本文件各发一轮，记录单次可生成的图片张数上限与视频时长上限（页面无报错为限；超限时的报错文案也记下）。
+3. #3：在 Toonflow 打开该 workspace，在画布里导出 1 张预演首帧和 1 段白模视频到 `exchange/toonflow/outbox/`，记录导出格式（png/mp4 等）、分辨率与文件名规律（是否含稳定 ID）。
+4. #6/#7/#8：选 3 个镜头做 A/B——同镜分别走「纯文本首帧」（泳道 A）与「预演图/资产图参考首帧」（泳道 B），各派工 1 次（`board`→`frame`）；每镜在派工前读一次账号额度（账号卡显示或点 `quota:refresh`），完成后立刻再读一次，差值与重试次数填入下表。
+5. 收尾：把 outbox 导出物在工作台挂到对应镜号、选定 take、过审片闸门；判断“手动一小集比 P0 省时且不增加混乱”是否成立——成立进 P2，不成立先修流程再谈自动化（MCP 自动适配、软预算面板、资产清单页都以本表数据为准）。
+
+| 记录项 | 镜头 1 | 镜头 2 | 镜头 3 |
+|---|---|---|---|
+| 泳道（A 纯文本 / B 参考图） | | | |
+| 首帧重试次数 | | | |
+| 视频重试次数 | | | |
+| 本镜耗时（分钟） | | | |
+| 额度差（派工前 → 完成后） | | | |
+| 失败原因（自由文本） | | | |
+
+### P1：薄封装（已落地并提交推送：v2.3.30，提交 `e57ec8b`；旧短视频 8 站与 `pipeline-policy.js` 未动）
 1. **片型卡 3 张 + 11 核心 + 1 可选岗位卡**：`src/main/lib/series.js`（`TRACK_CARDS`/`ROLE_CARDS`/`GATE_LABELS`）；技能库新增 `roleKey` 元数据（`skills.js` 支持 front matter `role_key` 读写，旧 8 工位按名称映射，技能名不变）；`series:install-roles` 可一键装进技能库「全系列」分组（受 `MAX_SKILLS=60` 限制）；
 2. **系列项目登记**：`state.json` 新增薄 `series` 索引（`validation.js` 校验，`toonflowPath` 设置项）；`src/main/lib/seriesProject.js` 的 `inspectProject` 只读扫描 `short-drama.json` + `剧集/EPxxx/五份文档`，提取分集、镜头（`SHOT-…`）与资产锚点 ID；
 3. **岗位任务卡生成器**：`buildRoleTaskCard` 固定块 + 可截断块，硬上限 4000 / 紧凑 3200，超限顺序“上一棒交接 → 次要资产 → 片型细节”，固定块超限直接报错；IPC `series:task-card` 支持 `shotIds` 校验（镜号必须在该集 `分镜.md` 里）；
@@ -278,7 +294,7 @@
 5. **闸门 + 审片记录**：sidecar 严格校验（损坏/版本不符拒绝写入不覆盖），闸门只接受该片型声明的闸门，审片只接受项目里真实存在的镜号且意见非空；
 6. **UI**：左侧导航新增「全系列工作台」（`index.html` 的 `#nav-series`/`#pane-series` + 独立 `src/renderer/series-ui.js` + `styles.css` 的 `.series-*` 样式）；`app.js` 只加导航/面板切换的几行；`ipcContract.js`/`preload.js` 新增 17 个 `series:*` 通道；
 7. **验证**：`npm test` 191 项全绿（含新增 `tests/series.test.js` 9 项、`tests/seriesIpc.test.js` 4 项：契约一致、端到端 IPC、损坏 sidecar 拒绝登记且不覆盖、非法目录/片型/未登记系列报错）；`npm run smoke` 退出码 0、`consoleErrors` 为空，并在冒烟中实际点击「全系列工作台」、登记临时 short-drama 项目、生成 3200 上限任务卡、截图 `smoke-series.png`。
-验收仍待：人肉 pilot 对比“手动一小集比 P0 省时且不增加混乱”；P1 代码尚未提交到 git。
+验收仍待：人肉 pilot 对比“手动一小集比 P0 省时且不增加混乱”（执行清单与记录表见上方 P0 的 pilot 执行清单）。代码已于 v2.3.30 提交并推送到 `origin/main`（`e57ec8b`，工作区干净、无未推送提交）。
 
 ### P2：按 pilot 数据决定自动化
 - 若预演/带参考图生成确为主路径：在 Toonflow 里打开 MCP 开关、配好凭证，逐工具实测官方 MCP（创建节点/导入资产/触发导出/读取选中项）后做自动适配器，保留文件夹桥兜底；补能力清单、预演单模板优化；
@@ -297,16 +313,16 @@
 
 | # | 验证项 | 方法 | 结果（2026-12-16） |
 |---|---|---|---|
-| 1 | Muse 页面是否支持上传参考图/文件？ | 检查真实 Muse 页面 + 官方 support/terms | **支持手动附加文件**（多选 input + 「附加文件」按钮 +「文件库」）；无可编程上传 API；一次生成几张/多长仍待对话实测 |
-| 2 | Toonflow 是否有本地监听端口/CLI/深链/MCP/A2A？ | 读官方仓库 `packages/mcp` 源码与 README，看本机设置 | **有官方 MCP**（默认关，`127.0.0.1:10588/mcp` 起，Bearer ≥32 字符；桌面网关随机端口 + Host/Origin）；A2A 未查证；本机当前未运行、未配 MCP |
-| 3 | Toonflow 工作区最小文件结构、导出物格式 | 看已有 workspace 与导出 | 已存在 `demo-manju`、`tech-test-15s` workspace 与 `画布1.json`；导出格式细节待实际导出一次 |
+| 1 | Muse 页面是否支持上传参考图/文件？ | 检查真实 Muse 页面 + 官方 support/terms | **支持手动附加文件**（多选 input + 「附加文件」按钮 +「文件库」）；无可编程上传 API；一次生成几张/多长仍待对话实测（pilot 清单第 2 步） |
+| 2 | Toonflow 是否有本地监听端口/CLI/深链/MCP/A2A？ | 读官方仓库 `packages/mcp` 源码与 README，看本机设置 | **有官方 MCP**（默认关，`127.0.0.1:10588/mcp` 起，Bearer ≥32 字符；桌面网关随机端口 + Host/Origin）；A2A 未查证；本机当前未运行、未配 MCP。工具清单以本机安装目录 `mcp\README.md` 复核（`getAppState`、画布节点读写、`listAppOperations`/`appOperation` 31 项、`runAgent`、`workspaceFiles`、文档读写等），实际可用以开启后 `tools/list` 返回为准，未实测 |
+| 3 | Toonflow 工作区最小文件结构、导出物格式 | 看已有 workspace 与导出 | 已复核：`demo-manju` 仅空画布 `画布1.json`（79B），`tech-test-15s` 含 short-drama 五份文档；两个 workspace 均无已导出媒体文件，导出格式（png/mp4、分辨率、文件名规律）随 pilot 清单第 3 步实际导出一次后记录 |
 | 4 | 现有 `short-drama` 脚本能否在本机稳定运行 | `py -3 .../project_tool.py init/scaffold-episode/export/verify` | **通过**（生成五份文档，verify `verified`） |
-| 5 | 第三方 skill 导入 MuseDeck 是否被 8000 字截断 | 用 OnlyShot/漫剧老李文件试导入 | 未做（设计已按“不整包塞、只压缩岗位卡”规避） |
-| 6 | 群聊 11 人自动接力的实际耗时/额度/失败率 | pilot 实测 | 未做，等 pilot |
-| 7 | 参考图对首帧一致性的实际提升 | 同镜 文生图 vs 预演图/资产图参考 | 未做，等 pilot |
-| 8 | Muse 额度读取能否拿到每轮前后差值 | 调 `quota:refresh` 观察 | 未做，等 pilot |
+| 5 | 第三方 skill 导入 MuseDeck 是否被 8000 字截断 | 代码审查 `skills.js` 截断逻辑 + 现有单测（`tests/skills.test.js` 已覆盖超限截断） | **已确认：静默截断**。`normalizeContent` 对超 8000 字内容直接 `slice(0, 8000)`，无报错、无提示——整包导入 OnlyShot/漫剧老李等长技能会丢尾部规则。规避不变：只导入压缩岗位卡；是否加导入截断提示留待 pilot 后按需做；Muse 侧安装超长技能的实际表现随 pilot 第 1 步顺带看一眼即可 |
+| 6 | 群聊 11 人自动接力的实际耗时/额度/失败率 | pilot 实测 | 未做，等 pilot（清单第 4 步：3 镜 × 双泳道，记录表在第 10 节；自动接力本身在全系列轨道仍是人工点按派工，不在此测自动链） |
+| 7 | 参考图对首帧一致性的实际提升 | 同镜 文生图 vs 预演图/资产图参考 | 未做，等 pilot（清单第 4 步 A/B 对照：同镜纯文本 vs 参考图首帧，比较一次通过率与重试次数） |
+| 8 | Muse 额度读取能否拿到每轮前后差值 | 代码审查额度通路 + pilot 记录 | **通路已确认**：`lib/quota.js` 解析 network/DOM 的额度（percent/label/status），`quota:refresh` IPC 与周期 `refreshAll` 可读当前值，账号卡有显示；但无“每轮自动记差值”功能——差值随 pilot 清单第 4 步派工前后各读一次手工记录。若 pilot 证明手工读数稳定，再考虑 P2 软预算面板自动记账 |
 
-补充：#5“第三方 skill 是否被 8000 字截断”在代码层已有明确上限（`MAX_SKILL_CONTENT = 8000`），pilot 时只需验证实际截断表现与是否值得压缩。
+补充：#5 已在代码层确认静默截断（行为有单测锁定，不会悄悄变化）；#8 通路已确认，只差 pilot 按清单记录差值。余下未决项（#1 上限、#3 导出格式、#6/#7 pilot 数据）全部收敛为第 10 节一次 pilot 可跑完的清单，不再散落为单独任务。
 
 ---
 

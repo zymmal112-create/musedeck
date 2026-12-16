@@ -38,7 +38,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.30-x64.exe`（安装版）或 `MuseDeck-2.3.30-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.31-x64.exe`（安装版）或 `MuseDeck-2.3.31-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -148,7 +148,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 164 个单元测试
+npm test          # 191 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -159,6 +159,13 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.31
+
+- 文档收尾（无功能变更）：全系列设计文档 `docs/full-series-integration-design.md` 更新为 v0.4——确认 P1 已提交推送（v2.3.30 / `e57ec8b`，工作区干净、与 `origin/main` 同步），删除重复章节标题，订正过期的“工作树未提交”表述；Toonflow 本机状态按安装目录 `mcp\README.md` 复核订正（工具清单、workspace 实测内容、无 `mcpRuntime*.json`）。
+- P0 验证清单补齐代码层结论：第 11 节 #5 确认第三方 skill 超 8000 字为静默截断（`skills.js` 的 `normalizeContent` 直接 slice，无报错无提示，已有单测覆盖，整包导入须先压缩为岗位卡）；#8 确认额度读取通路存在（`lib/quota.js` 解析 + `quota:refresh` + 周期刷新），每轮差值待 pilot 手工记录。
+- 新增 pilot 执行清单（设计文档第 10 节）：一次跑完 Muse 单次生成上限、Toonflow 实际导出格式、11 人派工耗时/失败率、参考图一致性 A/B 对照与额度差记录，并附记录表模板；P2 是否上 MCP 自动适配以 pilot 数据为准。
+- `npm test` 共 191 项，无失败。
 
 ### 2.3.30
 
