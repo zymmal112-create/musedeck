@@ -2487,7 +2487,9 @@ async function sendChatMessage() {
   // for the user to review. Without a mention a group send is only published
   // to the log — nobody auto-replies. A reporting member who cannot finish
   // alone may @ peers in their reply to pull them in (bounded chain: max 2
-  // turns per member, 6 handoffs). Full-group discussion is auto-discuss.
+  // turns per member, and enough handoffs for every member to pass the task
+  // once — a fixed 6 truncated an 8-member content pipeline at the 7th
+  // member). Full-group discussion is auto-discuss.
   let targets = members;
   if (!isSingle) {
     targets = hasAtAllMention(prompt) ? [...members] : findMentionedMembers(prompt, members);
@@ -2519,6 +2521,7 @@ async function sendChatMessage() {
   const queue = [];
   const turnCounts = new Map();
   let handoffs = 0;
+  const maxHandoffs = Math.max(6, members.length * 2);
   const enqueueFromReply = (account) => {
     if (isSingle) return;
     const last = [...state.chat.messages].reverse().find((m) => m.role === 'member' && m.id === account.id);
@@ -2526,7 +2529,7 @@ async function sendChatMessage() {
       .filter((member) => member.id !== account.id);
     const queued = [];
     for (const member of next) {
-      if (handoffs >= 6) break;
+      if (handoffs >= maxHandoffs) break;
       if (queue.some((entry) => entry.id === member.id)) continue;
       if ((turnCounts.get(member.id) || 0) >= 2) continue;
       queue.push(member);
