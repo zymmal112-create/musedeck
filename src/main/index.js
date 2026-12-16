@@ -121,7 +121,7 @@ async function start() {
   });
 
   try {
-    registerMediaProtocol({ protocol, net, mediaDir: paths.mediaDir, logger });
+    registerMediaProtocol({ protocol, mediaDir: paths.mediaDir, logger });
   } catch (err) {
     logger.warn('注册本地媒体协议失败', { error: err.message });
   }
