@@ -1996,7 +1996,13 @@ const PIPELINE_NEXT = {
 
 // Paused by default: the chain ends after kk and never auto-queues aa/ff/gg.
 // See pipeline-policy.js; flipping PAUSED is a product decision, not a retry.
-const pipelinePolicy = globalThis.MuseDeckPipelinePolicy || { shouldStopAfter: () => false };
+const pipelinePolicy = globalThis.MuseDeckPipelinePolicy || { shouldStopAfter: () => false, missingSections: () => [] };
+const SECTION_HINTS = Object.freeze({
+  '爆款拆解': '结构判定只能五选一：G1奇观揭露 / G2日常BUG / G3身份反转 / G4情绪对撞 / G5产品解构，不能自创名称。',
+  '脚本创作': '必须另起三行：逐镜提示词、首帧提示词、负面约束。',
+  '文案润色': '必须另起“字幕排版”，写明每行字数、行数、避开底部20%安全区。',
+  '标题钩子': '必须另起“三处同一承诺”，逐项核对标题/封面字/第一句。',
+});
 
 function pipelineNextMember(account, members) {
   const skill = skillNameById(account && account.skillId) || '';
@@ -2656,17 +2662,33 @@ async function sendChatMessage() {
         ok = Boolean(second && second.ok);
         lastResult = second;
       }
-      // A model that only wrote "I'll read the skill and search now" is not
-      // done. Ask once, in the same Muse conversation, for the actual result
+      // A model that only wrote "I'll read the skill and search now", or that
+      // skipped a required output section, is not done. Ask once in the same
+      // Muse conversation for the actual result, the station's fixed sections
       // and the 【交接】 block before letting the chain advance.
-      if (ok && !isSingle && lastResult && lastResult.incomplete && runId === state.chat.runId && !state.chat.stopped) {
-        setChatStatus(`「${account.name}」未按格式交接，正在要求补完…`);
+      const skillName = skillNameById(account.skillId) || '';
+      const missing = pipelinePolicy.missingSections(skillName, lastResult && lastResult.text);
+      const needsHandoff = Boolean(lastResult && lastResult.incomplete);
+      if (ok && !isSingle && (needsHandoff || missing.length) && runId === state.chat.runId && !state.chat.stopped) {
+        const missingText = [needsHandoff ? '【交接】块' : '', ...missing].filter(Boolean).join('、');
+        const hint = SECTION_HINTS[skillName] || '';
+        setChatStatus(`「${account.name}」缺少固定输出，正在要求补完…`);
         const continued = await chatTurnResult(runId, account, {
           mode: 'chat',
-          userMessage: '继续完成本棒，别只报计划。直接给本棒固定格式结果，末尾必须另起一行输出【交接】块：下一棒：@写死的下一棒；类型：；结论：；锁定：；待办：。',
+          userMessage: `继续完成本棒，别只报计划。缺少：${missingText}。${hint}直接补齐固定格式结果，保留【交接】块（下一棒：@写死的下一棒；类型：；结论：；锁定：；待办：）。`,
           handoff: true,
         });
-        return Boolean(continued && continued.ok);
+        if (!continued || !continued.ok) return false;
+        const combined = `${(lastResult && lastResult.text) || ''}\n${continued.text || ''}`;
+        const stillMissing = pipelinePolicy.missingSections(skillName, combined);
+        if (stillMissing.length) {
+          if (runId === state.chat.runId && !state.chat.stopped) {
+            state.chat.messages.push({ role: 'system', text: `「${account.name}」固定输出仍缺：${stillMissing.join('、')}。本轮停在此处，未继续交接。` });
+            renderChatMessages();
+          }
+          return false;
+        }
+        return true;
       }
       return ok;
     } catch {
@@ -2692,7 +2714,7 @@ async function sendChatMessage() {
     // not auto-queue aa/ff/gg. The user must approve a production plan first.
     if (pipelinePolicy.shouldStopAfter(skillNameById(account.skillId))) {
       if (runId === state.chat.runId && !state.chat.stopped) {
-        state.chat.messages.push({ role: 'system', text: '前期包已完成：选题→拆解→分镜→润色→标题。成片生成已暂停，未出片、未发布；确认制作方案后再继续。' });
+        state.chat.messages.push({ role: 'system', text: '前期包已完成：选题→拆解→分镜→润色→标题。成片生成已暂停，未出片、未发布；下一步由你确认前期包，再让 aa 出《制作方案》，确认方案后才生成。' });
         renderChatMessages();
       }
       next = [];
