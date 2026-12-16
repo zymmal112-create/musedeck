@@ -18,6 +18,7 @@ const { createGroupManager } = require('./group');
 const { isExhausted, chooseAutoCandidate } = require('./lib/quota');
 const { ChatHistoryStore } = require('./lib/chatHistory');
 const { MEDIA_SCHEME, registerMediaProtocol } = require('./lib/mediaProtocol');
+const { syncMediaSkillPack } = require('./lib/skills');
 
 const isSmoke = process.argv.includes('--smoke-test');
 const startHidden = process.argv.includes('--hidden');
@@ -137,6 +138,22 @@ async function start() {
     startupNotice = err.message;
     logger.warn('状态文件恢复', { error: err.message });
     state = normalizeState(defaults);
+  }
+
+  // Template edits must reach accounts that already own a media-pack copy.
+  // Saving here also clears each bound account's install fingerprint, so the
+  // next turn pushes the new card instead of silently reusing the old one.
+  try {
+    const upgraded = syncMediaSkillPack(state);
+    if (upgraded.length) {
+      store.save(prepareForSave(state));
+      logger.info('自媒体技能包已同步', {
+        count: upgraded.length,
+        names: upgraded.map((skill) => skill.name),
+      });
+    }
+  } catch (err) {
+    logger.warn('同步自媒体技能包失败', { error: err.message });
   }
 
   if (isSmoke) seedSmokeState();

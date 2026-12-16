@@ -11,6 +11,7 @@ const {
   parseGitHubSource,
   isAllowedSkillUrl,
   MEDIA_SKILL_TEMPLATES,
+  syncMediaSkillPack,
   buildRepoSearchUrl,
   MAX_SKILL_CONTENT,
 } = require('../src/main/lib/skills');
@@ -68,6 +69,50 @@ test('Markdown 技能可以解析、序列化并往返', () => {
 test('技能分组会保留，缺失时为空', () => {
   assert.equal(normalizeSkill({ name: 'A', content: 'x', group: '自媒体' }).group, '自媒体');
   assert.equal(normalizeSkill({ name: 'A', content: 'x' }).group, '');
+});
+
+test('自媒体技能模板更新会同步到旧副本并清掉安装指纹', () => {
+  const template = MEDIA_SKILL_TEMPLATES.find((item) => item.name === '爆款拆解');
+  const state = {
+    accounts: [
+      { id: 'a1', skillId: 's1', skillSync: { hash: 'old' } },
+      { id: 'a2', skillId: 'other', skillSync: { hash: 'keep' } },
+    ],
+    agents: [{ id: 'g1', skillId: 's1', skillSync: { hash: 'old' } }],
+    skills: [
+      { id: 's1', name: template.name, description: template.description, group: '自媒体', content: '旧内容', source: '' },
+      { id: 's2', name: '自定义', description: '我的技能', group: '自媒体', content: '自定义内容' },
+    ],
+  };
+  const upgraded = syncMediaSkillPack(state);
+  assert.equal(upgraded.length, 1);
+  assert.equal(state.skills[0].content, template.content);
+  assert.equal(state.skills[0].source, template.source);
+  assert.equal(state.accounts[0].skillSync, undefined);
+  assert.deepEqual(state.accounts[1].skillSync, { hash: 'keep' });
+  assert.equal(state.agents[0].skillSync, undefined);
+  assert.equal(state.skills[1].content, '自定义内容');
+});
+
+test('用户改过描述的同名技能不会被自动覆盖', () => {
+  const template = MEDIA_SKILL_TEMPLATES.find((item) => item.name === '爆款拆解');
+  const state = {
+    accounts: [{ id: 'a1', skillId: 's1', skillSync: { hash: 'old' } }],
+    skills: [{ id: 's1', name: template.name, description: '用户改过的描述', group: '自媒体', content: '用户内容' }],
+  };
+  const upgraded = syncMediaSkillPack(state);
+  assert.equal(upgraded.length, 0);
+  assert.equal(state.skills[0].content, '用户内容');
+  assert.deepEqual(state.accounts[0].skillSync, { hash: 'old' });
+});
+
+test('应用启动与技能包按钮都会同步模板更新', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const indexSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf8');
+  const ipcSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc.js'), 'utf8');
+  assert.match(indexSource, /syncMediaSkillPack\(state\)/);
+  assert.match(ipcSource, /syncMediaSkillPack\(ctx\.state\)/);
 });
 
 test('自媒体技能包模板完整且可规范化', () => {

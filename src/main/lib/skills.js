@@ -553,6 +553,49 @@ L0 手动发布包（默认，用户自己上传）；L1 填表助手（用户�
 规则：被@即新开工，按最新数据重做本棒；禁止假装已复盘；一次只@1人。`,
   },
 ].map((template) => ({ ...template, group: '自媒体' }));
+// A skill belongs to the built-in pack only when its name, group and
+// description still identify one of our templates. Users may freely rename or
+// re-describe a card, and those cards are never overwritten automatically.
+function isMediaPackSkill(skill, template) {
+  if (!skill || !template) return false;
+  if (skill.group !== '自媒体') return false;
+  if (skill.name !== template.name) return false;
+  const description = String(skill.description || '');
+  return description === template.description
+    || (Array.isArray(template.legacyDescriptions) && template.legacyDescriptions.includes(description));
+}
+
+// Push content-only template updates into previously created media-pack
+// skills. Without this, editing a template never reaches accounts that already
+// own a copy of the older card, and the install fingerprint never changes.
+function syncMediaSkillPack(state, templates = MEDIA_SKILL_TEMPLATES) {
+  const upgraded = [];
+  if (!state || !Array.isArray(state.skills)) return upgraded;
+  for (const template of templates) {
+    const skill = state.skills.find((entry) => isMediaPackSkill(entry, template));
+    if (!skill) continue;
+    const nextContent = String(template.content || '');
+    const nextDescription = String(template.description || '');
+    const nextSource = String(template.source || '');
+    const contentChanged = Boolean(nextContent) && skill.content !== nextContent;
+    const descriptionChanged = skill.description !== nextDescription;
+    const sourceChanged = Boolean(nextSource) && skill.source !== nextSource;
+    if (!contentChanged && !descriptionChanged && !sourceChanged) continue;
+    if (contentChanged) skill.content = nextContent;
+    if (descriptionChanged) skill.description = nextDescription;
+    if (sourceChanged) skill.source = nextSource;
+    skill.updatedAt = new Date().toISOString();
+    for (const account of state.accounts || []) {
+      if (account.skillId === skill.id) delete account.skillSync;
+    }
+    for (const agent of state.agents || []) {
+      if (agent.skillId === skill.id) delete agent.skillSync;
+    }
+    upgraded.push(skill);
+  }
+  return upgraded;
+}
+
 function buildRepoSearchUrl(query) {
   const q = clampText(query, 100);
   if (!q) return '';
@@ -575,5 +618,7 @@ module.exports = {
   parseSkillMarkdown,
   serializeSkillMarkdown,
   MEDIA_SKILL_TEMPLATES,
+  isMediaPackSkill,
+  syncMediaSkillPack,
   buildRepoSearchUrl,
 };

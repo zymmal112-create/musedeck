@@ -17,6 +17,7 @@ const {
   parseGitHubSource,
   isAllowedSkillUrl,
   MEDIA_SKILL_TEMPLATES,
+  syncMediaSkillPack,
   buildRepoSearchUrl,
 } = require('./lib/skills');
 const {
@@ -847,29 +848,13 @@ function registerIpc(ctx) {
 
   handle('skill:media-pack', () => {
     const created = [];
-    const upgraded = [];
+    const upgraded = syncMediaSkillPack(ctx.state);
     let skipped = 0;
     for (const template of MEDIA_SKILL_TEMPLATES) {
       const existing = ctx.state.skills.find((entry) => entry.name === template.name);
       if (existing) {
-        const legacy = Array.isArray(template.legacyDescriptions)
-          && template.legacyDescriptions.includes(existing.description);
-        // Upgrade only the pack's own old cards (known legacy description),
-        // never a user's renamed/edited skill that happens to share a name.
-        if (legacy && existing.group === '自媒体') {
-          existing.description = template.description;
-          existing.content = template.content;
-          existing.source = template.source || '';
-          existing.updatedAt = new Date().toISOString();
-          upgraded.push(existing);
-          for (const account of ctx.state.accounts) {
-            if (account.skillId === existing.id) delete account.skillSync;
-          }
-          for (const agent of ctx.state.agents || []) {
-            if (agent.skillId === existing.id) delete agent.skillSync;
-          }
-          continue;
-        }
+        // syncMediaSkillPack upgrades our own cards in place. A card with the
+        // same name but a user-written description is left untouched.
         skipped += 1;
         continue;
       }
