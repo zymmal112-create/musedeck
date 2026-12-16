@@ -61,9 +61,14 @@ function formatTranscript(messages, maxChars = MAX_TRANSCRIPT) {
   return out;
 }
 
-function formatCompactTranscript(messages, maxChars = COMPACT_TRANSCRIPT) {
+function formatCompactTranscript(messages, maxChars = COMPACT_TRANSCRIPT, excludeName = '') {
+  const excluded = String(excludeName || '').trim();
   const list = (Array.isArray(messages) ? messages : [])
-    .filter((message) => message && message.role !== 'system' && message.role !== 'error');
+    .filter((message) => message && message.role !== 'system' && message.role !== 'error')
+    // In group/collab cards, drop the recipient's own earlier messages: seeing
+    // its own last completion back makes members reply "already handled" and
+    // stall the chain instead of re-executing the newest handoff.
+    .filter((message) => !excluded || message.role === 'user' || clamp(message.name, 20) !== excluded);
   const lines = [];
   const tail = list.slice(-5);
   for (let index = 0; index < tail.length; index += 1) {
@@ -129,7 +134,7 @@ function compactHeaderInstruction({ safeMode, topic, name, skillName, single, ro
   }
   let instruction;
   if (safeMode === 'collab') {
-    instruction = '按已安装技能只做你这一棒：直接给固定格式结果，末尾用 @成员名 交接下一棒（最多1人），无需交接写「本棒完成」。';
+    instruction = '按已安装技能只做你这一棒：被@即新开工，按最新定稿重新执行，禁止回复已处理完毕。直接给固定格式结果，末尾交接卡只@下一棒1人（写死账号名），无需交接写「本棒完成」。';
   } else if (safeMode === 'roundtable') {
     instruction = roundNow <= 1
       ? '直接给出你的观点，300字内，不复述议题。'
@@ -137,7 +142,7 @@ function compactHeaderInstruction({ safeMode, topic, name, skillName, single, ro
   } else if (single) {
     instruction = '直接回答最新消息，400字内。';
   } else {
-    instruction = '按已安装技能处理最新消息：先给结果，需要下一棒时末尾 @成员名 交接（最多2人）；自己能做完就不点名，400字内。';
+    instruction = '按已安装技能处理最新消息：被@即新开工，按最新定稿重新执行，禁止回复已处理完毕；先给结果，需要下一棒时末尾交接卡@下一棒1人（写死账号名）；自己能做完就不点名，400字内。';
   }
   return { header, instruction };
 }
@@ -211,7 +216,7 @@ function buildTurnPrompt({
     const latestBudget = single ? Math.min(880, Math.max(160, remaining - 180)) : Math.min(400, Math.max(140, remaining - 240));
     const latestText = latest ? clipMiddle(latest, latestBudget) : '';
     const transcriptBudget = Math.max(100, remaining - (latestText ? latestText.length + 8 : 0));
-    let transcriptText = formatCompactTranscript(transcript, transcriptBudget);
+    let transcriptText = formatCompactTranscript(transcript, transcriptBudget, single ? '' : name);
     const compose = (brief) => [
       header,
       brief ? `${transcriptLabel}\n${brief}` : '',

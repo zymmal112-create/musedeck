@@ -190,6 +190,27 @@ test('已安装技能的常规回合只发精简接力卡，不重复技能全�
   assert.ok(prompt.length <= MAX_COMPACT_PROMPT);
 });
 
+test('流水线精简卡不回灌成员自己的旧消息，避免已处理完毕空转', () => {
+  const prompt = buildTurnPrompt({
+    mode: 'collab',
+    topic: '10秒竖屏成片',
+    member: { name: 'aa' },
+    skillName: '剪辑',
+    userMessage: '@aa 按新定稿重新生成成片',
+    transcript: [
+      { role: 'member', name: 'jj', text: '定稿台词：你还在熬夜剪片吗？这一步交给AI。' },
+      { role: 'member', name: 'aa', text: '结论：这条与上一条复检结论相同，已处理完毕，不重复生成。' },
+      { role: 'member', name: 'kk', text: '标题Top1：别再熬夜剪片了，封面字：10秒出片。' },
+    ],
+    skillInstalled: true,
+  });
+  assert.ok(prompt.includes('禁止回复已处理完毕'));
+  assert.ok(prompt.includes('定稿台词：你还在熬夜剪片吗'));
+  assert.ok(prompt.includes('标题Top1：别再熬夜剪片了'));
+  assert.ok(!prompt.includes('已处理完毕，不重复生成'));
+  assert.ok(!prompt.includes('【aa】'));
+});
+
 test('一对一已安装技能时保留最新长问题但总长仍受控', () => {
   const longMessage = '请按这条要求处理：' + '细节'.repeat(900);
   const prompt = buildTurnPrompt({

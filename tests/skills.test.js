@@ -88,6 +88,38 @@ test('自媒体技能包模板完整且可规范化', () => {
   assert.match(editing.content, /Muse/);
 });
 
+test('自媒体技能包是写死下一棒的视频全流程，带类型路由与防空转', () => {
+  const byName = new Map(MEDIA_SKILL_TEMPLATES.map((item) => [item.name, item.content]));
+  const nextBySkill = {
+    '选题侦察': '@ss',
+    '爆款拆解': '@dd',
+    '脚本创作': '@jj',
+    '文案润色': '@kk',
+    '标题钩子': '@aa',
+    '剪辑': '@ff',
+    '发布运营': '@gg',
+    '复盘迭代': '@hh',
+  };
+  for (const [name, next] of Object.entries(nextBySkill)) {
+    const content = byName.get(name);
+    assert.ok(content.includes(next), `${name} 应写死交接给 ${next}`);
+    assert.ok(content.includes('被@即新开工'), `${name} 应有防已处理完毕空转规则`);
+    assert.ok(content.includes('【交接】'), `${name} 应输出交接卡`);
+  }
+  assert.match(byName.get('选题侦察'), /口播金句/);
+  assert.match(byName.get('选题侦察'), /剧情反转/);
+  assert.match(byName.get('选题侦察'), /图文故事/);
+  assert.match(byName.get('脚本创作'), /分镜台词表/);
+  assert.match(byName.get('脚本创作'), /35-45字/);
+  assert.match(byName.get('文案润色'), /定稿台词（逐行锁定版/);
+  assert.match(byName.get('标题钩子'), /Top1/);
+  assert.match(byName.get('剪辑'), /完整10秒/);
+  assert.match(byName.get('剪辑'), /第X段/);
+  assert.match(byName.get('发布运营'), /不重拟标题/);
+  assert.match(byName.get('复盘迭代'), /待回填清单/);
+  assert.match(byName.get('复盘迭代'), /未验证/);
+});
+
 
 test('仓库搜索地址编码关键词并拒绝空查询', () => {
   const url = buildRepoSearchUrl('短视频 脚本');
