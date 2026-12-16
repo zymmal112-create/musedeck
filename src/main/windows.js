@@ -136,13 +136,37 @@ class AccountWindows {
   }
 
   beginAutomation(id) {
-    this.automating.set(id, (this.automating.get(id) || 0) + 1);
+    const count = (this.automating.get(id) || 0) + 1;
+    this.automating.set(id, count);
+    if (count === 1) this.#setBackgroundThrottling(id, false);
   }
 
   endAutomation(id) {
     const count = (this.automating.get(id) || 0) - 1;
-    if (count > 0) this.automating.set(id, count);
-    else this.automating.delete(id);
+    if (count > 0) {
+      this.automating.set(id, count);
+      return;
+    }
+    this.automating.delete(id);
+    this.#setBackgroundThrottling(id, true);
+  }
+
+  // While a turn is running, keep the account page out of Chromium's
+  // background lifecycle. Hidden pages keep DOM and cached chat text, so
+  // probes look ready, but after a few minutes Chromium stops their timers
+  // and realtime channel: muse.ai accepts the composer input locally and the
+  // message stays at "Still sending" forever. Disabling background
+  // throttling keeps the page in the visible state (timers and websocket
+  // alive) even when its view is hidden, without paying that cost for all
+  // accounts the whole time.
+  #setBackgroundThrottling(id, allowed) {
+    const wc = this.getWebContents(id);
+    if (!wc || wc.isDestroyed() || typeof wc.setBackgroundThrottling !== 'function') return;
+    try {
+      wc.setBackgroundThrottling(allowed);
+    } catch {
+      // Older Electron builds may not expose this
+    }
   }
 
   has(id) {
@@ -1390,6 +1414,10 @@ class AccountWindows {
     if (!entry) return null;
     const wc = this.getWebContents(id);
     if (!wc || wc.isDestroyed()) return null;
+    // The account may have been opened by prepareAccount after
+    // beginAutomation() ran, when there was no webContents yet; apply the
+    // automation-time throttling override now that the page exists.
+    if (this.isAutomating(id)) this.#setBackgroundThrottling(id, false);
     const probeScript = `(() => {
       const composer = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
       let rectOk = false;

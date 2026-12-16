@@ -145,7 +145,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 135 个单元测试
+npm test          # 138 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -156,6 +156,11 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.15
+
+- 修复长时间隐藏的账号页收不到群聊消息：隐藏页保留 DOM 和缓存聊天文本，探针看起来正常，但 Chromium 会冻结后台页的定时器与实时通道，muse.ai 的消息一直停在「Still sending」，等待超时。现在每个账号回合开始前对其关闭后台节流（页面保持可见状态、实时通道存活），回合结束恢复默认节流，不需要把页面切到前台。
+- `npm test` 共 138 项。
 
 ### 2.3.12
 

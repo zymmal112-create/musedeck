@@ -153,6 +153,41 @@ test('群聊自动化中的账号不会被休眠扫描回收', () => {
   }
 });
 
+test('自动化期间关闭后台节流，结束后恢复默认节流', () => {
+  const account = { id: 'acct-1', name: '甲', proxy: { mode: 'system' } };
+  const calls = [];
+  const wc = {
+    isDestroyed: () => false,
+    setBackgroundThrottling: (allowed) => { calls.push(allowed); },
+  };
+  const windows = new AccountWindows({
+    getAccount: (id) => (id === account.id ? account : null),
+    getAccounts: () => [account],
+    getSettings: () => ({ singleWindow: true, maxOpenWindows: 8, theme: 'light' }),
+    onStatus() {},
+    onWorkspace() {},
+    logger: { info() {}, warn() {}, error() {} },
+    iconPath: '',
+  });
+  try {
+    windows.entries.set(account.id, {
+      id: account.id,
+      kind: 'view',
+      view: { webContents: wc, setBounds() {}, setVisible() {}, getVisible: () => false },
+      hydrateUntil: 0,
+    });
+    windows.beginAutomation(account.id);
+    windows.beginAutomation(account.id);
+    assert.deepEqual(calls, [false], '嵌套自动化只在第一次关闭节流');
+    windows.endAutomation(account.id);
+    assert.deepEqual(calls, [false], '仍有自动化进行时保持关闭');
+    windows.endAutomation(account.id);
+    assert.deepEqual(calls, [false, true], '最后一个自动化结束才恢复默认节流');
+  } finally {
+    clearInterval(windows.sweeper);
+  }
+});
+
 test('ensureRendered 把未渲染账号顶到前台再恢复原活动视图', async () => {
   const accounts = {
     a: { id: 'a', name: '甲', proxy: { mode: 'http', host: '127.0.0.1', port: 3010 } },
