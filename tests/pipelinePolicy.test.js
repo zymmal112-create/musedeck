@@ -6,17 +6,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { POLICY, shouldStopAfter, isGenerationStage, missingSections } = require('../src/renderer/pipeline-policy');
 
-test('暂停期间链路停在 kk，不自动排 aa/ff/gg', () => {
+test('暂停期间链路停在 kk，aa 只出方案也不交给 ff', () => {
   assert.equal(shouldStopAfter('标题钩子'), true);
+  assert.equal(shouldStopAfter('剪辑'), true);
   assert.equal(shouldStopAfter('文案润色'), false);
-  assert.equal(shouldStopAfter('剪辑'), false);
   assert.equal(isGenerationStage('剪辑'), true);
   assert.equal(isGenerationStage('标题钩子'), false);
 });
 
-test('恢复出片后才允许 kk 交给 aa', () => {
+test('恢复出片后 kk 交 aa，aa 出片后才交 ff', () => {
   const resumed = { ...POLICY, paused: false };
   assert.equal(shouldStopAfter('标题钩子', resumed), false);
+  assert.equal(shouldStopAfter('剪辑', resumed), false);
   assert.equal(isGenerationStage('剪辑', resumed), true);
 });
 
@@ -39,4 +40,11 @@ test('渲染层通过策略对象调用固定输出检查', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
   assert.match(source, /pipelinePolicy\.missingSections\(/);
   assert.doesNotMatch(source, /(^|[^.\w])missingSections\(/m);
+});
+
+test('aa 方案阶段的停链提示写明未生成、等待开始生成', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(source, /《制作方案》已出/);
+  assert.match(source, /尚未生成任何图片\/视频\/配音/);
+  assert.match(source, /回复“开始生成”后，aa 才出片/);
 });

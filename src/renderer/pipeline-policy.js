@@ -12,7 +12,11 @@
   });
 
   function shouldStopAfter(skillName, policy = POLICY) {
-    return Boolean(policy && policy.paused && skillName === policy.lastStage);
+    if (!policy || !policy.paused) return false;
+    // While paused, aa stays in planning mode: it may write 《制作方案》 but
+    // must not hand off to ff before the user approves and authorizes
+    // generation. Once resumed, aa's real output flows on to ff.
+    return skillName === policy.lastStage || skillName === policy.resumeStage;
   }
 
   function isGenerationStage(skillName, policy = POLICY) {

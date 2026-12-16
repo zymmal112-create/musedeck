@@ -2710,11 +2710,16 @@ async function sendChatMessage() {
       const fallback = pipelineNextMember(account, members);
       if (fallback) next = [fallback];
     }
-    // Production is paused after kk: keep the pre-production package and do
-    // not auto-queue aa/ff/gg. The user must approve a production plan first.
-    if (pipelinePolicy.shouldStopAfter(skillNameById(account.skillId))) {
+    // Production is paused after kk and after aa's planning turn: keep the
+    // pre-production package and do not auto-queue aa/ff/gg. The user must
+    // approve the plan and explicitly authorize generation first.
+    const stoppedSkill = skillNameById(account.skillId);
+    if (pipelinePolicy.shouldStopAfter(stoppedSkill)) {
       if (runId === state.chat.runId && !state.chat.stopped) {
-        state.chat.messages.push({ role: 'system', text: '前期包已完成：选题→拆解→分镜→润色→标题。成片生成已暂停，未出片、未发布；下一步由你确认前期包，再让 aa 出《制作方案》，确认方案后才生成。' });
+        const text = stoppedSkill === '剪辑'
+          ? '《制作方案》已出：逐镜画面、素材来源、首帧要求、风险与验收已锁定。尚未生成任何图片/视频/配音；你确认方案并回复“开始生成”后，aa 才出片。'
+          : '前期包已完成：选题→拆解→分镜→润色→标题。成片生成已暂停，未出片、未发布；下一步由你确认前期包，再让 aa 出《制作方案》，确认方案后才生成。';
+        state.chat.messages.push({ role: 'system', text });
         renderChatMessages();
       }
       next = [];
