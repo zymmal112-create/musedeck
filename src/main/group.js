@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { mediaUrlFor } = require('./lib/mediaProtocol');
+const { hasHandoff } = require('./lib/chatroom');
 
 const MAX_MEMBERS = 12;
 // Routine turns are compact (~1.5k chars); the larger ceiling only covers the
@@ -375,8 +376,8 @@ function buildCollectScript() {
       return match ? text.slice(match[0].length) : null;
     })
     .filter((body) => body && body.trim());
-  const isUserLabel = (text) => /^(You|User message|用户消息)[:：]?\\s*$/.test(text.trim())
-    || /^(User message|用户消息)[:：]\\s*/.test(text);
+  const isUserLabel = (text) => /^(You|User message|用户消息|你|您)[:：]?\\s*$/.test(text.trim())
+    || /^(User message|用户消息|你|您)[:：]\\s*/.test(text);
   const logEl = document.querySelector('[role="log"]');
   const logMessages = [];
   let lastUserChildIndex = -1;
@@ -402,10 +403,27 @@ function buildCollectScript() {
         continue;
       }
       const text = (child.innerText || '').trim();
-      if (!text) continue;
+      if (!text) {
+        // A generated video often lands in its own bubble that holds only a
+        // poster <img> (blob:) and no text. Keep the node in the reply tail so
+        // the artifact is captured; otherwise the next station reports the
+        // video as missing.
+        let hasMedia = false;
+        try {
+          hasMedia = Boolean(
+            (typeof child.querySelectorAll === 'function')
+            && (child.querySelectorAll('video').length || child.querySelectorAll('img').length),
+          );
+        } catch {}
+        if (hasMedia) assistantTail.push({ seq: childIndex, node: child, text: '' });
+        continue;
+      }
       if (text.length < 32 && /^(\\d{1,2}:\\d{2}|[A-Z][a-z]{2,8} \\d{1,2}|\\d{4}年)/.test(text)) continue;
       const cleaned = stripLabel(text).trim();
       if (cleaned) {
+        // Muse splits a video reply into short bubbles ("成片：本次新生成…",
+        // "视频时长：0:10", final report). They are all part of the reply;
+        // dropping short rows lost the video caption and its poster.
         logMessages.push(cleaned);
         lastAssistantChildIndex = childIndex;
         lastAssistantNode = child;
@@ -547,7 +565,11 @@ function buildCollectScript() {
           // relabel that thumbnail as the video it represents.
           if (out.length && out[out.length - 1].kind === 'image') {
             const text = root.innerText || '';
-            const badge = text.match(/Video duration:\\s*(\\d{1,2}):(\\d{2})/) || text.match(/\\b(\\d{1,2}):(\\d{2})\\b/);
+            const joinedText = String(lastText || '');
+            const badge = text.match(/Video duration[：:]\\s*(\\d{1,2}):(\\d{2})/)
+              || text.match(/视频时长[：:]\\s*(\\d{1,2}):(\\d{2})/)
+              || text.match(/\\b(\\d{1,2}):(\\d{2})\\b/)
+              || joinedText.match(/视频时长[：:]\\s*(\\d{1,2}):(\\d{2})/);
             if (badge) {
               const item = out[out.length - 1];
               item.kind = 'video';
@@ -1065,6 +1087,10 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return { ok: true, clicked: Boolean(injected.clicked), via: 'script' };
   }
 
+  // Muse models often write the handoff as a bare "下一棒：@ss" line without
+  // the literal 【交接】 header. Both forms are a finished station; requiring
+  // only the header made every reply look unfinished, which doubled every
+  // turn and could interrupt a long video generation with a follow-up.
   async function runMember(account, prompt, timeoutMs, { onSent, expectHandoff = false } = {}) {
     const id = account.id;
     const wc = windows.getWebContents(id);
@@ -1167,7 +1193,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         // short quiet window used to capture the "I'll search now" preamble
         // and stall the chain at the second station. Wait much longer when
         // the handoff marker has not appeared yet.
-        const quietMs = expectHandoff && !lastText.includes('【交接】') ? 12000 : 2600;
+        const quietMs = expectHandoff && !hasHandoff(lastText) ? 12000 : 2600;
         if (Date.now() - lastChange > quietMs) stable += 1;
       }
       if (snapshot.listText) listText = snapshot.listText;
@@ -1193,7 +1219,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         text: lastText,
         count,
         media,
-        incomplete: Boolean(expectHandoff && !lastText.includes('【交接】')),
+        incomplete: Boolean(expectHandoff && !hasHandoff(lastText)),
       };
     }
     const fallback = (listText || '').trim();

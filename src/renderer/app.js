@@ -1994,6 +1994,10 @@ const PIPELINE_NEXT = {
   '复盘迭代': 'hh',
 };
 
+// Paused by default: the chain ends after kk and never auto-queues aa/ff/gg.
+// See pipeline-policy.js; flipping PAUSED is a product decision, not a retry.
+const pipelinePolicy = globalThis.MuseDeckPipelinePolicy || { shouldStopAfter: () => false };
+
 function pipelineNextMember(account, members) {
   const skill = skillNameById(account && account.skillId) || '';
   const name = PIPELINE_NEXT[skill];
@@ -2683,6 +2687,15 @@ async function sendChatMessage() {
     if (!next.length) {
       const fallback = pipelineNextMember(account, members);
       if (fallback) next = [fallback];
+    }
+    // Production is paused after kk: keep the pre-production package and do
+    // not auto-queue aa/ff/gg. The user must approve a production plan first.
+    if (pipelinePolicy.shouldStopAfter(skillNameById(account.skillId))) {
+      if (runId === state.chat.runId && !state.chat.stopped) {
+        state.chat.messages.push({ role: 'system', text: '前期包已完成：选题→拆解→分镜→润色→标题。成片生成已暂停，未出片、未发布；确认制作方案后再继续。' });
+        renderChatMessages();
+      }
+      next = [];
     }
     // One user task produces one video. gg's "回 hh" starts the next video,
     // so it is shown as the written next station but not auto-queued: a full

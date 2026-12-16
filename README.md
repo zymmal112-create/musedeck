@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.22-x64.exe`（安装版）或 `MuseDeck-2.3.22-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.23-x64.exe`（安装版）或 `MuseDeck-2.3.23-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -147,7 +147,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 141 个单元测试
+npm test          # 164 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -158,6 +158,13 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.23
+
+- 修交接误判：Muse 常把交接写成裸「下一棒：@ss」而不带【交接】标题，旧逻辑把每棒都当成没干完，静默 12 秒后再追问一次，导致重复回复，还可能打断正在生成视频的剪辑账号。现在两种写法都算完成。
+- 修用户消息识别：中文 Muse 的「你：」不再被当成助手回复，任务卡里的「下一棒：@写死的下一棒」占位符也不会写进共享简报。
+- 修成片采集：Muse 把生成的视频放在一个只有封面图、没有文字的气泡里，旧采集直接跳过，发布工位因此报「成片待补」。现在保留无文字媒体气泡，并按「视频时长：0:10」识别为视频。
+- `npm test` 共 164 项。
 
 ### 2.3.22
 

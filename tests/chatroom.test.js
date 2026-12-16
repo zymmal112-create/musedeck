@@ -11,6 +11,7 @@ const {
   normalizeChatHistory,
   sanitizeMedia,
   extractHandoff,
+  hasHandoff,
   buildBriefText,
   updateBriefFromReply,
   normalizeSharedBrief,
@@ -321,7 +322,15 @@ test('交接块可解析下一棒，也容忍缺少标记的下一棒字段', ()
   assert.equal(full.next, 'dd');
   assert.match(full.block, /类型：C 剧情反转/);
   assert.equal(extractHandoff('下一棒：ss\n结论：可以').next, 'ss');
+  assert.equal(extractHandoff('下一棒：@写死的下一棒\n类型：E').next, '');
   assert.equal(extractHandoff('本棒完成').block, '');
+});
+
+test('只写“下一棒：@xx”也算完成，不能误触发补完', () => {
+  assert.equal(hasHandoff('正文\n下一棒：@ss\n类型：E'), true);
+  assert.equal(hasHandoff('正文\n【交接】\n下一棒：@dd'), true);
+  assert.equal(hasHandoff('按 ss 技能开工：先读技能说明、查记忆'), false);
+  assert.equal(hasHandoff('本棒完成'), false);
 });
 
 test('共享简报只拼接各棒锁定字段，不包含原始聊天', () => {

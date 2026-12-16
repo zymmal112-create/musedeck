@@ -86,9 +86,11 @@ test('自媒体技能包模板完整且可规范化', () => {
     assert.doesNotMatch(skill.content, /必须重生成|反复重生成|无限重生成/);
   }
   const editing = MEDIA_SKILL_TEMPLATES.find((item) => item.name === '剪辑');
-  assert.match(editing.content, /咬字/);
-  assert.match(editing.content, /最多重生成一次/);
+  assert.match(editing.content, /暂停出片/);
+  assert.match(editing.content, /整条作废/);
+  assert.match(editing.content, /不换轨/);
   assert.match(editing.content, /Muse/);
+  assert.doesNotMatch(editing.content, /最多重生成一次/);
 });
 
 test('自媒体技能包是写死下一棒的视频全流程，带类型路由与防空转', () => {
@@ -116,6 +118,7 @@ test('自媒体技能包是写死下一棒的视频全流程，带类型路由�
   assert.match(byName.get('脚本创作'), /35-45字/);
   assert.match(byName.get('文案润色'), /定稿台词（逐行锁定版/);
   assert.match(byName.get('标题钩子'), /Top1/);
+  assert.match(byName.get('标题钩子'), /暂停出片/);
   assert.match(byName.get('剪辑'), /完整10秒/);
   assert.match(byName.get('剪辑'), /第X段/);
   assert.match(byName.get('发布运营'), /不重拟标题/);

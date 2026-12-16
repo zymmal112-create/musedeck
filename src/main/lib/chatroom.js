@@ -129,7 +129,15 @@ function extractHandoff(text, max = MAX_HANDOFF) {
   }
   block = clamp(block.replace(/^[\s:：]+/, ''), max);
   const match = block.match(/下一棒[：:]\s*@?([A-Za-z0-9_\-\u4e00-\u9fa5]{1,20})/);
-  return { block, next: match ? match[1] : '' };
+  // The task card itself contains the placeholder "@写死的下一棒"; if a reply
+  // echoes the card, never treat that placeholder as a real station.
+  const next = match && match[1] !== '写死的下一棒' ? match[1] : '';
+  return { block, next };
+}
+
+function hasHandoff(text) {
+  const source = String(text || '');
+  return source.includes('【交接】') || /下一棒\s*[：:]\s*@?[\w\u4e00-\u9fa5-]/.test(source);
 }
 
 function briefMetaText(brief) {
@@ -542,6 +550,7 @@ module.exports = {
   formatTranscript,
   formatCompactTranscript,
   extractHandoff,
+  hasHandoff,
   buildBriefText,
   updateBriefFromReply,
   normalizeSharedBrief,

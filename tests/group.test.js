@@ -87,6 +87,90 @@ test('回退读取 sr-only 标签时仍要求助手消息位于最新用户消�
   assert.equal(newReply.media.length, 0);
 });
 
+test('中文“你：”标签不会把新任务当成回复，短视频气泡按视频采集', () => {
+  const poster = {
+    currentSrc: 'blob:https://muse.ai/poster-1',
+    src: '',
+    naturalWidth: 720,
+    naturalHeight: 1280,
+    getBoundingClientRect: () => ({ width: 158, height: 280 }),
+  };
+  const oldReply = {
+    className: '',
+    innerText: '结论：这条与上一条复检结论相同，已处理完毕，不重复生成或记录。',
+    querySelectorAll() { return []; },
+  };
+  const userPrompt = {
+    className: '',
+    innerText: '你： 【一次性技能安装】你是「aa」……共享简报……下一棒：@写死的下一棒',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: '你：' }] : [];
+    },
+  };
+  const shortCaption = {
+    className: '',
+    innerText: '成片：本次新生成，见下方视频。',
+    querySelectorAll() { return []; },
+  };
+  // Muse renders the artifact as its own text-less bubble holding only the
+  // poster <img>; the old collector skipped it and ff reported "成片待补".
+  const posterBubble = {
+    className: '',
+    innerText: '',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'video') return [];
+      if (sel === 'img') return [poster];
+      return [];
+    },
+  };
+  const durationBubble = {
+    className: '',
+    innerText: '视频时长：0:10 0:10',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'video') return [];
+      if (sel === 'img') return [];
+      if (sel.startsWith('a[')) return [];
+      return [];
+    },
+  };
+  const finalReport = {
+    className: '',
+    innerText: '分段说明：完整10秒 自检：720×1280 下一棒：@ff 类型：E图文故事',
+    querySelectorAll() { return []; },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"')
+        ? { children: [oldReply, userPrompt, shortCaption, posterBubble, durationBubble, finalReport] }
+        : null;
+    },
+    createElement() {
+      return {
+        width: 0, height: 0,
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => 'data:image/jpeg;base64,POSTER',
+      };
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.afterUser, true);
+  assert.match(result.last, /成片：本次新生成/);
+  assert.match(result.last, /分段说明/);
+  assert.doesNotMatch(result.last, /一次性技能安装/);
+  assert.ok(!result.last.includes('这条与上一条复检结论相同'), '旧回复不应混入本棒文本');
+  assert.equal(result.media.length, 1);
+  assert.equal(result.media[0].kind, 'video');
+  assert.equal(result.media[0].duration, 10);
+});
+
 test('采集脚本从助手节点提取视频/图片媒体信息', () => {
   const video = {
     currentSrc: 'https://cdn.example/generated.mp4',
