@@ -1318,6 +1318,7 @@ function renderSkillList() {
       skill.description || '',
       boundCount ? `已绑定 ${boundCount} 个账号` : '未绑定账号',
       skill.source ? 'GitHub' : '',
+      skill.contentTruncated ? '⚠ 内容过长已截断' : '',
     ].filter(Boolean).join(' · ');
     const tileColor = COLORS[[...skill.name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % COLORS.length];
     const tile = el('div', { class: 'skill-tile' },

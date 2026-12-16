@@ -26,7 +26,14 @@ test('技能会去掉控制字符并限制长度', () => {
   assert.equal(skill.description.length, 160);
   assert.equal(skill.content.includes('\u0000'), false);
   assert.equal(skill.content.length, MAX_SKILL_CONTENT);
+  assert.equal(skill.contentTruncated, true);
   assert.ok(skill.id);
+});
+
+test('未超限技能不带截断标记，缩短重存后标记清除', () => {
+  assert.equal(normalizeSkill({ name: 'A', content: 'x'.repeat(MAX_SKILL_CONTENT) }).contentTruncated, undefined);
+  const shortened = normalizeSkill({ name: 'A', content: '短', contentTruncated: true });
+  assert.equal(shortened.contentTruncated, undefined);
 });
 
 test('技能来源字段会被保留并截断', () => {

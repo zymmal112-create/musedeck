@@ -41,6 +41,15 @@ function normalizeContent(value) {
     .slice(0, MAX_SKILL_CONTENT);
 }
 
+// True when the original content exceeds the storage cap and the tail was
+// dropped by normalizeContent. Derived on every normalize, so re-saving a
+// shortened skill clears the flag; already-stored skills cannot be flagged
+// retroactively (their original tail is gone).
+function isContentTruncated(value) {
+  if (typeof value !== 'string') return false;
+  return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n').length > MAX_SKILL_CONTENT;
+}
+
 function normalizeSkill(input, { now = new Date().toISOString(), fallbackName = '未命名技能' } = {}) {
   const raw = input && typeof input === 'object' ? input : {};
   const name = clampText(raw.name, MAX_SKILL_NAME) || fallbackName;
@@ -50,6 +59,7 @@ function normalizeSkill(input, { now = new Date().toISOString(), fallbackName = 
     description: clampText(raw.description, MAX_SKILL_DESC),
     group: clampText(raw.group, 40),
     content: normalizeContent(raw.content),
+    ...(isContentTruncated(raw.content) ? { contentTruncated: true } : {}),
     source: typeof raw.source === 'string' ? raw.source.trim().slice(0, 512) : '',
     roleKey: normalizeRoleKeyMeta(raw.roleKey) || MEDIA_ROLE_KEYS[name] || '',
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt.slice(0, 40) : now,

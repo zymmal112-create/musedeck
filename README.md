@@ -38,7 +38,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.31-x64.exe`（安装版）或 `MuseDeck-2.3.31-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.32-x64.exe`（安装版）或 `MuseDeck-2.3.32-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -148,7 +148,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 191 个单元测试
+npm test          # 192 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -159,6 +159,11 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.32
+
+- 技能超限可见化：导入/保存超过 8000 字的技能不再静默截断——技能对象带 `contentTruncated` 标记（每次保存时按原文长度重算，缩短后自动清除），技能列表显示「⚠ 内容过长已截断」提示；此前已截断的存量技能因原文已丢失无法追溯标记。设计依据见 `docs/full-series-integration-design.md` 第 11 节 #5。
+- `npm test` 共 192 项，无失败。
 
 ### 2.3.31
 
