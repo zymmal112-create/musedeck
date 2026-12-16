@@ -6,18 +6,42 @@
 const MAX_TURN_PROMPT = 4000;
 // Routine group/single relays that already installed their skill only get a
 // short handoff card; keep it comfortably below what an AI can parse in one go.
-const MAX_COMPACT_PROMPT = 1500;
+const MAX_COMPACT_PROMPT = 3200;
 const MAX_TRANSCRIPT = 1200;
 const MAX_TOPIC = 200;
 const MAX_ROLE = 2800;
 const MAX_USER_MESSAGE = 2000;
 const MAX_MESSAGE_TEXT = 400;
-const MAX_NOTICE = 1500;
+const MAX_NOTICE = 800;
 const MAX_MEMBERS = 12;
 const MAX_ROUNDS = 5;
+const MAX_SHARED_BRIEF = 6000;
+const MAX_BRIEF_PROMPT = 2400;
+const MAX_HANDOFF = 900;
 const COMPACT_TRANSCRIPT = 460;
 const COMPACT_MESSAGE_TEXT = 160;
 const COMPACT_LAST_MESSAGE_TEXT = 620;
+
+// Fixed video-pipeline stations. Skills are matched by name so a renamed
+// account still writes to the right slot in the shared brief.
+const STAGE_ORDER = [
+  { key: 'hh', skill: '选题侦察', label: '选题' },
+  { key: 'ss', skill: '爆款拆解', label: '拆解' },
+  { key: 'dd', skill: '脚本创作', label: '脚本' },
+  { key: 'jj', skill: '文案润色', label: '定稿' },
+  { key: 'kk', skill: '标题钩子', label: '标题' },
+  { key: 'aa', skill: '剪辑', label: '成片' },
+  { key: 'ff', skill: '发布运营', label: '发布' },
+  { key: 'gg', skill: '复盘迭代', label: '复盘' },
+];
+
+function stageForSkill(skillName, memberName = '') {
+  const skill = String(skillName || '').trim();
+  const name = String(memberName || '').trim().toLowerCase();
+  const bySkill = STAGE_ORDER.find((stage) => stage.skill === skill);
+  if (bySkill) return bySkill;
+  return STAGE_ORDER.find((stage) => stage.key === name) || null;
+}
 
 function clamp(value, max) {
   if (value === null || value === undefined) return '';
@@ -89,6 +113,141 @@ function formatCompactTranscript(messages, maxChars = COMPACT_TRANSCRIPT, exclud
   return out;
 }
 
+// Extracts the machine-readable handoff block every pipeline skill must end
+// with. The block is stored in the group's shared brief, so later stations
+// read one compact ledger instead of the whole chat transcript.
+function extractHandoff(text, max = MAX_HANDOFF) {
+  const raw = String(text || '');
+  const marker = '【交接】';
+  const index = raw.lastIndexOf(marker);
+  let block = index >= 0 ? raw.slice(index + marker.length) : '';
+  if (!block) {
+    // Tolerate a missing marker: accept a trailing "下一棒" paragraph so a
+    // single formatting slip does not break the chain.
+    const nextIndex = raw.lastIndexOf('下一棒');
+    if (nextIndex >= 0) block = raw.slice(nextIndex);
+  }
+  block = clamp(block.replace(/^[\s:：]+/, ''), max);
+  const match = block.match(/下一棒[：:]\s*@?([A-Za-z0-9_\-\u4e00-\u9fa5]{1,20})/);
+  return { block, next: match ? match[1] : '' };
+}
+
+function briefMetaText(brief) {
+  if (!brief || typeof brief !== 'object') return '';
+  const parts = [];
+  if (brief.type) parts.push(`类型=${clamp(brief.type, 60)}`);
+  if (brief.topic) parts.push(`主题=${clamp(brief.topic, 140)}`);
+  if (brief.platform) parts.push(`平台=${clamp(brief.platform, 30)}`);
+  if (brief.spec) parts.push(`规格=${clamp(brief.spec, 60)}`);
+  return parts.join('｜');
+}
+
+function buildBriefText(brief, max = MAX_BRIEF_PROMPT) {
+  if (!brief || typeof brief !== 'object') return '';
+  const stages = brief.stages && typeof brief.stages === 'object' ? brief.stages : {};
+  const entries = [];
+  for (const stage of STAGE_ORDER) {
+    const value = clamp(stages[stage.key], 900);
+    if (value) entries.push({ label: stage.label, text: value });
+  }
+  if (!entries.length) return '';
+  const meta = briefMetaText(brief);
+  const render = (items) => [
+    meta,
+    ...items.map((item) => `【${item.label}】${item.text.replace(/\s+/g, ' ').trim()}`),
+    brief.next ? `下一棒：${clamp(brief.next, 20)}` : '',
+  ].filter(Boolean).join('\n');
+  let out = render(entries);
+  if (out.length <= max) return out;
+  // Keep the newest station intact and the tail of older stations; the newest
+  // handoff is what the current member must act on.
+  const latest = entries[entries.length - 1];
+  const head = render([latest]);
+  const earlier = render(entries.slice(0, -1));
+  const room = Math.max(0, max - head.length - 2);
+  if (room < 60) return out.slice(-max);
+  return `${earlier.slice(-room)}\n${head}`.slice(-max);
+}
+
+// Merges a station reply into the group's shared brief. Called in the main
+// process after a successful turn, so the next member never needs the full
+// chat transcript pasted into its prompt.
+function updateBriefFromReply(brief, {
+  text = '',
+  memberName = '',
+  skillName = '',
+  taskStart = false,
+  fallbackNext = '',
+} = {}) {
+  const stage = stageForSkill(skillName, memberName);
+  const base = brief && typeof brief === 'object' ? brief : {};
+  const nextBrief = {
+    topic: clamp(base.topic, 160),
+    type: clamp(base.type, 60),
+    platform: clamp(base.platform, 30),
+    spec: clamp(base.spec, 60),
+    next: clamp(base.next, 20),
+    stages: { ...(base.stages && typeof base.stages === 'object' ? base.stages : {}) },
+    updatedAt: new Date().toISOString(),
+  };
+  // hh starts a new video cycle. A fresh user task clears everything; a
+  // gg→hh iteration keeps only gg's review note and drops the old script,
+  // title and cut so they cannot leak into the next video.
+  if (stage && stage.key === 'hh' && (taskStart || Object.keys(nextBrief.stages).length)) {
+    const keepReview = taskStart ? '' : nextBrief.stages.gg || '';
+    nextBrief.topic = '';
+    nextBrief.type = '';
+    nextBrief.platform = '';
+    nextBrief.spec = '';
+    nextBrief.next = '';
+    nextBrief.stages = keepReview ? { gg: keepReview } : {};
+  }
+  if (!stage) return nextBrief;
+  const handoff = extractHandoff(text);
+  const body = handoff.block || clamp(String(text || '').replace(/\s+/g, ' ').trim().slice(-600), 900);
+  if (body) {
+    nextBrief.stages[stage.key] = clamp(
+      handoff.block ? body : `（未按【交接】格式）${body}`,
+      900,
+    );
+  }
+  if (handoff.next) nextBrief.next = handoff.next;
+  else if (fallbackNext) nextBrief.next = fallbackNext;
+  const typeMatch = (handoff.block || '').match(/类型[：:]\s*([^\n；;]{1,60})/);
+  if (typeMatch) nextBrief.type = clamp(typeMatch[1], 60);
+  const topicMatch = (handoff.block || '').match(/(?:主题|结论)[：:]\s*([^\n；;]{1,140})/);
+  if (topicMatch && !nextBrief.topic) nextBrief.topic = clamp(topicMatch[1], 140);
+  return nextBrief;
+}
+
+function normalizeSharedBrief(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const stages = {};
+  for (const stage of STAGE_ORDER) {
+    const value = clamp(input.stages && input.stages[stage.key], 900);
+    if (value) stages[stage.key] = value;
+  }
+  const brief = {
+    topic: clamp(input.topic, 160),
+    type: clamp(input.type, 60),
+    platform: clamp(input.platform, 30),
+    spec: clamp(input.spec, 60),
+    next: clamp(input.next, 20),
+    stages,
+    updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt.slice(0, 40) : '',
+  };
+  const total = JSON.stringify(brief).length;
+  if (!Object.keys(stages).length && !brief.topic && !brief.type) return undefined;
+  if (total > MAX_SHARED_BRIEF) {
+    // Keep the newest stations if an imported state carries too much.
+    for (const stage of STAGE_ORDER) {
+      if (JSON.stringify(brief).length <= MAX_SHARED_BRIEF) break;
+      delete stages[stage.key];
+    }
+  }
+  return brief;
+}
+
 function turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal, notice }) {
   const header = safeMode === 'collab'
     ? [
@@ -153,7 +312,7 @@ function compactHeaderInstruction({ safeMode, topic, name, skillName, single, ro
 function buildSkillInstallPrompt({ member, skill, notice = '', single = false } = {}) {
   const name = clamp(member && member.name, 40) || '成员';
   const skillName = clamp(skill && skill.name, 40);
-  const skillText = clamp(skill && skill.content, 2400);
+  const skillText = clamp(skill && skill.content, 5000);
   const noticeText = !single ? clamp(notice, MAX_NOTICE) : '';
   const parts = [];
   parts.push(`【一次性技能安装】你是「${name}」${skillName ? `，从现在起固定使用专属技能「${skillName}」` : ''}。下面是你的长期职责说明；之后的消息只发精简任务卡，不再重复这些规则。`);
@@ -196,6 +355,9 @@ function buildTurnPrompt({
   rounds = 1,
   single = false,
   skillInstalled = false,
+  sharedBrief,
+  handoff = false,
+  taskStart = false,
 } = {}) {
   const safeMode = mode === 'roundtable' || mode === 'collab' ? mode : 'chat';
   const name = clamp(member && member.name, 40) || '成员';
@@ -204,6 +366,30 @@ function buildTurnPrompt({
   const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
 
   if (skillInstalled) {
+    let briefText = !single && safeMode === 'chat' ? buildBriefText(sharedBrief, MAX_BRIEF_PROMPT) : '';
+    // Pipeline turns read one shared ledger instead of the chat transcript.
+    // This is the token-saving path: every account sees the same locked
+    // fields, but never the other accounts' raw conversation.
+    if (briefText) {
+      const header = `群流水线｜${clamp(topic, 120) || '见共享简报'}\n你：${name}${skillName ? `（${skillName}）` : ''}`;
+      const latest = clamp(userMessage, 600);
+      const instruction = '按已安装技能只做你这一棒：先读共享简报，直接给本棒固定格式结果；不复述简报或群公告，不写过程。末尾必须另起一行输出【交接】块，字段固定：下一棒：@写死的下一棒；类型：；结论：；锁定：；待办：。被@即新开工，禁止回复已处理完毕。';
+      const compose = (brief) => [
+        header,
+        `共享简报（只读，不要复述）：\n${brief}`,
+        latest ? `本轮指令：\n${latest}` : '本轮指令：按上一棒交接继续本棒。',
+        instruction,
+      ].join('\n\n');
+      let out = compose(briefText);
+      if (out.length > MAX_COMPACT_PROMPT) {
+        const excess = out.length - MAX_COMPACT_PROMPT + 1;
+        briefText = briefText.length > excess + 160
+          ? briefText.slice(excess)
+          : briefText.slice(-Math.max(200, MAX_COMPACT_PROMPT - 700));
+        out = compose(briefText);
+      }
+      return out.length > MAX_COMPACT_PROMPT ? out.slice(0, MAX_COMPACT_PROMPT) : out;
+    }
     const { header, instruction } = compactHeaderInstruction({
       safeMode, topic, name, skillName, single, roundNow, roundTotal,
     });
@@ -216,7 +402,11 @@ function buildTurnPrompt({
     const latestBudget = single ? Math.min(880, Math.max(160, remaining - 180)) : Math.min(400, Math.max(140, remaining - 240));
     const latestText = latest ? clipMiddle(latest, latestBudget) : '';
     const transcriptBudget = Math.max(100, remaining - (latestText ? latestText.length + 8 : 0));
-    let transcriptText = formatCompactTranscript(transcript, transcriptBudget, single ? '' : name);
+    // A fresh video task must not inherit the previous video's chat. Only the
+    // new user ask is sent to the first station.
+    let transcriptText = taskStart && !single
+      ? ''
+      : formatCompactTranscript(transcript, transcriptBudget, single ? '' : name);
     const compose = (brief) => [
       header,
       brief ? `${transcriptLabel}\n${brief}` : '',
@@ -344,9 +534,18 @@ module.exports = {
   MAX_NOTICE,
   MAX_MEMBERS,
   MAX_ROUNDS,
+  MAX_SHARED_BRIEF,
+  MAX_BRIEF_PROMPT,
+  MAX_HANDOFF,
+  STAGE_ORDER,
   clamp,
   formatTranscript,
   formatCompactTranscript,
+  extractHandoff,
+  buildBriefText,
+  updateBriefFromReply,
+  normalizeSharedBrief,
+  stageForSkill,
   buildSkillInstallPrompt,
   buildTurnPrompt,
   buildSystemText,

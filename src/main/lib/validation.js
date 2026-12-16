@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { normalizeQuota } = require('./quota');
 const { normalizeSkills } = require('./skills');
 const { sanitizeTimezone, sanitizeLocale } = require('./fingerprint');
-const { MAX_NOTICE } = require('./chatroom');
+const { MAX_NOTICE, normalizeSharedBrief } = require('./chatroom');
 
 const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -288,11 +288,13 @@ function normalizeState(raw) {
       if (memberIds.length >= 12) break;
     }
     if (memberIds.length < 2) continue;
+    const brief = normalizeSharedBrief(item.brief);
     const group = {
       id: typeof item.id === 'string' && item.id && !groupIds.has(item.id) ? item.id.slice(0, 64) : randomUUID(),
       name: text(item.name, 40) || '群聊',
       memberIds,
       notice: text(item.notice, MAX_NOTICE),
+      ...(brief ? { brief } : {}),
       createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt.slice(0, 40) : new Date().toISOString(),
     };
     groupIds.add(group.id);

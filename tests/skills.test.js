@@ -76,10 +76,13 @@ test('自媒体技能包模板完整且可规范化', () => {
   for (const template of MEDIA_SKILL_TEMPLATES) {
     const skill = normalizeSkill(template);
     assert.equal(skill.group, '自媒体');
-    assert.ok(skill.content.length > 300, `${skill.name} 内容过短`);
-    assert.ok(skill.content.length < 1200, `${skill.name} 内容过长，会拖慢安装与接力`);
+    assert.ok(skill.content.length > 900, `${skill.name} 内容过短，仍是简版`);
+    assert.ok(skill.content.length < 1800, `${skill.name} 内容过长，会拖慢安装与接力`);
     assert.ok(skill.content.includes('输出'));
-    assert.ok(skill.content.includes('交接'), `${skill.name} 缺少交接约定`);
+    assert.ok(skill.content.includes('【交接】'), `${skill.name} 缺少交接块`);
+    assert.ok(skill.content.includes('被@即新开工'), `${skill.name} 缺少防已处理规则`);
+    assert.match(skill.source, /^https:\/\/github\.com\//, `${skill.name} 未标注 GitHub 专业来源`);
+    assert.ok(skill.content.includes('方法来源'), `${skill.name} 未标注方法来源`);
     assert.doesNotMatch(skill.content, /必须重生成|反复重生成|无限重生成/);
   }
   const editing = MEDIA_SKILL_TEMPLATES.find((item) => item.name === '剪辑');

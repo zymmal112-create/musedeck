@@ -10,6 +10,11 @@ const {
   estimateTurns,
   normalizeChatHistory,
   sanitizeMedia,
+  extractHandoff,
+  buildBriefText,
+  updateBriefFromReply,
+  normalizeSharedBrief,
+  stageForSkill,
   MAX_COMPACT_PROMPT,
   MAX_NOTICE,
   MAX_TURN_PROMPT,
@@ -309,4 +314,118 @@ test('轮次估算按人数乘以轮数', () => {
   assert.equal(estimateTurns(4, 3), 12);
   assert.equal(estimateTurns([], 3), 0);
   assert.equal(estimateTurns(2, 99), 10);
+});
+
+test('交接块可解析下一棒，也容忍缺少标记的下一棒字段', () => {
+  const full = extractHandoff('正文\n【交接】\n下一棒：@dd\n类型：C 剧情反转\n锁定：台词');
+  assert.equal(full.next, 'dd');
+  assert.match(full.block, /类型：C 剧情反转/);
+  assert.equal(extractHandoff('下一棒：ss\n结论：可以').next, 'ss');
+  assert.equal(extractHandoff('本棒完成').block, '');
+});
+
+test('共享简报只拼接各棒锁定字段，不包含原始聊天', () => {
+  const brief = {
+    type: 'F 卡点混剪',
+    topic: '海边悬崖',
+    platform: '抖音',
+    spec: '10秒 720x1280',
+    next: 'dd',
+    stages: { hh: '选题结论', ss: '三段范式', dd: '分镜台词' },
+  };
+  const text = buildBriefText(brief);
+  assert.match(text, /类型=F 卡点混剪/);
+  assert.match(text, /【选题】选题结论/);
+  assert.match(text, /【拆解】三段范式/);
+  assert.match(text, /【脚本】分镜台词/);
+  assert.match(text, /下一棒：dd/);
+  assert.ok(text.length > 30);
+});
+
+test('流水线已安装技能时只发共享简报，不再回灌聊天记录', () => {
+  const prompt = buildTurnPrompt({
+    mode: 'chat',
+    topic: '群聊',
+    member: { name: 'dd' },
+    skillName: '脚本创作',
+    skillInstalled: true,
+    sharedBrief: {
+      topic: '雨后山谷', type: 'E 图文故事', next: 'dd',
+      stages: { hh: '选题：雨后山谷溪流', ss: '范式：一句旁白带三个画面' },
+    },
+    transcript: [
+      { role: 'member', name: 'hh', text: '这是一段不应出现在提示里的原始聊天' },
+    ],
+    userMessage: '@dd 继续',
+  });
+  assert.match(prompt, /共享简报/);
+  assert.match(prompt, /选题：雨后山谷溪流/);
+  assert.match(prompt, /按已安装技能只做你这一棒/);
+  assert.doesNotMatch(prompt, /不应出现在提示里的原始聊天/);
+  assert.doesNotMatch(prompt, /接力简报/);
+  assert.ok(prompt.length <= MAX_COMPACT_PROMPT);
+});
+
+test('新任务第一棒不带旧聊天，只发本轮需求', () => {
+  const prompt = buildTurnPrompt({
+    mode: 'chat',
+    topic: '群聊',
+    member: { name: 'hh' },
+    skillName: '选题侦察',
+    skillInstalled: true,
+    taskStart: true,
+    transcript: [
+      { role: 'member', name: 'gg', text: '上一条成片的复盘意见不应出现' },
+    ],
+    userMessage: '做一条海边悬崖的卡点混剪',
+  });
+  assert.match(prompt, /做一条海边悬崖的卡点混剪/);
+  assert.doesNotMatch(prompt, /上一条成片的复盘意见/);
+  assert.ok(prompt.length <= MAX_COMPACT_PROMPT);
+});
+
+test('本棒回复写入共享简报，新任务会清空上一条成片的锁定数据', () => {
+  const first = updateBriefFromReply(undefined, {
+    text: '选题完成\n【交接】\n下一棒：@ss\n类型：F 卡点混剪\n结论：海边悬崖',
+    memberName: 'hh',
+    skillName: '选题侦察',
+    fallbackNext: 'ss',
+  });
+  assert.equal(first.stages.hh.includes('海边悬崖'), true);
+  assert.equal(first.type, 'F 卡点混剪');
+  assert.equal(first.next, 'ss');
+
+  const second = updateBriefFromReply(first, {
+    text: '拆解完成\n【交接】\n下一棒：@dd\n类型：F 卡点混剪\n锁定：三段范式',
+    memberName: 'ss',
+    skillName: '爆款拆解',
+    fallbackNext: 'dd',
+  });
+  assert.equal(second.stages.ss.includes('三段范式'), true);
+  assert.equal(second.stages.hh.includes('海边悬崖'), true);
+  assert.equal(second.next, 'dd');
+
+  const restarted = updateBriefFromReply(second, {
+    text: '新选题\n【交接】\n下一棒：@ss\n类型：A 口播金句',
+    memberName: 'hh',
+    skillName: '选题侦察',
+    taskStart: true,
+  });
+  assert.equal(Boolean(restarted.stages.ss), false);
+  assert.equal(Boolean(restarted.stages.dd), false);
+  assert.ok(restarted.stages.hh);
+});
+
+test('共享简报归一化丢掉未知棒次并保留最新锁定字段', () => {
+  const brief = normalizeSharedBrief({
+    topic: '测试',
+    type: 'A',
+    stages: { hh: '一', ss: '二', unknown: '丢弃', aa: '三' },
+    next: 'dd',
+  });
+  assert.deepEqual(Object.keys(brief.stages).sort(), ['aa', 'hh', 'ss']);
+  assert.equal(brief.stages.unknown, undefined);
+  assert.equal(normalizeSharedBrief('bad'), undefined);
+  assert.equal(stageForSkill('剪辑').key, 'aa');
+  assert.equal(stageForSkill('不存在', 'gg').key, 'gg');
 });

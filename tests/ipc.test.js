@@ -274,6 +274,32 @@ test('chat:turn 首次安装技能，之后只发精简接力卡，技能或公�
   assert.equal(prompts.length, 5);
 });
 
+test('skill:media-pack 会把旧版自编技能原地升级，并清除账号安装指纹', async () => {
+  const state = normalizeState({
+    skills: [{
+      id: 'skill-hh-old',
+      name: '选题侦察',
+      group: '自媒体',
+      description: '搜热点选选题，并为选题定型（6种视频类型选1个）',
+      content: '旧版简短的选题说明。',
+    }],
+    accounts: [{
+      id: 'acct-hh',
+      name: 'hh',
+      skillId: 'skill-hh-old',
+      skillSync: { hash: 'old', skillId: 'skill-hh-old', name: '选题侦察', page: 'https://muse.ai/chat/x', installedAt: '2026-01-01T00:00:00.000Z' },
+    }],
+  });
+  const { invoke } = createHarness(state);
+  const result = await invoke('skill:media-pack');
+  assert.equal(result.ok, true);
+  assert.equal(result.data.upgraded.length, 1);
+  assert.ok(result.data.upgraded[0].content.length > 900);
+  assert.match(result.data.upgraded[0].source, /github\.com/);
+  assert.equal(state.accounts[0].skillId, 'skill-hh-old');
+  assert.equal(state.accounts[0].skillSync, undefined);
+});
+
 test('account:create 在代理池配置非法时回滚，不留下半创建账号', async () => {
   const state = normalizeState({
     settings: {

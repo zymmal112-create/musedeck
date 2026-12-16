@@ -1065,7 +1065,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return { ok: true, clicked: Boolean(injected.clicked), via: 'script' };
   }
 
-  async function runMember(account, prompt, timeoutMs, { onSent } = {}) {
+  async function runMember(account, prompt, timeoutMs, { onSent, expectHandoff = false } = {}) {
     const id = account.id;
     const wc = windows.getWebContents(id);
     if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号窗口已关闭' };
@@ -1162,7 +1162,13 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         stable = 0;
         progress({ phase: 'streaming', id, name: account.name, chars: lastText.length });
       } else if (lastText) {
-        if (Date.now() - lastChange > 2600) stable += 1;
+        // Pipeline replies are only complete after the 【交接】 block. Muse
+        // hides the stop button during web/tool work in some builds, so a
+        // short quiet window used to capture the "I'll search now" preamble
+        // and stall the chain at the second station. Wait much longer when
+        // the handoff marker has not appeared yet.
+        const quietMs = expectHandoff && !lastText.includes('【交接】') ? 12000 : 2600;
+        if (Date.now() - lastChange > quietMs) stable += 1;
       }
       if (snapshot.listText) listText = snapshot.listText;
       if (Array.isArray(snapshot.media) && snapshot.media.length) lastMedia = snapshot.media;
@@ -1180,7 +1186,15 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
 
     if (lastText) {
       const media = lastMedia.length ? await finalizeMedia(id, lastMedia) : lastMedia;
-      return { id, name: account.name, ok: true, text: lastText, count, media };
+      return {
+        id,
+        name: account.name,
+        ok: true,
+        text: lastText,
+        count,
+        media,
+        incomplete: Boolean(expectHandoff && !lastText.includes('【交接】')),
+      };
     }
     const fallback = (listText || '').trim();
     const baselineText = (baseline.listText || '').trim();
@@ -1205,7 +1219,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     };
   }
 
-  async function turn({ id, prompt, timeoutMs, onSent } = {}) {
+  async function turn({ id, prompt, timeoutMs, onSent, expectHandoff = false } = {}) {
     return enqueueAccountTask(id, async () => {
       const marked = typeof windows.beginAutomation === 'function' && typeof windows.endAutomation === 'function';
       if (marked) windows.beginAutomation(id);
@@ -1218,7 +1232,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         const cleanPrompt = clampPrompt(prompt);
         if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
         const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-        return await runMember(account, cleanPrompt, wait, { onSent });
+        return await runMember(account, cleanPrompt, wait, { onSent, expectHandoff });
       } finally {
         if (renderToken && typeof windows.restoreAfterAutomation === 'function') {
           try { windows.restoreAfterAutomation(renderToken); } catch { /* ignore */ }

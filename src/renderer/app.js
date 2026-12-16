@@ -1644,14 +1644,20 @@ async function createMediaSkillPack() {
     const result = await api.createMediaSkillPack();
     await refresh();
     const created = (result && result.created) || [];
-    if (created.length) {
-      state.skillEditingId = created[0].id;
-      state.skillGroupFilter = '自媒体';
-      renderSkillList();
-      fillSkillEditor(created[0]);
-      toast('success', `已创建 ${created.length} 个自媒体技能（在「自媒体」分组里，去账号编辑挂载）`);
+    const upgraded = (result && result.upgraded) || [];
+    if (created.length || upgraded.length) {
+      if (created.length) {
+        state.skillEditingId = created[0].id;
+        state.skillGroupFilter = '自媒体';
+        renderSkillList();
+        fillSkillEditor(created[0]);
+      }
+      const parts = [];
+      if (created.length) parts.push(`新建 ${created.length} 个`);
+      if (upgraded.length) parts.push(`升级 ${upgraded.length} 个`);
+      toast('success', `自媒体技能包已${parts.join('、')}；下轮任务会按新技能重装`);
     } else {
-      toast('info', '自媒体技能包已经在库里了，没有重复创建');
+      toast('info', '自媒体技能包已经是最新版，没有重复创建');
     }
   } catch (err) {
     toast('error', err.message);
@@ -1962,6 +1968,37 @@ function findMentionedMembers(text, members) {
     }
   }
   return found;
+}
+
+// The pipeline skills require "下一棒：@ss". If Muse renders/strips the @,
+// fall back to the machine-readable field so the chain still advances.
+function findHandoffMembers(text, members) {
+  const direct = findMentionedMembers(text, members);
+  if (direct.length) return direct;
+  const source = String(text || '');
+  const index = source.lastIndexOf('下一棒');
+  if (index < 0) return [];
+  const match = source.slice(index).match(/下一棒[：:]\s*@?([A-Za-z0-9_\-\u4e00-\u9fa5]{1,20})/);
+  if (!match) return [];
+  return members.filter((member) => member.name === match[1]).slice(0, 1);
+}
+
+const PIPELINE_NEXT = {
+  '选题侦察': 'ss',
+  '爆款拆解': 'dd',
+  '脚本创作': 'jj',
+  '文案润色': 'kk',
+  '标题钩子': 'aa',
+  '剪辑': 'ff',
+  '发布运营': 'gg',
+  '复盘迭代': 'hh',
+};
+
+function pipelineNextMember(account, members) {
+  const skill = skillNameById(account && account.skillId) || '';
+  const name = PIPELINE_NEXT[skill];
+  if (!name) return null;
+  return members.find((member) => member.name === name && member.id !== account.id) || null;
 }
 
 const SMART_STOPWORDS = new Set([
@@ -2395,12 +2432,15 @@ async function chatTurnResult(runId, account, options) {
       memberKind: account.kind === 'agent' ? 'agent' : 'account',
       mode: options.mode,
       single: Boolean(state.chat.singleId),
+      groupId: group ? group.id : '',
       topic: state.chat.topic,
       notice: group ? group.notice || '' : '',
       userMessage: options.userMessage || '',
       messages,
       round: options.round,
       rounds: options.rounds,
+      taskStart: Boolean(options.taskStart),
+      handoff: Boolean(options.handoff),
       timeoutMs: 180000,
     });
   } catch (err) {
@@ -2436,7 +2476,12 @@ async function chatTurnResult(runId, account, options) {
   renderChatMessages();
   persistChatHistorySoon();
   const turnOk = Boolean(result && result.ok && (result.text || resultMedia));
-  return { ok: turnOk, error: turnOk ? '' : ((result && result.error) || '没有收到回复') };
+  return {
+    ok: turnOk,
+    error: turnOk ? '' : ((result && result.error) || '没有收到回复'),
+    text: (result && result.text) || '',
+    incomplete: Boolean(result && result.incomplete),
+  };
 }
 
 async function chatTurnFor(runId, account, options) {
@@ -2580,10 +2625,16 @@ async function sendChatMessage() {
       if (picked) targets = [picked];
     }
   }
-  const runTurn = async (account) => {
+  const runTurn = async (account, { handoff = false, taskStart = false } = {}) => {
     try {
-      const first = await chatTurnResult(runId, account, { mode: 'chat', userMessage: prompt });
+      const first = await chatTurnResult(runId, account, {
+        mode: 'chat',
+        userMessage: handoff ? '' : prompt,
+        handoff,
+        taskStart,
+      });
       let ok = Boolean(first && first.ok);
+      let lastResult = first;
       const errorText = String((first && first.error) || '');
       // Never resend once a prompt may have gone out. "等待超时" means the
       // send was confirmed but the reply was not recognized; "发送状态不确定"
@@ -2592,8 +2643,26 @@ async function sendChatMessage() {
         || /等待超时|没有找到输入框|页面没有加载到|账号窗口|不存在|发送状态不确定|不在 muse\.ai|离开 muse\.ai/.test(errorText);
       if (!ok && !noRetry && runId === state.chat.runId && !state.chat.stopped) {
         setChatStatus(`「${account.name}」未回复，正在重试一次…`);
-        const second = await chatTurnResult(runId, account, { mode: 'chat', userMessage: prompt });
+        const second = await chatTurnResult(runId, account, {
+          mode: 'chat',
+          userMessage: handoff ? '' : prompt,
+          handoff,
+          taskStart,
+        });
         ok = Boolean(second && second.ok);
+        lastResult = second;
+      }
+      // A model that only wrote "I'll read the skill and search now" is not
+      // done. Ask once, in the same Muse conversation, for the actual result
+      // and the 【交接】 block before letting the chain advance.
+      if (ok && !isSingle && lastResult && lastResult.incomplete && runId === state.chat.runId && !state.chat.stopped) {
+        setChatStatus(`「${account.name}」未按格式交接，正在要求补完…`);
+        const continued = await chatTurnResult(runId, account, {
+          mode: 'chat',
+          userMessage: '继续完成本棒，别只报计划。直接给本棒固定格式结果，末尾必须另起一行输出【交接】块：下一棒：@写死的下一棒；类型：；结论：；锁定：；待办：。',
+          handoff: true,
+        });
+        return Boolean(continued && continued.ok);
       }
       return ok;
     } catch {
@@ -2607,8 +2676,27 @@ async function sendChatMessage() {
   const enqueueFromReply = (account) => {
     if (isSingle) return;
     const last = [...state.chat.messages].reverse().find((m) => m.role === 'member' && m.id === account.id);
-    const next = findMentionedMembers(last && last.text, members)
+    let next = findHandoffMembers(last && last.text, members)
       .filter((member) => member.id !== account.id);
+    // Fixed pipeline: if the member forgot the handoff line, still pass the
+    // shared brief to the written next station instead of silently ending.
+    if (!next.length) {
+      const fallback = pipelineNextMember(account, members);
+      if (fallback) next = [fallback];
+    }
+    // One user task produces one video. gg's "回 hh" starts the next video,
+    // so it is shown as the written next station but not auto-queued: a full
+    // 8-station run should not silently generate a second video (and spend
+    // another cycle of quotas) without the user's go-ahead.
+    const nextIsNextCycle = (skillNameById(account.skillId) === '复盘迭代')
+      && next.some((member) => member.name === 'hh');
+    if (nextIsNextCycle) {
+      if (runId === state.chat.runId && !state.chat.stopped) {
+        state.chat.messages.push({ role: 'system', text: '本轮 8 棒已完成；要继续下一条，@hh 开新题' });
+        renderChatMessages();
+      }
+      next = [];
+    }
     const queued = [];
     for (const member of next) {
       if (handoffs >= maxHandoffs) break;
@@ -2619,7 +2707,7 @@ async function sendChatMessage() {
       handoffs += 1;
     }
     if (queued.length && runId === state.chat.runId && !state.chat.stopped) {
-      state.chat.messages.push({ role: 'system', text: `「${account.name}」请 ${queued.map((m) => m.name).join('、')} 补充` });
+      state.chat.messages.push({ role: 'system', text: `「${account.name}」→「${queued.map((m) => m.name).join('、')}」：按共享简报继续` });
       renderChatMessages();
     }
   };
@@ -2635,7 +2723,9 @@ async function sendChatMessage() {
       const batch = targets.slice(start, start + 4);
       const settled = await Promise.allSettled(batch.map(async (account, index) => {
         if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 700));
-        const ok = await runTurn(account);
+        const ok = await runTurn(account, {
+          taskStart: skillNameById(account.skillId) === '选题侦察',
+        });
         settledCount += 1;
         if (runId === state.chat.runId && !state.chat.stopped) {
           setChatStatus(`本轮回复中… ${settledCount}/${targets.length} 已完成`);
@@ -2656,7 +2746,9 @@ async function sendChatMessage() {
     for (const account of targets) {
       if (runId !== state.chat.runId || state.chat.stopped) break;
       turnCounts.set(account.id, 1);
-      const ok = await runTurn(account);
+      const ok = await runTurn(account, {
+        taskStart: skillNameById(account.skillId) === '选题侦察',
+      });
       if (ok) enqueueFromReply(account);
     }
   }
@@ -2666,7 +2758,7 @@ async function sendChatMessage() {
     const seen = turnCounts.get(account.id) || 0;
     if (seen >= 2) continue;
     turnCounts.set(account.id, seen + 1);
-    const ok = await runTurn(account);
+    const ok = await runTurn(account, { handoff: true });
     if (ok) enqueueFromReply(account);
   }
   persistChatHistorySoon();

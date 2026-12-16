@@ -22,6 +22,9 @@ const {
 const {
   buildTurnPrompt,
   buildSkillInstallPrompt,
+  updateBriefFromReply,
+  stageForSkill,
+  STAGE_ORDER,
   clamp: clampChatText,
   MAX_NOTICE,
   MAX_MEMBERS,
@@ -604,6 +607,14 @@ function registerIpc(ctx) {
     }
     const single = Boolean(payload && payload.single);
     const noticeText = single ? '' : clampChatText(payload && payload.notice, MAX_NOTICE);
+    const group = !single
+      ? (ctx.state.groups || []).find((entry) => entry.id === (payload && payload.groupId)) || null
+      : null;
+    // A new user task starts a fresh shared brief; handoff turns continue the
+    // current one. The brief is the only cross-account context sent to Muse,
+    // so raw chat history never has to be pasted again.
+    const taskStart = Boolean(payload && payload.taskStart);
+    const sharedBrief = group && !taskStart ? group.brief : undefined;
     // Each Muse account installs its own bound skill once (and again only if
     // the skill, workflow notice or conversation page changes). Routine
     // turns send only a compact handoff card instead of repeating the full
@@ -636,6 +647,9 @@ function registerIpc(ctx) {
       rounds: payload.rounds,
       single,
       skillInstalled: canInstall,
+      sharedBrief,
+      handoff: Boolean(payload && payload.handoff),
+      taskStart,
     });
     const prompt = installNeeded
       ? `${buildSkillInstallPrompt({
@@ -661,7 +675,24 @@ function registerIpc(ctx) {
       prompt,
       timeoutMs: payload.timeoutMs,
       onSent,
+      expectHandoff: Boolean(group && canInstall),
     });
+    if (group && result && result.ok) {
+      const stage = stageForSkill(baseSkill && baseSkill.name, memberName);
+      const index = stage ? STAGE_ORDER.findIndex((entry) => entry.key === stage.key) : -1;
+      const fallbackNext = index >= 0 ? STAGE_ORDER[(index + 1) % STAGE_ORDER.length].key : '';
+      const replyText = String(result.text || '').trim()
+        || (Array.isArray(result.media) && result.media.length ? '（已生成成片，未附【交接】）' : '');
+      if (replyText) {
+        group.brief = updateBriefFromReply(sharedBrief, {
+          text: replyText,
+          memberName,
+          skillName: baseSkill ? baseSkill.name : '',
+          fallbackNext,
+        });
+        persist('chat-brief');
+      }
+    }
     return { prompt, result, installed: installNeeded };
   });
 
@@ -816,9 +847,29 @@ function registerIpc(ctx) {
 
   handle('skill:media-pack', () => {
     const created = [];
+    const upgraded = [];
     let skipped = 0;
     for (const template of MEDIA_SKILL_TEMPLATES) {
-      if (ctx.state.skills.some((entry) => entry.name === template.name)) {
+      const existing = ctx.state.skills.find((entry) => entry.name === template.name);
+      if (existing) {
+        const legacy = Array.isArray(template.legacyDescriptions)
+          && template.legacyDescriptions.includes(existing.description);
+        // Upgrade only the pack's own old cards (known legacy description),
+        // never a user's renamed/edited skill that happens to share a name.
+        if (legacy && existing.group === '自媒体') {
+          existing.description = template.description;
+          existing.content = template.content;
+          existing.source = template.source || '';
+          existing.updatedAt = new Date().toISOString();
+          upgraded.push(existing);
+          for (const account of ctx.state.accounts) {
+            if (account.skillId === existing.id) delete account.skillSync;
+          }
+          for (const agent of ctx.state.agents || []) {
+            if (agent.skillId === existing.id) delete agent.skillSync;
+          }
+          continue;
+        }
         skipped += 1;
         continue;
       }
@@ -830,8 +881,8 @@ function registerIpc(ctx) {
       ctx.state.skills.push(skill);
       created.push(skill);
     }
-    if (created.length) persist('skill-media-pack');
-    return { created, skipped };
+    if (created.length || upgraded.length) persist('skill-media-pack');
+    return { created, upgraded, skipped };
   });
 
   handle('skill:import', async () => {

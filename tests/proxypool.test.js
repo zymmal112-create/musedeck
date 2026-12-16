@@ -106,13 +106,18 @@ test('群组规范化过滤不存在的成员并要求至少两人', () => {
       { id: 'c', name: 'C' },
     ],
     groups: [
-      { id: 'g1', name: '文案组', memberIds: ['a', 'b', 'ghost', 'a'] },
+      { id: 'g1', name: '文案组', memberIds: ['a', 'b', 'ghost', 'a'], brief: {
+        topic: '海边', type: 'F', next: 'ss', stages: { hh: '选题结论', unknown: '丢弃' },
+      } },
       { id: 'g2', name: '单人组', memberIds: ['a'] },
       { name: '', memberIds: ['b', 'c'] },
     ],
   });
   assert.equal(state.groups.length, 2);
   assert.deepEqual(state.groups[0].memberIds, ['a', 'b']);
+  assert.equal(state.groups[0].brief.topic, '海边');
+  assert.equal(state.groups[0].brief.stages.hh, '选题结论');
+  assert.equal(state.groups[0].brief.stages.unknown, undefined);
   assert.equal(state.groups[1].name, '群聊');
   assert.deepEqual(normalizeState({}).groups, []);
 });
