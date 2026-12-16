@@ -40,6 +40,19 @@ const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, publicAccount, publicSettings, publicAgent, appInfo } = require('./view');
 const { validateIpcArgs } = require('./lib/ipcContract');
+const {
+  TRACK_CARDS,
+  ROLE_CARDS,
+  ROLE_BY_KEY,
+  GATE_LABELS,
+  normalizeRoleKey,
+  normalizeTrackId,
+  resolveRoleKey,
+  buildRoleTaskCard,
+  MAX_TASK_CARD,
+  COMPACT_TASK_CARD,
+} = require('./lib/series');
+const seriesProject = require('./lib/seriesProject');
 
 async function fetchGeoForIp(ip) {
   try {
@@ -1252,6 +1265,353 @@ function registerIpc(ctx) {
     ctx.applySettings();
     persist('settings-updated');
     return publicSettings(next);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Full-series (全系列) thin control plane. Project files stay authoritative;
+  // only the schema-validated sidecar inside each project is written.
+  // ---------------------------------------------------------------------------
+  function seriesList() {
+    if (!Array.isArray(ctx.state.series)) ctx.state.series = [];
+    return ctx.state.series;
+  }
+
+  function requireSeries(id) {
+    const entry = seriesList().find((item) => item.id === id);
+    if (!entry) throw new Error('系列不存在或尚未登记');
+    return entry;
+  }
+
+  function inspectSeries(entry) {
+    try {
+      return { entry, project: seriesProject.inspectProject(entry.projectDir), error: '' };
+    } catch (err) {
+      return { entry, project: null, error: err.message };
+    }
+  }
+
+  handle('series:catalog', () => ({
+    tracks: TRACK_CARDS,
+    roles: ROLE_CARDS,
+    gates: GATE_LABELS,
+    limits: { max: MAX_TASK_CARD, compact: COMPACT_TASK_CARD },
+  }));
+
+  handle('series:add', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const projectDir = typeof raw.projectDir === 'string' ? raw.projectDir.trim() : '';
+    if (!projectDir) throw new Error('请选择 short-drama 项目目录');
+    const inspected = seriesProject.inspectProject(projectDir);
+    if (inspected.sidecarError) {
+      throw new Error(`${inspected.sidecarError}；为避免覆盖人工数据，请先手动处理 .musedeck/state.json`);
+    }
+    const trackId = normalizeTrackId(raw.trackId);
+    if (!trackId) throw new Error('请选择有效的片型');
+    const list = seriesList();
+    const dirKey = inspected.projectDir.toLowerCase();
+    let entry = list.find((item) => item.projectDir.toLowerCase() === dirKey);
+    const groupId = typeof raw.groupId === 'string' && (ctx.state.groups || []).some((g) => g.id === raw.groupId)
+      ? raw.groupId
+      : '';
+    const requestedEpisode = typeof raw.activeEpisode === 'string' ? raw.activeEpisode.trim().toUpperCase() : '';
+    const episodes = inspected.episodes.map((ep) => ep.episode);
+    const activeEpisode = episodes.includes(requestedEpisode)
+      ? requestedEpisode
+      : (episodes.includes(entry && entry.activeEpisode) ? entry.activeEpisode : (episodes[0] || ''));
+    seriesProject.configureProject(inspected.projectDir, {
+      seriesId: inspected.seriesId,
+      trackId,
+      activeEpisode,
+    });
+    if (entry) {
+      entry.title = inspected.title;
+      entry.trackId = trackId;
+      entry.activeEpisode = activeEpisode;
+      if (raw.groupId !== undefined) entry.groupId = groupId;
+    } else {
+      let id = inspected.seriesId;
+      if (list.some((item) => item.id === id)) id = `${id}-${list.length + 1}`;
+      entry = {
+        id,
+        title: inspected.title,
+        projectDir: inspected.projectDir,
+        trackId,
+        groupId,
+        activeEpisode,
+        createdAt: new Date().toISOString(),
+      };
+      list.push(entry);
+    }
+    persist('series-added');
+    return inspectSeries(entry);
+  });
+
+  handle('series:list', () => seriesList().map(inspectSeries));
+
+  handle('series:update', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const patch = raw.patch && typeof raw.patch === 'object' && !Array.isArray(raw.patch) ? raw.patch : {};
+    let inspected = null;
+    try {
+      inspected = seriesProject.inspectProject(entry.projectDir);
+    } catch (err) {
+      if (patch.trackId !== undefined || patch.activeEpisode !== undefined) {
+        throw new Error(`项目目录不可用：${err.message}`);
+      }
+    }
+    const episodes = inspected ? inspected.episodes.map((ep) => ep.episode) : [];
+    let nextTrack = entry.trackId;
+    if (patch.trackId !== undefined) {
+      nextTrack = normalizeTrackId(patch.trackId);
+      if (!nextTrack) throw new Error('片型无效');
+    }
+    let nextEpisode = entry.activeEpisode;
+    if (patch.activeEpisode !== undefined) {
+      const ep = typeof patch.activeEpisode === 'string' ? patch.activeEpisode.trim().toUpperCase() : '';
+      if (ep && !episodes.includes(ep)) throw new Error(`分集不存在：${ep}`);
+      nextEpisode = ep;
+    }
+    if (inspected) {
+      // Write the sidecar first: a corrupt sidecar throws here and must leave
+      // the in-memory registry untouched.
+      seriesProject.configureProject(entry.projectDir, {
+        seriesId: inspected.seriesId,
+        trackId: nextTrack,
+        activeEpisode: nextEpisode,
+      });
+    }
+    entry.trackId = nextTrack;
+    entry.activeEpisode = nextEpisode;
+    if (patch.groupId !== undefined) {
+      const groupId = typeof patch.groupId === 'string' ? patch.groupId : '';
+      entry.groupId = (ctx.state.groups || []).some((g) => g.id === groupId) ? groupId : '';
+    }
+    persist('series-updated');
+    return inspectSeries(entry);
+  });
+
+  handle('series:remove', (id) => {
+    const list = seriesList();
+    const index = list.findIndex((item) => item.id === id);
+    if (index < 0) throw new Error('系列不存在或尚未登记');
+    const [removed] = list.splice(index, 1);
+    persist('series-removed');
+    return { id: removed.id, title: removed.title, projectDir: removed.projectDir };
+  });
+
+  handle('series:task-card', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const roleKey = normalizeRoleKey(raw.roleKey);
+    if (!roleKey) throw new Error('请选择有效的岗位 roleKey');
+    const inspected = seriesProject.inspectProject(entry.projectDir);
+    const episodes = inspected.episodes.map((ep) => ep.episode);
+    const episode = (typeof raw.episode === 'string' && raw.episode.trim().toUpperCase()) || entry.activeEpisode || episodes[0] || 'EP001';
+    const epInfo = inspected.episodes.find((ep) => ep.episode === episode) || null;
+    const toLines = (value) => (Array.isArray(value) ? value : String(value || '').split(/\r?\n/))
+      .map((item) => (typeof item === 'string' ? item.trim() : item))
+      .filter(Boolean);
+    const shotIds = toLines(raw.shotIds).map((item) => String(item).toUpperCase());
+    if (epInfo) {
+      for (const shotId of shotIds) {
+        if (!epInfo.shots.some((shot) => shot.id === shotId)) {
+          throw new Error(`镜头 ${shotId} 不在 ${episode} 的分镜.md 中`);
+        }
+      }
+    } else if (shotIds.length) {
+      throw new Error(`分集不存在：${episode}`);
+    }
+    const episodeShotLines = epInfo ? epInfo.shots.map((shot) => `${shot.id}${shot.title ? `：${shot.title}` : ''}`) : [];
+    const autoLocked = shotIds.length
+      ? shotIds.map((shotId) => ({ id: shotId, text: '本镜已选入任务卡，镜号原文锁定' }))
+      : [];
+    const lockedAnchors = raw.lockedAnchors !== undefined && String(raw.lockedAnchors || '').trim()
+      ? toLines(raw.lockedAnchors)
+      : autoLocked;
+    const secondaryAnchors = raw.secondaryAnchors !== undefined && String(raw.secondaryAnchors || '').trim()
+      ? toLines(raw.secondaryAnchors)
+      : (epInfo && !shotIds.length ? epInfo.anchors.slice(0, 8).map((id) => ({ id })) : []);
+    const result = buildRoleTaskCard({
+      trackId: entry.trackId,
+      roleKey,
+      seriesTitle: entry.title,
+      seriesId: entry.id,
+      episode,
+      memberName: raw.memberName,
+      task: raw.task,
+      extra: raw.extra,
+      handoff: raw.handoff,
+      lockedAnchors,
+      secondaryAnchors,
+      nextRole: raw.nextRole,
+      budgetNote: raw.budgetNote,
+      compact: Boolean(raw.compact),
+      storyBible: raw.storyBible,
+    });
+    return { ...result, episode, episodeShotLines, roleName: ROLE_BY_KEY[roleKey].name };
+  });
+
+  handle('series:inbox-write', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const written = seriesProject.writeInboxFile(entry.projectDir, { name: raw.name, content: raw.content });
+    return { file: written.file, path: written.path };
+  });
+
+  handle('series:inbox-task-card', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const text = typeof raw.text === 'string' ? raw.text : '';
+    if (!text.trim()) throw new Error('任务卡内容不能为空');
+    if (text.length > MAX_TASK_CARD) throw new Error(`任务卡超过 ${MAX_TASK_CARD} 字上限`);
+    const role = normalizeRoleKey(raw.roleKey) || 'task';
+    const episode = (typeof raw.episode === 'string' && raw.episode.trim().toUpperCase()) || entry.activeEpisode || 'EP001';
+    const name = raw.name || `task-${episode}-${role}.md`;
+    const written = seriesProject.writeInboxFile(entry.projectDir, { name, content: text });
+    return { file: written.file, path: written.path };
+  });
+
+  handle('series:attach', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const result = seriesProject.attachOutboxFile(entry.projectDir, {
+      file: raw.file,
+      targetType: raw.targetType,
+      targetId: raw.targetId,
+      note: raw.note,
+    });
+    return { attachment: result.attachment, duplicate: result.duplicate };
+  });
+
+  handle('series:detach', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const result = seriesProject.detachAttachment(entry.projectDir, raw.attachmentId);
+    return { removed: result.removed };
+  });
+
+  handle('series:set-gate', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const result = seriesProject.setGate(entry.projectDir, {
+      gate: raw.gate,
+      status: raw.status,
+      note: raw.note,
+      trackId: entry.trackId,
+    });
+    return { gate: result.gate, entry: result.entry };
+  });
+
+  handle('series:review-add', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const result = seriesProject.addReview(entry.projectDir, {
+      episode: raw.episode || entry.activeEpisode,
+      shotId: raw.shotId,
+      verdict: raw.verdict,
+      roleKey: raw.roleKey,
+      note: raw.note,
+    });
+    return { review: result.review };
+  });
+
+  handle('series:select-take', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const entry = requireSeries(raw.id);
+    const result = seriesProject.selectTake(entry.projectDir, {
+      episode: raw.episode || entry.activeEpisode,
+      shotId: raw.shotId,
+      file: raw.file,
+    });
+    return { selection: result.selection };
+  });
+
+  handle('series:install-roles', (payload) => {
+    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const requested = raw.all === true
+      ? ROLE_CARDS.map((role) => role.roleKey)
+      : (Array.isArray(raw.roleKeys) ? raw.roleKeys : [raw.roleKey]).map(normalizeRoleKey).filter(Boolean);
+    if (!requested.length) throw new Error('请指定要安装的岗位 roleKey');
+    const unique = [...new Set(requested)];
+    for (const key of unique) {
+      if (!ROLE_BY_KEY[key]) throw new Error(`未知 roleKey：${key}`);
+    }
+    const skillIdByRole = (list) => {
+      const map = new Map();
+      for (const skill of list) {
+        const key = resolveRoleKey(skill);
+        if (key && !map.has(key)) map.set(key, skill);
+      }
+      return map;
+    };
+    const existing = skillIdByRole(ctx.state.skills);
+    const missing = unique.filter((key) => !existing.has(key));
+    if (ctx.state.skills.length + missing.length > MAX_SKILLS) {
+      throw new Error(`技能总数上限 ${MAX_SKILLS}，当前已安装 ${ctx.state.skills.length}，还需 ${missing.length} 个位置`);
+    }
+    const installed = [];
+    const skipped = [];
+    for (const key of unique) {
+      if (existing.has(key)) {
+        skipped.push({ roleKey: key, skillId: existing.get(key).id });
+        continue;
+      }
+      const role = ROLE_BY_KEY[key];
+      const skill = normalizeSkill({
+        name: `全系列·${role.name}`.slice(0, 40),
+        description: role.description,
+        group: '全系列',
+        content: role.content,
+        roleKey: key,
+      });
+      ctx.state.skills.push(skill);
+      installed.push(skill);
+    }
+    if (installed.length) persist('skill-created');
+    return { installed, skipped };
+  });
+
+  handle('series:open-project', async (id) => {
+    const entry = requireSeries(id);
+    if (!fs.existsSync(entry.projectDir)) throw new Error('项目目录不存在');
+    const err = await shell.openPath(entry.projectDir);
+    if (err) throw new Error(err);
+    return true;
+  });
+
+  handle('series:pick-toonflow', async () => {
+    const current = ctx.state.settings && typeof ctx.state.settings.toonflowPath === 'string'
+      ? ctx.state.settings.toonflowPath
+      : '';
+    const options = {
+      title: '选择 Toonflow 启动程序（startupLauncher.exe / Toonflow.exe）',
+      properties: ['openFile'],
+      filters: [{ name: 'Toonflow 启动程序', extensions: ['exe'] }],
+    };
+    if (current && fs.existsSync(path.dirname(current))) options.defaultPath = path.dirname(current);
+    const win = ctx.dashboard();
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths[0]) return null;
+    return result.filePaths[0];
+  });
+
+  handle('series:open-toonflow', async () => {
+    const configured = ctx.state.settings && typeof ctx.state.settings.toonflowPath === 'string'
+      ? ctx.state.settings.toonflowPath.trim()
+      : '';
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const candidates = [
+      configured,
+      localAppData ? path.join(localAppData, 'local.toonflow.desktop', 'stable', 'app', 'Resources', 'app', 'startupLauncher.exe') : '',
+    ].filter(Boolean);
+    const target = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!target) {
+      throw new Error('未找到 Toonflow 启动程序，请先点击“设置 Toonflow 路径”选择 startupLauncher.exe');
+    }
+    const err = await shell.openPath(target);
+    if (err) throw new Error(err);
+    return { target };
   });
 
   handle('media:open', async (url) => {

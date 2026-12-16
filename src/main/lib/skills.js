@@ -7,6 +7,25 @@ const MAX_SKILL_DESC = 160;
 const MAX_SKILL_CONTENT = 8000;
 const MAX_SKILLS = 60;
 const VARIABLE_RE = /\{\{\s*(topic|account|date)\s*\}\}/gi;
+const ROLE_KEY_RE = /^[a-z][a-z0-9_]{1,31}$/;
+
+// Stable roleKey metadata for the legacy 8-station short-video pack. Names are
+// still used by the legacy pipeline; roleKey is an additive, display-agnostic key.
+const MEDIA_ROLE_KEYS = Object.freeze({
+  '选题侦察': 'recon',
+  '爆款拆解': 'recon',
+  '脚本创作': 'writer',
+  '文案润色': 'writer',
+  '标题钩子': 'writer',
+  '剪辑': 'editor',
+  '发布运营': 'publisher',
+  '复盘迭代': 'analyst',
+});
+
+function normalizeRoleKeyMeta(value) {
+  const key = typeof value === 'string' ? value.trim() : '';
+  return ROLE_KEY_RE.test(key) ? key : '';
+}
 
 function clampText(value, max) {
   if (value === null || value === undefined) return '';
@@ -24,13 +43,15 @@ function normalizeContent(value) {
 
 function normalizeSkill(input, { now = new Date().toISOString(), fallbackName = '未命名技能' } = {}) {
   const raw = input && typeof input === 'object' ? input : {};
+  const name = clampText(raw.name, MAX_SKILL_NAME) || fallbackName;
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 64) : randomUUID(),
-    name: clampText(raw.name, MAX_SKILL_NAME) || fallbackName,
+    name,
     description: clampText(raw.description, MAX_SKILL_DESC),
     group: clampText(raw.group, 40),
     content: normalizeContent(raw.content),
     source: typeof raw.source === 'string' ? raw.source.trim().slice(0, 512) : '',
+    roleKey: normalizeRoleKeyMeta(raw.roleKey) || MEDIA_ROLE_KEYS[name] || '',
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt.slice(0, 40) : now,
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt.slice(0, 40) : now,
   };
@@ -70,27 +91,32 @@ function parseSkillMarkdown(filename, content) {
   const base = String(filename || '未命名技能').replace(/\.[^.]+$/, '');
   let name = base;
   let description = '';
+  let roleKey = '';
   let body = raw;
   const front = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (front) {
     for (const line of front[1].split(/\r?\n/)) {
-      const match = line.match(/^(name|description)\s*:\s*(.+)$/i);
+      const match = line.match(/^(name|description|role_key|roleKey)\s*:\s*(.+)$/i);
       if (!match) continue;
       const value = match[2].trim().replace(/^["']|["']$/g, '');
-      if (match[1].toLowerCase() === 'name') name = value;
-      else description = value;
+      const key = match[1].toLowerCase();
+      if (key === 'name') name = value;
+      else if (key === 'description') description = value;
+      else roleKey = value;
     }
     body = raw.slice(front[0].length);
   }
-  return normalizeSkill({ name, description, content: body });
+  return normalizeSkill({ name, description, content: body, roleKey });
 }
 
 function serializeSkillMarkdown(skill) {
   const name = clampText(skill && skill.name, MAX_SKILL_NAME) || '未命名技能';
   const description = clampText(skill && skill.description, MAX_SKILL_DESC);
   const content = normalizeContent(skill && skill.content).trim();
+  const roleKey = normalizeRoleKeyMeta(skill && skill.roleKey);
   const lines = ['---', `name: ${name}`];
   if (description) lines.push(`description: ${description}`);
+  if (roleKey) lines.push(`role_key: ${roleKey}`);
   lines.push('---', '', content, '');
   return lines.join('\n');
 }
@@ -584,6 +610,7 @@ function syncMediaSkillPack(state, templates = MEDIA_SKILL_TEMPLATES) {
     const contentChanged = Boolean(nextContent) && skill.content !== nextContent;
     const descriptionChanged = skill.description !== nextDescription;
     const sourceChanged = Boolean(nextSource) && skill.source !== nextSource;
+    if (!skill.roleKey && MEDIA_ROLE_KEYS[template.name]) skill.roleKey = MEDIA_ROLE_KEYS[template.name];
     if (!contentChanged && !descriptionChanged && !sourceChanged) continue;
     if (contentChanged) skill.content = nextContent;
     if (descriptionChanged) skill.description = nextDescription;
@@ -614,6 +641,8 @@ module.exports = {
   MAX_ONLINE_SKILL_BYTES,
   isAllowedSkillUrl,
   parseGitHubSource,
+  MEDIA_ROLE_KEYS,
+  normalizeRoleKeyMeta,
   clampText,
   normalizeSkill,
   normalizeSkills,

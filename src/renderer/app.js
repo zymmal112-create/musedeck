@@ -763,10 +763,11 @@ function renderConvList() {
 }
 
 function setUiPage(page) {
-  state.uiPage = page === 'chats' ? 'chats' : page === 'skills' ? 'skills' : 'accounts';
+  state.uiPage = ['chats', 'skills', 'series'].includes(page) ? page : 'accounts';
   document.body.classList.toggle('page-accounts', state.uiPage === 'accounts');
   document.body.classList.toggle('page-chats', state.uiPage === 'chats');
   document.body.classList.toggle('page-skills', state.uiPage === 'skills');
+  document.body.classList.toggle('page-series', state.uiPage === 'series');
   const plus = $('#btn-new-group');
   if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : state.uiPage === 'skills' ? '新建技能' : '添加账号';
 }
@@ -777,12 +778,16 @@ function showPane(kind) {
   els.paneGroup.hidden = !isChat;
   els.paneEmpty.hidden = kind !== 'empty';
   if (els.paneSkills) els.paneSkills.hidden = kind !== 'skills';
+  const seriesPane = $('#pane-series');
+  if (seriesPane) seriesPane.hidden = kind !== 'series';
   const accountsBtn = $('#nav-accounts');
   const chatBtn = $('#nav-chat');
   const skillsBtn = $('#nav-skills');
+  const seriesBtn = $('#nav-series');
   if (accountsBtn) accountsBtn.classList.toggle('active', kind === 'accounts' || kind === 'empty');
   if (chatBtn) chatBtn.classList.toggle('active', isChat);
   if (skillsBtn) skillsBtn.classList.toggle('active', kind === 'skills');
+  if (seriesBtn) seriesBtn.classList.toggle('active', kind === 'series');
 }
 
 function ensureConvSelection() {
@@ -3624,6 +3629,12 @@ function bindEvents() {
   syncWindowMaxIcon();
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
+  $('#nav-series')?.addEventListener('click', async () => {
+    if (state.workspace && state.workspace.activeId) await backToDashboard();
+    showPane('series');
+    setUiPage('series');
+    window.MuseDeckSeriesUI?.open();
+  });
   $('#nav-skills').addEventListener('click', showSkillsPage);
   $('#nav-network').addEventListener('click', openNetworkModal);
   $('#nav-chat').addEventListener('click', () => {
