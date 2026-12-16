@@ -554,16 +554,20 @@ function buildCollectScript() {
   };
   // A media reply is often split across bubbles: [artifact][report][short
   // handoff]. Collect text and media from every assistant bubble after the
-  // latest user bubble, and fold a substantive report bubble into last
-  // when the final bubble is only a short handoff line.
+  // latest user bubble and join their texts (capped), so reports attached
+  // to a generated file are not lost behind the final handoff line.
   let mediaRoots = [];
   let lastText = messages.length ? messages[messages.length - 1] : '';
   if (logMessages.length) {
     const tail = assistantTail.filter((entry) => entry.seq > lastUserChildIndex);
     mediaRoots = tail.slice(-3).map((entry) => entry.node);
-    if (tail.length >= 2 && lastText.length < 160) {
-      const prev = tail[tail.length - 2].text;
-      if (prev && prev !== lastText) lastText = prev + '\\n' + lastText;
+    if (tail.length >= 2) {
+      const joined = tail.map((entry) => entry.text).filter(Boolean).join('\\n');
+      if (joined.length > 1200) {
+        lastText = joined.slice(0, 700) + '\\n…\\n' + joined.slice(-400);
+      } else if (joined) {
+        lastText = joined;
+      }
     }
   } else {
     mediaRoots = assistantTail.slice(-3).map((entry) => entry.node);
