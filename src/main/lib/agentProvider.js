@@ -233,6 +233,7 @@ async function executeAgentTurn({
   skill,
   mode = 'chat',
   topic = '',
+  notice = '',
   userMessage = '',
   transcript = [],
   round = 1,
@@ -244,7 +245,7 @@ async function executeAgentTurn({
   if (!String(agent.baseUrl || '').trim()) return { ok: false, error: 'Agent 未配置连接地址' };
   const member = { id: agent.id, name: agent.name };
   const bundledPrompt = buildTurnPrompt({
-    mode, topic, userMessage, member, skill, transcript, round, rounds, single,
+    mode, topic, notice, userMessage, member, skill, transcript, round, rounds, single,
   });
   try {
     let text = '';
@@ -262,7 +263,7 @@ async function executeAgentTurn({
         member: agent.name,
       }, wait);
     } else {
-      const system = buildSystemText({ mode, topic, member, skill, round, rounds, single });
+      const system = buildSystemText({ mode, topic, notice, member, skill, round, rounds, single });
       const messages = [];
       if (system) messages.push({ role: 'system', content: system });
       for (const item of Array.isArray(transcript) ? transcript.slice(-80) : []) {

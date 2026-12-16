@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   buildTurnPrompt,
+  buildSystemText,
   formatTranscript,
   estimateTurns,
   normalizeChatHistory,
@@ -55,6 +56,41 @@ test('群聊提示词包含最新消息，超长记录保留尾部', () => {
   assert.ok(prompt.includes('请总结大家的共识'));
   assert.ok(prompt.includes('最新观点'));
   assert.ok(prompt.length <= MAX_TURN_PROMPT);
+});
+
+test('群公告进入群聊提示词，单聊不携带', () => {
+  const notice = '【内容流水线】hh 选题 → ss 拆解 → dd 脚本；交付时 @ 下一位。';
+  const groupPrompt = buildTurnPrompt({
+    mode: 'chat',
+    notice,
+    member: { name: 'ss' },
+    userMessage: '开始今天的选题',
+    transcript: [],
+  });
+  assert.ok(groupPrompt.includes('群公告：'));
+  assert.ok(groupPrompt.includes(notice));
+
+  const singlePrompt = buildTurnPrompt({
+    mode: 'chat',
+    single: true,
+    notice,
+    member: { name: 'ss' },
+    userMessage: '你好',
+    transcript: [],
+  });
+  assert.ok(!singlePrompt.includes('群公告'));
+});
+
+test('公告同时进入 Webhook/Agent 的系统提示词', () => {
+  const notice = '【交接规则】交付时 @ 下一位。';
+  const system = buildSystemText({
+    mode: 'chat',
+    notice,
+    member: { name: 'ss' },
+    skill: { name: '爆款拆解', content: '负责拆解爆款。' },
+  });
+  assert.ok(system.includes('群公告：'));
+  assert.ok(system.includes(notice));
 });
 
 test('单独会话提示词是一对一上下文且长消息不被截断', () => {

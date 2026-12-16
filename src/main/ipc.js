@@ -542,6 +542,7 @@ function registerIpc(ctx) {
     const prompt = buildTurnPrompt({
       mode: payload.mode,
       topic: payload.topic,
+      notice: payload.notice,
       userMessage: payload.userMessage,
       member: { id: payload.id, name: memberName },
       skill,
@@ -556,6 +557,7 @@ function registerIpc(ctx) {
         skill,
         mode: payload.mode,
         topic: payload.topic,
+        notice: payload.notice,
         userMessage: payload.userMessage,
         transcript: messages,
         round: payload.round,

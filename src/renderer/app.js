@@ -2309,12 +2309,14 @@ async function chatTurnResult(runId, account, options) {
   }
   let response = null;
   try {
+    const group = state.chat.singleId ? null : currentGroup();
     response = await api.chatTurn({
       id: account.id,
       memberKind: account.kind === 'agent' ? 'agent' : 'account',
       mode: options.mode,
       single: Boolean(state.chat.singleId),
       topic: state.chat.topic,
+      notice: group ? group.notice || '' : '',
       userMessage: options.userMessage || '',
       messages,
       round: options.round,

@@ -33,7 +33,7 @@ function formatTranscript(messages, maxChars = MAX_TRANSCRIPT) {
   return out;
 }
 
-function turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal }) {
+function turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal, notice }) {
   const header = safeMode === 'collab'
     ? [
       '你正在参加一个多账号协作流水线，按顺序与其它成员接力完成同一项任务。',
@@ -50,6 +50,10 @@ function turnHeaderInstruction({ safeMode, topic, name, skillName, single, round
       : single
         ? `你正在和用户一对一聊天。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`
         : `你正在参加一个多账号群聊。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`;
+  // The group announcement is shared context for every member, not just a
+  // dashboard label. It carries handoff order and acceptance rules.
+  const noticeText = !single ? clamp(notice, 500) : '';
+  const withNotice = noticeText ? `${header}\n群公告：${noticeText}` : header;
   const instruction = safeMode === 'collab'
     ? '请阅读前面成员已完成的内容，认真衔接并推进任务：不要重复已有部分，缺口处补上自己的判断，按你的技能职责完成本次内容，控制在 400 字以内。'
     : safeMode === 'roundtable'
@@ -59,12 +63,13 @@ function turnHeaderInstruction({ safeMode, topic, name, skillName, single, round
       : single
         ? '请阅读对话记录，针对最新一条消息给出你的回答，控制在 400 字以内。'
         : '请阅读群聊记录，针对最新一条消息向用户汇报（先给结论或成果，需要用户把关的写清审核点），控制在 400 字以内。如果这个问题需要其他成员的专业视角才能解决，在回答末尾用 @成员名 请他补充（一次最多点名2人，并简述需要他补充什么）；能自己解决就不要点名，避免全员空转。';
-  return { header, instruction };
+  return { header: withNotice, instruction };
 }
 
 function buildSystemText({
   mode = 'chat',
   topic = '',
+  notice = '',
   member,
   skill,
   round = 1,
@@ -76,7 +81,7 @@ function buildSystemText({
   const skillName = clamp(skill && skill.name, 40);
   const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
   const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
-  const { header, instruction } = turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal });
+  const { header, instruction } = turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal, notice });
   const roleText = clamp(skill && skill.content, 8000);
   return [roleText, header, instruction].filter(Boolean).join('\n\n');
 }
@@ -84,6 +89,7 @@ function buildSystemText({
 function buildTurnPrompt({
   mode = 'chat',
   topic = '',
+  notice = '',
   userMessage = '',
   member,
   skill,
@@ -97,7 +103,7 @@ function buildTurnPrompt({
   const skillName = clamp(skill && skill.name, 40);
   const roundNow = Math.max(1, Math.min(MAX_ROUNDS, Number(round) || 1));
   const roundTotal = Math.max(roundNow, Math.min(MAX_ROUNDS, Number(rounds) || 1));
-  const { header, instruction } = turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal });
+  const { header, instruction } = turnHeaderInstruction({ safeMode, topic, name, skillName, single, roundNow, roundTotal, notice });
   const latest = safeMode === 'chat' ? clamp(userMessage, MAX_USER_MESSAGE) : '';
   // Skill content gets whatever room the question leaves (up to MAX_ROLE),
   // reserving a slice for the transcript — long imported skills must not be
