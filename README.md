@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.11-x64.exe`（安装版）或 `MuseDeck-2.3.11-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.12-x64.exe`（安装版）或 `MuseDeck-2.3.12-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -156,6 +156,15 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.12
+
+- 聊天记录改为主进程增量权威存储：单聊/群聊记录由主进程统一落盘并清理失效会话，界面切换或重载不再丢记录。
+- 全部 IPC 通道增加运行时参数契约，异常调用在入口处直接拒绝并返回明确错误。
+- 账号删除、代理切换与挂起中的 open 串行化；打开中的 close/closeAll/destroyAll 会取消挂起 open，避免孤儿窗口。
+- Logger 捕获 stdout/stderr EPIPE，打包版在控制台断开时不再崩溃。
+- 新增 Electron 群聊 E2E 与 CI 门禁；启用 Electron fuses（禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载并启用 Windows ASAR 完整性校验），支持可选代码签名。
+- `npm test` 共 135 项。
 
 ### 2.3.11
 
