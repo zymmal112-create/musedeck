@@ -4,11 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   buildTurnPrompt,
+  buildSkillInstallPrompt,
   buildSystemText,
   formatTranscript,
   estimateTurns,
   normalizeChatHistory,
   sanitizeMedia,
+  MAX_COMPACT_PROMPT,
+  MAX_NOTICE,
   MAX_TURN_PROMPT,
 } = require('../src/main/lib/chatroom');
 
@@ -142,6 +145,94 @@ test('协作流水线使用通用衔接指令，职责由所选技能决定', ()
     assert.ok(!prompt.includes('第 1 / 4 位'));
     assert.ok(prompt.length <= MAX_TURN_PROMPT);
   }
+});
+
+test('一次性技能安装消息包含职责与公告，并声明之后只发任务卡', () => {
+  const prompt = buildSkillInstallPrompt({
+    member: { name: 'aa' },
+    skill: { name: '剪辑', content: '你负责在 Muse 生成竖屏成片，咬字只复检一次。' },
+    notice: 'hh → ss → dd → aa，交付时 @ 下一位。',
+  });
+  assert.ok(prompt.includes('一次性技能安装'));
+  assert.ok(prompt.includes('aa'));
+  assert.ok(prompt.includes('剪辑'));
+  assert.ok(prompt.includes('咬字只复检一次'));
+  assert.ok(prompt.includes('hh → ss → dd → aa'));
+  assert.ok(prompt.includes('不再重复这些规则'));
+});
+
+test('已安装技能的常规回合只发精简接力卡，不重复技能全文和公告', () => {
+  const notice = '【流水线】hh → ss → dd → aa；交付时 @ 下一位。';
+  const skill = { name: '剪辑', content: `你负责剪辑。${'长规则'.repeat(500)}` };
+  const prompt = buildTurnPrompt({
+    mode: 'collab',
+    topic: '10秒竖屏成片',
+    notice,
+    member: { name: 'aa' },
+    skill,
+    userMessage: '按上一棒脚本生成成片',
+    transcript: Array.from({ length: 12 }, (_, index) => ({
+      role: 'member',
+      name: `成员${index}`,
+      text: `第${index}棒交付摘要${'补充'.repeat(60)}`,
+    })),
+    skillInstalled: true,
+  });
+  assert.ok(prompt.includes('协作流水线'));
+  assert.ok(prompt.includes('aa'));
+  assert.ok(prompt.includes('剪辑'));
+  assert.ok(prompt.includes('按上一棒脚本生成成片'));
+  assert.ok(prompt.includes('按已安装技能'));
+  assert.ok(prompt.includes('接力简报'));
+  assert.ok(!prompt.includes('你负责剪辑'));
+  assert.ok(!prompt.includes('群公告'));
+  assert.ok(!prompt.includes(notice));
+  assert.ok(prompt.length <= MAX_COMPACT_PROMPT);
+});
+
+test('一对一已安装技能时保留最新长问题但总长仍受控', () => {
+  const longMessage = '请按这条要求处理：' + '细节'.repeat(900);
+  const prompt = buildTurnPrompt({
+    mode: 'chat',
+    single: true,
+    member: { name: '主力号' },
+    skill: { name: '通用', content: '长技能'.repeat(600) },
+    userMessage: longMessage,
+    transcript: [{ role: 'user', text: '上一轮问题' }],
+    skillInstalled: true,
+  });
+  assert.ok(prompt.includes('一对一对话'));
+  assert.ok(prompt.includes('最新消息'));
+  assert.ok(prompt.includes('请按这条要求处理'));
+  assert.ok(prompt.includes('上一轮问题'));
+  assert.ok(!prompt.includes('长技能长技能'));
+  assert.ok(prompt.length <= MAX_COMPACT_PROMPT);
+});
+
+test('群公告最多保留 MAX_NOTICE 字，避免安装消息再次超长', () => {
+  const notice = '公告规则'.repeat(500);
+  const prompt = buildTurnPrompt({
+    mode: 'chat',
+    notice,
+    member: { name: 'ss' },
+    userMessage: '开始',
+    transcript: [],
+  });
+  assert.ok(prompt.includes(notice.slice(0, MAX_NOTICE)));
+  assert.ok(!prompt.includes(notice.slice(0, MAX_NOTICE + 1)));
+});
+
+test('聊天历史保留本地已保存视频地址，blob 地址被丢弃', () => {
+  const local = 'musedeck-media://media/m-acct-abc-0-def.mp4';
+  const media = sanitizeMedia([
+    { kind: 'video', src: local, duration: 10, width: 720, height: 1280 },
+    { kind: 'video', src: 'blob:https://muse.ai/dead', poster: 'data:image/jpeg;base64,AAAA' },
+    { kind: 'video', src: 'blob:https://muse.ai/dead' },
+  ]);
+  assert.equal(media.length, 2);
+  assert.equal(media[0].src, local);
+  assert.equal(media[1].src, undefined);
+  assert.equal(media[1].poster, 'data:image/jpeg;base64,AAAA');
 });
 
 test('聊天历史归一化过滤无效条目并截断超长文本', () => {

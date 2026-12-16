@@ -71,6 +71,7 @@ const IPC_CONTRACTS = Object.freeze({
   'backup:export': [STRING],
   'backup:import': [STRING, STRING],
   'settings:update': [OBJECT],
+  'media:open': [STRING],
   'shell:open-data-dir': [],
   'shell:open-logs': [],
   'shell:open-releases': [],

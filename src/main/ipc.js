@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { dialog, shell, nativeImage, clipboard } = require('electron');
 const { createAccount, updateAccount, deleteAccount, reorderAccounts, touchOpened, findAccount } = require('./lib/accounts');
 const { normalizeProxy, normalizeProxyPool, normalizeSettings, normalizeAgent, MAX_AVATAR_BYTES } = require('./lib/validation');
@@ -19,7 +19,14 @@ const {
   MEDIA_SKILL_TEMPLATES,
   buildRepoSearchUrl,
 } = require('./lib/skills');
-const { buildTurnPrompt, MAX_MEMBERS } = require('./lib/chatroom');
+const {
+  buildTurnPrompt,
+  buildSkillInstallPrompt,
+  clamp: clampChatText,
+  MAX_NOTICE,
+  MAX_MEMBERS,
+} = require('./lib/chatroom');
+const { resolveMediaFile } = require('./lib/mediaProtocol');
 const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, pickCity, poolAppliesTo, timezoneForState, geoForCity, poolLocale } = require('./lib/proxypool');
@@ -117,6 +124,34 @@ function timestamp() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+}
+
+// Stable identity of the Muse conversation page a skill was installed into.
+// When the user switches to another chat in Muse the URL path changes and the
+// skill is installed there once more.
+function conversationKey(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return raw.slice(0, 300);
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 300);
+  } catch {
+    return raw.slice(0, 300);
+  }
+}
+
+function skillSyncHash({ skill, notice, page }) {
+  return createHash('sha256')
+    .update(JSON.stringify({
+      skillId: skill ? skill.id || '' : '',
+      skillName: skill ? skill.name || '' : '',
+      skillContent: skill ? skill.content || '' : '',
+      notice: notice || '',
+      page: page || '',
+    }))
+    .digest('hex')
+    .slice(0, 32);
 }
 
 function registerIpc(ctx) {
@@ -334,7 +369,7 @@ function registerIpc(ctx) {
       if (nextName) group.name = nextName;
     }
     if (payload && typeof payload.notice === 'string') {
-      group.notice = payload.notice.trim().slice(0, 500);
+      group.notice = payload.notice.trim().slice(0, MAX_NOTICE);
     }
     if (payload && Array.isArray(payload.memberIds)) {
       const memberIds = [...new Set(payload.memberIds.filter((id) => ctx.state.accounts.some((a) => a.id === id) || (ctx.state.agents || []).some((a) => a.id === id)))].slice(0, MAX_MEMBERS);
@@ -539,19 +574,19 @@ function registerIpc(ctx) {
       }),
     } : null;
     const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
-    const prompt = buildTurnPrompt({
-      mode: payload.mode,
-      topic: payload.topic,
-      notice: payload.notice,
-      userMessage: payload.userMessage,
-      member: { id: payload.id, name: memberName },
-      skill,
-      transcript: messages,
-      round: payload.round,
-      rounds: payload.rounds,
-      single: Boolean(payload && payload.single),
-    });
     if (agent) {
+      const prompt = buildTurnPrompt({
+        mode: payload.mode,
+        topic: payload.topic,
+        notice: payload.notice,
+        userMessage: payload.userMessage,
+        member: { id: payload.id, name: memberName },
+        skill,
+        transcript: messages,
+        round: payload.round,
+        rounds: payload.rounds,
+        single: Boolean(payload && payload.single),
+      });
       const result = await executeAgentTurn({
         agent,
         skill,
@@ -567,12 +602,67 @@ function registerIpc(ctx) {
       });
       return { prompt, result };
     }
+    const single = Boolean(payload && payload.single);
+    const noticeText = single ? '' : clampChatText(payload && payload.notice, MAX_NOTICE);
+    // Each Muse account installs its own bound skill once (and again only if
+    // the skill, workflow notice or conversation page changes). Routine
+    // turns send only a compact handoff card instead of repeating the full
+    // skill text, announcement and transcript every time.
+    const pageBefore = conversationKey(typeof windows.getUrl === 'function' ? windows.getUrl(account.id) : '');
+    const syncHashFor = (page) => skillSyncHash({ skill: baseSkill, notice: noticeText, page });
+    const canInstall = Boolean(skill && String(skill.content || '').trim());
+    // Install the generic rule, not the first task's rendered topic: the
+    // per-task values live in the compact card that follows.
+    const installSkill = baseSkill ? {
+      ...baseSkill,
+      content: renderSkillContent(baseSkill.content, {
+        topic: '任务卡给出的主题',
+        account: memberName,
+        date: '当天日期',
+      }),
+    } : null;
+    const alreadySynced = Boolean(canInstall && account.skillSync && account.skillSync.hash === syncHashFor(pageBefore));
+    const installNeeded = canInstall && !alreadySynced;
+    const taskPrompt = buildTurnPrompt({
+      mode: payload.mode,
+      topic: payload.topic,
+      notice: canInstall ? '' : noticeText,
+      userMessage: payload.userMessage,
+      member: { id: payload.id, name: memberName },
+      skill: canInstall ? null : skill,
+      skillName: baseSkill ? baseSkill.name : '',
+      transcript: messages,
+      round: payload.round,
+      rounds: payload.rounds,
+      single,
+      skillInstalled: canInstall,
+    });
+    const prompt = installNeeded
+      ? `${buildSkillInstallPrompt({
+        member: { name: memberName },
+        skill: installSkill,
+        notice: noticeText,
+        single,
+      })}\n\n${taskPrompt}`
+      : taskPrompt;
+    const onSent = installNeeded ? () => {
+      const page = conversationKey(typeof windows.getUrl === 'function' ? windows.getUrl(account.id) : '') || pageBefore;
+      account.skillSync = {
+        hash: syncHashFor(page),
+        skillId: baseSkill.id,
+        name: baseSkill.name,
+        page,
+        installedAt: new Date().toISOString(),
+      };
+      persist('skill-installed');
+    } : undefined;
     const result = await ctx.group.turn({
       id: account.id,
       prompt,
       timeoutMs: payload.timeoutMs,
+      onSent,
     });
-    return { prompt, result };
+    return { prompt, result, installed: installNeeded };
   });
 
   handle('agent:models', async (payload) => {
@@ -1126,6 +1216,14 @@ function registerIpc(ctx) {
     ctx.applySettings();
     persist('settings-updated');
     return publicSettings(next);
+  });
+
+  handle('media:open', async (url) => {
+    const resolved = resolveMediaFile(ctx.paths && ctx.paths.mediaDir, url);
+    if (!resolved || !fs.existsSync(resolved.filePath)) throw new Error('本地媒体文件不存在');
+    const err = await shell.openPath(resolved.filePath);
+    if (err) throw new Error(err);
+    return true;
   });
 
   handle('shell:open-data-dir', async () => {

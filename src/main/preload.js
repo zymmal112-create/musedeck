@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('musedeck', {
   windowToggleMaximize: () => call('window:toggle-maximize'),
   windowClose: () => call('window:close'),
   windowIsMaximized: () => call('window:is-maximized'),
+  openMedia: (url) => call('media:open', url),
   openDataDir: () => call('shell:open-data-dir'),
   openLogs: () => call('shell:open-logs'),
   openReleases: () => call('shell:open-releases'),

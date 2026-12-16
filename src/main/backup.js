@@ -6,6 +6,7 @@ const { session } = require('electron');
 const { encryptJson, decryptJson, sha256 } = require('./lib/crypto');
 const { randomUUID } = require('node:crypto');
 const { normalizeAccount, normalizeAgent } = require('./lib/validation');
+const { MAX_NOTICE } = require('./lib/chatroom');
 const { normalizeSkill } = require('./lib/skills');
 const { partitionFor } = require('./windows');
 const MAX_GROUP_MEMBERS = 12;
@@ -216,7 +217,7 @@ function mergeBackupData(current, imported) {
       id: typeof rawGroup.id === 'string' && rawGroup.id && !groupIds.has(rawGroup.id) ? rawGroup.id : randomUUID(),
       name: String(rawGroup.name || '群聊').trim().slice(0, 40) || '群聊',
       memberIds,
-      notice: String(rawGroup.notice || '').trim().slice(0, 500),
+      notice: String(rawGroup.notice || '').trim().slice(0, MAX_NOTICE),
       createdAt: typeof rawGroup.createdAt === 'string' && rawGroup.createdAt ? rawGroup.createdAt : new Date().toISOString(),
     };
     groupIds.add(group.id);

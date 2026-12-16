@@ -209,6 +209,71 @@ test('skill:delete 会解除账号与 Agent 上挂载的该技能', async () => 
   assert.equal(state.agents[0].skillId, '');
 });
 
+test('chat:turn 首次安装技能，之后只发精简接力卡，技能或公告变化时重装', async () => {
+  const state = normalizeState({
+    skills: [{ id: 'skill-edit', name: '剪辑', content: '剪辑技能正文：在 Muse 里生成 10 秒竖屏成片。' }],
+    accounts: [{ id: 'acct-edit', name: 'aa', skillId: 'skill-edit' }],
+  });
+  const prompts = [];
+  const persisted = [];
+  let currentUrl = 'https://muse.ai/chat/abc';
+  const { invoke } = createHarness(state, {
+    windows: { getUrl: () => currentUrl },
+    persist: (reason) => persisted.push(reason),
+    ctx: {
+      group: {
+        turn: async ({ prompt, onSent }) => {
+          prompts.push(prompt);
+          if (onSent) await onSent();
+          return { ok: true, text: '本棒完成' };
+        },
+      },
+    },
+  });
+  const payload = {
+    id: 'acct-edit',
+    mode: 'collab',
+    topic: '10秒竖屏成片',
+    notice: 'hh → ss → dd → aa，交付时 @ 下一位。',
+    userMessage: '按上一棒脚本生成成片',
+    messages: [{ role: 'member', name: 'dd', text: '脚本定稿：三句话，每句 3 秒。' }],
+  };
+
+  const first = await invoke('chat:turn', payload);
+  assert.equal(first.ok, true);
+  assert.equal(first.data.installed, true);
+  assert.ok(first.data.prompt.includes('一次性技能安装'));
+  assert.ok(first.data.prompt.includes('剪辑技能正文'));
+  assert.ok(first.data.prompt.includes('hh → ss → dd → aa'));
+  assert.equal(state.accounts[0].skillSync.hash.length, 32);
+  assert.equal(state.accounts[0].skillSync.page, currentUrl);
+  assert.deepEqual(persisted, ['skill-installed']);
+
+  const second = await invoke('chat:turn', payload);
+  assert.equal(second.ok, true);
+  assert.equal(second.data.installed, false);
+  assert.ok(second.data.prompt.includes('按已安装技能'));
+  assert.ok(second.data.prompt.includes('（剪辑）'));
+  assert.ok(!second.data.prompt.includes('剪辑技能正文'));
+  assert.ok(!second.data.prompt.includes('hh → ss → dd → aa'));
+  assert.ok(second.data.prompt.length <= 1500);
+
+  state.skills[0] = { ...state.skills[0], content: '剪辑技能正文 v2：换口语短词兜底。' };
+  const third = await invoke('chat:turn', payload);
+  assert.equal(third.data.installed, true);
+  assert.ok(third.data.prompt.includes('剪辑技能正文 v2'));
+
+  const noticeChanged = await invoke('chat:turn', { ...payload, notice: '新的交接规则：一次只 @1 人。' });
+  assert.equal(noticeChanged.data.installed, true);
+  assert.ok(noticeChanged.data.prompt.includes('新的交接规则'));
+
+  currentUrl = 'https://muse.ai/chat/def';
+  const pageChanged = await invoke('chat:turn', payload);
+  assert.equal(pageChanged.data.installed, true);
+  assert.equal(state.accounts[0].skillSync.page, currentUrl);
+  assert.equal(prompts.length, 5);
+});
+
 test('account:create 在代理池配置非法时回滚，不留下半创建账号', async () => {
   const state = normalizeState({
     settings: {

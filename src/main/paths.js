@@ -16,8 +16,9 @@ function resolveRuntimePaths({ app, argv = process.argv }) {
   const stateFile = path.join(dataDir, 'state.json');
   const logDir = path.join(dataDir, 'logs');
   const partitionRoot = path.join(dataDir, 'Partitions');
+  const mediaDir = path.join(dataDir, 'media');
   fs.mkdirSync(logDir, { recursive: true });
-  return { dataDir, stateFile, logDir, partitionRoot };
+  return { dataDir, stateFile, logDir, partitionRoot, mediaDir };
 }
 
 module.exports = { resolveRuntimePaths };

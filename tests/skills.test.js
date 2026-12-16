@@ -76,10 +76,18 @@ test('自媒体技能包模板完整且可规范化', () => {
   for (const template of MEDIA_SKILL_TEMPLATES) {
     const skill = normalizeSkill(template);
     assert.equal(skill.group, '自媒体');
-    assert.ok(skill.content.length > 400);
+    assert.ok(skill.content.length > 300, `${skill.name} 内容过短`);
+    assert.ok(skill.content.length < 1200, `${skill.name} 内容过长，会拖慢安装与接力`);
     assert.ok(skill.content.includes('输出'));
+    assert.ok(skill.content.includes('交接'), `${skill.name} 缺少交接约定`);
+    assert.doesNotMatch(skill.content, /必须重生成|反复重生成|无限重生成/);
   }
+  const editing = MEDIA_SKILL_TEMPLATES.find((item) => item.name === '剪辑');
+  assert.match(editing.content, /咬字/);
+  assert.match(editing.content, /最多重生成一次/);
+  assert.match(editing.content, /Muse/);
 });
+
 
 test('仓库搜索地址编码关键词并拒绝空查询', () => {
   const url = buildRepoSearchUrl('短视频 脚本');

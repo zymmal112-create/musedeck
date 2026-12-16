@@ -79,6 +79,7 @@ async function main() {
   const account = { id: 'e2e-account', name: 'E2E 账号' };
   const progress = [];
   const wc = win.webContents;
+  const mediaDir = path.join(dataDir, 'media');
   const windows = {
     getWebContents: (id) => (id === account.id ? wc : null),
     isLive: (id) => id === account.id,
@@ -93,6 +94,7 @@ async function main() {
     ensureOpen: async () => {},
     onProgress: (payload) => progress.push(payload),
     logger: { info() {}, warn() {}, error() {} },
+    mediaDir,
   });
 
   const normal = await group.turn({
@@ -204,11 +206,33 @@ async function main() {
   );
   assert.equal(injectedUnclearCount, 1, '注入路径确认失败后不应再按 Enter');
 
+  // Scenario 5: a blob video in the reply must be read from the page and
+  // saved to disk so the dashboard can stream it after the page is gone.
+  await win.loadURL('https://muse.ai/chat?media=1');
+  await win.webContents.executeJavaScript(
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    true,
+  );
+  const mediaTurn = await group.turn({
+    id: account.id,
+    prompt: 'E2E 媒体消息',
+    timeoutMs: 30000,
+  });
+  assert.equal(mediaTurn.ok, true, `媒体回合失败：${JSON.stringify(mediaTurn)}`);
+  assert.equal(Array.isArray(mediaTurn.media) && mediaTurn.media.length, 1);
+  assert.match(mediaTurn.media[0].src, /^musedeck-media:\/\/media\/m-e2e-account-[A-Za-z0-9-]+\.mp4$/);
+  const savedName = mediaTurn.media[0].src.split('/').pop();
+  const savedPath = path.join(mediaDir, savedName);
+  assert.equal(fs.existsSync(savedPath), true, '视频应已转存到本地媒体目录');
+  assert.ok(fs.statSync(savedPath).size > 8, '保存的视频文件不应为空');
+  assert.equal(mediaTurn.media[0].poster.startsWith('data:image/'), true, '应保留视频封面');
+
   console.log('GROUP_E2E_OK', JSON.stringify({
     normal: { text: normal.text, userMessages: normalCounts.user },
     uncertain: { error: uncertain.error, userMessages: uncertainCounts.user },
     fallback: { text: fallbackTurn.text, userMessages: fallbackCounts.user },
     fallbackUncertain: { error: fallbackUncertain.error, userMessages: injectedUnclearCount },
+    media: { src: mediaTurn.media[0].src, bytes: fs.statSync(savedPath).size },
   }));
 }
 

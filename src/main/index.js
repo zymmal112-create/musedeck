@@ -3,7 +3,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, session, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, session, shell, safeStorage, protocol } = require('electron');
 const { resolveRuntimePaths } = require('./paths');
 const { Logger } = require('./lib/logger');
 const { JsonStore } = require('./lib/store');
@@ -17,6 +17,7 @@ const { createQuotaManager } = require('./quota');
 const { createGroupManager } = require('./group');
 const { isExhausted, chooseAutoCandidate } = require('./lib/quota');
 const { ChatHistoryStore } = require('./lib/chatHistory');
+const { MEDIA_SCHEME, registerMediaProtocol } = require('./lib/mediaProtocol');
 
 const isSmoke = process.argv.includes('--smoke-test');
 const startHidden = process.argv.includes('--hidden');
@@ -36,6 +37,17 @@ app.commandLine.appendSwitch('disable-quic');
 // windows running so every account can send and receive while hidden.
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.setAppUserModelId('com.musedeck.app');
+// Privileged local-media scheme must be registered before app ready so the
+// dashboard can stream saved chat videos with <video controls>.
+protocol.registerSchemesAsPrivileged([{
+  scheme: MEDIA_SCHEME,
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    stream: true,
+  },
+}]);
 
 // Keep sessions (Partitions) next to state.json in portable / custom data mode.
 if (isSmoke) {
@@ -108,6 +120,12 @@ async function start() {
     smoke: isSmoke,
   });
 
+  try {
+    registerMediaProtocol({ protocol, net, mediaDir: paths.mediaDir, logger });
+  } catch (err) {
+    logger.warn('注册本地媒体协议失败', { error: err.message });
+  }
+
   app.userAgentFallback = buildUserAgent();
 
   const defaults = { version: 1, settings: normalizeSettings({}), accounts: [], skills: [] };
@@ -161,6 +179,7 @@ async function start() {
     },
     onProgress: broadcastGroupProgress,
     logger,
+    mediaDir: paths.mediaDir,
   });
 
   updater = createUpdater({

@@ -34,6 +34,21 @@ test('更新账号保留 id 与创建时间', () => {
   assert.equal(updated.note, '改过');
 });
 
+test('技能安装指纹随账号保存，普通更新不会丢掉', () => {
+  const state = freshState();
+  const acc = createAccount(state, {
+    name: 'aa',
+    skillSync: { hash: 'abc123', skillId: 's1', name: '剪辑', page: 'https://muse.ai/chat', installedAt: '2026-12-16T00:00:00.000Z' },
+  });
+  assert.equal(acc.skillSync.hash, 'abc123');
+  assert.equal(acc.skillSync.page, 'https://muse.ai/chat');
+  const updated = updateAccount(state, acc.id, { name: 'aa2' });
+  assert.equal(updated.skillSync.hash, 'abc123');
+  const reloaded = normalizeState({ accounts: [updated] });
+  assert.equal(reloaded.accounts[0].skillSync.hash, 'abc123');
+  assert.equal(reloaded.accounts[0].skillSync.name, '剪辑');
+});
+
 test('删除账号', () => {
   const state = freshState();
   const acc = createAccount(state, { name: 'A' });

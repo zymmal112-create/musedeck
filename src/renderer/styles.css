@@ -2411,6 +2411,44 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
   object-fit: cover;
   background: #22222c;
 }
+.chat-media-video-card {
+  cursor: default;
+}
+.chat-media-card .chat-media-video {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  background: #0b0b10;
+}
+.chat-media-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
+}
+.chat-media-meta-line .chat-media-meta {
+  flex: 1;
+  min-width: 0;
+}
+.chat-media-open {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--border, #d8d8de);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary, #5d5d6a);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.chat-media-open:hover {
+  color: var(--text-primary, #1d1d26);
+  border-color: currentColor;
+}
+.chat-media-card-static {
+  cursor: default;
+}
 .chat-media-thumb-empty {
   display: flex;
   align-items: center;

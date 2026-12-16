@@ -143,6 +143,55 @@ test('采集脚本从助手节点提取视频/图片媒体信息', () => {
   assert.equal(result.media[0].src, 'https://cdn.example/generated.mp4');
 });
 
+test('采集脚本保留 Muse blob 视频地址和 poster，供回合结束后转存本地', () => {
+  const video = {
+    currentSrc: 'blob:https://muse.ai/6f1c2d',
+    src: '',
+    duration: 10,
+    videoWidth: 0,
+    videoHeight: 0,
+    readyState: 0,
+    poster: 'https://cdn.example/cover.jpg',
+    getBoundingClientRect: () => ({ width: 180, height: 320 }),
+  };
+  const assistantChild = {
+    className: '',
+    innerText: '视频生成中',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'video') return [video];
+      if (sel === 'img') return [];
+      if (sel.startsWith('a[')) return [];
+      if (sel.includes('sr-only')) return [];
+      return [];
+    },
+  };
+  const userChild = {
+    className: '',
+    innerText: 'You:',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: 'You:' }] : [];
+    },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"') ? { children: [userChild, assistantChild] } : null;
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.media.length, 1);
+  assert.equal(result.media[0].kind, 'video');
+  assert.equal(result.media[0].blob, 'blob:https://muse.ai/6f1c2d');
+  assert.equal(result.media[0].src, '');
+  assert.equal(result.media[0].poster, 'https://cdn.example/cover.jpg');
+});
+
 test('非 muse.ai 页面会被 URL 校验和发送脚本拒绝', () => {
   assert.equal(isMusePageUrl('https://muse.ai/chat'), true);
   assert.equal(isMusePageUrl('https://app.muse.ai/chat'), true);

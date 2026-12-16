@@ -1,7 +1,15 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { mediaUrlFor } = require('./lib/mediaProtocol');
+
 const MAX_MEMBERS = 12;
-const MAX_PROMPT = 4000;
+// Routine turns are compact (~1.5k chars); the larger ceiling only covers the
+// one-time skill install message + first task card.
+const MAX_PROMPT = 6000;
+const MAX_MEDIA_BYTES = 48 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 150 * 1000;
 const OPEN_TIMEOUT_MS = 30 * 1000;
 const COMPOSER_TIMEOUT_MS = 20 * 1000;
@@ -492,14 +500,29 @@ function buildCollectScript() {
     for (const root of rootList) {
       try {
         for (const video of Array.from(root.querySelectorAll('video'))) {
-          const src = video.currentSrc || video.src || '';
+          let rawSrc = video.currentSrc || video.src || '';
+          if (!rawSrc && typeof video.querySelector === 'function') {
+            try {
+              const source = video.querySelector('source[src]');
+              if (source) rawSrc = source.src || source.getAttribute('src') || '';
+            } catch {}
+          }
+          let posterAttr = '';
+          try {
+            const attr = video.poster || (typeof video.getAttribute === 'function' ? video.getAttribute('poster') : '') || '';
+            if (/^(https?:|data:image\\/)/i.test(attr)) posterAttr = attr;
+          } catch {}
+          const canvas = video.readyState >= 2 && video.videoWidth && video.videoHeight
+            ? canvasThumb(video, video.videoWidth, video.videoHeight)
+            : '';
           push({
             kind: 'video',
             duration: Number.isFinite(video.duration) ? Math.round(video.duration * 10) / 10 : 0,
             width: video.videoWidth || 0,
             height: video.videoHeight || 0,
-            src: /^https?:/i.test(src) ? src : '',
-            poster: video.readyState >= 2 ? canvasThumb(video, video.videoWidth, video.videoHeight) : '',
+            src: /^https?:/i.test(rawSrc) ? rawSrc : '',
+            blob: /^blob:/i.test(rawSrc) ? rawSrc : '',
+            poster: canvas || posterAttr,
           });
         }
       } catch {}
@@ -560,7 +583,7 @@ function buildCollectScript() {
   let lastText = messages.length ? messages[messages.length - 1] : '';
   if (logMessages.length) {
     const tail = assistantTail.filter((entry) => entry.seq > lastUserChildIndex);
-    mediaRoots = tail.slice(-3).map((entry) => entry.node);
+    mediaRoots = tail.slice(-6).map((entry) => entry.node);
     if (tail.length >= 2) {
       const joined = tail.map((entry) => entry.text).filter(Boolean).join('\\n');
       if (joined.length > 1200) {
@@ -570,7 +593,7 @@ function buildCollectScript() {
       }
     }
   } else {
-    mediaRoots = assistantTail.slice(-3).map((entry) => entry.node);
+    mediaRoots = assistantTail.slice(-6).map((entry) => entry.node);
   }
   if (!mediaRoots.length && lastAssistantNode) mediaRoots = [lastAssistantNode];
   let media = [];
@@ -614,7 +637,229 @@ async function waitForSendConfirmed(wc, prompt, timeoutMs = 1500) {
   return false;
 }
 
-function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logger }) {
+function buildBlobDownloadScript(blobUrl, filename) {
+  return `(() => {
+  try {
+    const a = document.createElement('a');
+    a.href = ${jsString(blobUrl)};
+    a.download = ${jsString(filename)};
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    (document.body || document.documentElement).appendChild(a);
+    a.click();
+    setTimeout(() => { try { a.remove(); } catch {} }, 600);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: String((err && err.message) || err) };
+  }
+})()`;
+}
+
+function buildBlobFetchScript(blobUrl, maxBytes = MAX_MEDIA_BYTES) {
+  return `(async () => {
+  try {
+    const res = await fetch(${jsString(blobUrl)});
+    if (!res.ok) return { ok: false, reason: 'http-' + res.status };
+    const declared = Number(res.headers.get('content-length') || 0);
+    const limit = ${Number(maxBytes) || 0};
+    if (limit > 0 && declared > limit) return { ok: false, reason: 'too-large' };
+    const buffer = await res.arrayBuffer();
+    if (limit > 0 && buffer.byteLength > limit) return { ok: false, reason: 'too-large' };
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return {
+      ok: true,
+      mime: res.headers.get('content-type') || '',
+      size: bytes.length,
+      base64: btoa(binary),
+    };
+  } catch (err) {
+    return { ok: false, reason: String((err && err.message) || err) };
+  }
+})()`;
+}
+
+function extForMime(mime, kind = 'video') {
+  const base = String(mime || '').split(';')[0].trim().toLowerCase();
+  if (base === 'video/mp4') return 'mp4';
+  if (base === 'video/webm') return 'webm';
+  if (base === 'video/quicktime') return 'mov';
+  if (base === 'image/jpeg') return 'jpg';
+  if (base === 'image/png') return 'png';
+  if (base === 'image/webp') return 'webp';
+  return kind === 'image' ? 'jpg' : 'mp4';
+}
+
+function hasDisplayableMedia(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.kind === 'file') return Boolean(item.src);
+  return Boolean(item.src || item.thumb || item.poster);
+}
+
+function stripBlobFields(media) {
+  return (Array.isArray(media) ? media : []).map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const copy = { ...item };
+    delete copy.blob;
+    return copy;
+  }).filter(hasDisplayableMedia);
+}
+
+async function saveBlobViaDownload(wc, blobUrl, mediaDir, filename, logger) {
+  let session = null;
+  try { session = wc && wc.session; } catch { session = null; }
+  if (!session || typeof session.on !== 'function' || typeof session.removeListener !== 'function') return '';
+  const targetPath = path.join(mediaDir, filename);
+  let settled = false;
+  let timer = null;
+  let downloadItem = null;
+  let cleanup = () => {};
+  let resolveDone;
+  const done = new Promise((resolve) => { resolveDone = resolve; });
+  const finish = (value) => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearTimeout(timer);
+    cleanup();
+    resolveDone(value);
+  };
+  const onWillDownload = (_event, item) => {
+    if (downloadItem) return;
+    let url = '';
+    let suggested = '';
+    try { url = String(item.getURL ? item.getURL() : ''); } catch { /* ignore */ }
+    try { suggested = String(item.getFilename ? item.getFilename() : ''); } catch { /* ignore */ }
+    if (url && blobUrl && url !== blobUrl) return;
+    if (!url && suggested && suggested !== filename) return;
+    downloadItem = item;
+    try { item.setSavePath(targetPath); } catch { /* fallthrough to done */ }
+    item.once('done', (_e, state) => {
+      if (state === 'completed' && fs.existsSync(targetPath)) {
+        finish(mediaUrlFor(filename));
+      } else {
+        try { fs.rmSync(targetPath, { force: true }); } catch { /* ignore */ }
+        finish('');
+      }
+    });
+  };
+  cleanup = () => {
+    try { session.removeListener('will-download', onWillDownload); } catch { /* ignore */ }
+  };
+  timer = setTimeout(() => finish(''), 8000);
+  timer.unref?.();
+  session.on('will-download', onWillDownload);
+  let clicked = null;
+  try {
+    clicked = await execWithTimeout(wc, buildBlobDownloadScript(blobUrl, filename), 5000);
+  } catch {
+    clicked = null;
+  }
+  if (!clicked || !clicked.ok) {
+    finish('');
+    return '';
+  }
+  const saved = await done;
+  if (!saved && logger && logger.warn) {
+    logger.warn('Muse 视频下载转存失败，保留封面', { filename });
+  }
+  return saved;
+}
+
+async function saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, kind, logger) {
+  let fetched = null;
+  try {
+    fetched = await execWithTimeout(wc, buildBlobFetchScript(blobUrl, MAX_MEDIA_BYTES), 20000);
+  } catch {
+    fetched = null;
+  }
+  if (!fetched || !fetched.ok || typeof fetched.base64 !== 'string' || !fetched.base64) return '';
+  let buffer;
+  try {
+    buffer = Buffer.from(fetched.base64, 'base64');
+  } catch {
+    return '';
+  }
+  if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) return '';
+  const filename = `${baseName}.${extForMime(fetched.mime, kind)}`;
+  try {
+    fs.writeFileSync(path.join(mediaDir, filename), buffer);
+  } catch (err) {
+    if (logger && logger.warn) logger.warn('Muse 视频写入失败', { error: err && err.message });
+    return '';
+  }
+  return mediaUrlFor(filename);
+}
+
+async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logger }) {
+  const list = Array.isArray(media) ? media : [];
+  if (!list.length) return media;
+  if (!mediaDir) return stripBlobFields(list);
+  let dirReady = false;
+  const clean = [];
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index];
+    if (!item || typeof item !== 'object') continue;
+    const copy = { ...item };
+    delete copy.blob;
+    const blobUrl = typeof item.blob === 'string' && /^blob:/i.test(item.blob) ? item.blob : '';
+    if (blobUrl && (item.kind === 'video' || item.kind === 'image')) {
+      if (!dirReady) {
+        try {
+          fs.mkdirSync(mediaDir, { recursive: true });
+          dirReady = true;
+        } catch (err) {
+          if (logger && logger.warn) logger.warn('创建媒体目录失败', { error: err && err.message });
+        }
+      }
+      if (dirReady && wc && !wc.isDestroyed()) {
+        const stamp = Date.now().toString(36);
+        const safeAccount = String(accountId || 'acct').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'acct';
+        const baseName = `m-${safeAccount}-${stamp}-${index}-${randomUUID().slice(0, 6)}`;
+        // Page-side fetch is the safest path: it cannot navigate the Muse tab.
+        // The download-manager path stays as a fallback for oversized captures.
+        let savedUrl = await saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, item.kind, logger);
+        if (!savedUrl) {
+          savedUrl = await saveBlobViaDownload(wc, blobUrl, mediaDir, `${baseName}.mp4`, logger);
+        }
+        if (savedUrl) {
+          copy.src = savedUrl;
+        } else if (logger && logger.warn) {
+          logger.warn('未能保存 Muse 媒体文件，保留封面', { kind: item.kind, index });
+        }
+      }
+    }
+    clean.push(copy);
+  }
+  return clean.filter(hasDisplayableMedia);
+}
+
+function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logger, mediaDir = '' }) {
+  async function finalizeMedia(id, media) {
+    if (!Array.isArray(media) || !media.length) return media;
+    if (!mediaDir) return stripBlobFields(media);
+    let wc = null;
+    try { wc = windows.getWebContents(id); } catch { wc = null; }
+    try {
+      const saved = await persistMediaItems({
+        wc,
+        mediaDir,
+        accountId: id,
+        media,
+        logger,
+      });
+      const localCount = saved.filter((item) => item && /^musedeck-media:/i.test(item.src || '')).length;
+      if (localCount) progress({ phase: 'media', id, count: localCount });
+      return saved;
+    } catch (err) {
+      if (logger && logger.warn) logger.warn('媒体转存异常', { id, error: err && err.message });
+      return stripBlobFields(media);
+    }
+  }
+
   function progress(payload) {
     try {
       if (onProgress) onProgress(payload);
@@ -820,7 +1065,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     return { ok: true, clicked: Boolean(injected.clicked), via: 'script' };
   }
 
-  async function runMember(account, prompt, timeoutMs) {
+  async function runMember(account, prompt, timeoutMs, { onSent } = {}) {
     const id = account.id;
     const wc = windows.getWebContents(id);
     if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号窗口已关闭' };
@@ -876,6 +1121,13 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
 
     progress({ phase: 'sent', id, name: account.name });
+    if (typeof onSent === 'function') {
+      try {
+        await onSent();
+      } catch (err) {
+        if (logger && logger.warn) logger.warn('发送后回调执行失败', { id, error: err && err.message });
+      }
+    }
     const started = Date.now();
     let lastText = '';
     let lastChange = Date.now();
@@ -927,12 +1179,14 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
 
     if (lastText) {
-      return { id, name: account.name, ok: true, text: lastText, count, media: lastMedia };
+      const media = lastMedia.length ? await finalizeMedia(id, lastMedia) : lastMedia;
+      return { id, name: account.name, ok: true, text: lastText, count, media };
     }
     const fallback = (listText || '').trim();
     const baselineText = (baseline.listText || '').trim();
     const requiredGrowth = Math.min(40, prompt.trim().length) + 8;
     if (fallback && fallback.length > baselineText.length + requiredGrowth) {
+      const media = lastMedia.length ? await finalizeMedia(id, lastMedia) : lastMedia;
       return {
         id,
         name: account.name,
@@ -940,7 +1194,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         text: fallback,
         count,
         estimated: true,
-        media: lastMedia,
+        media,
       };
     }
     return {
@@ -951,7 +1205,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     };
   }
 
-  async function turn({ id, prompt, timeoutMs } = {}) {
+  async function turn({ id, prompt, timeoutMs, onSent } = {}) {
     return enqueueAccountTask(id, async () => {
       const marked = typeof windows.beginAutomation === 'function' && typeof windows.endAutomation === 'function';
       if (marked) windows.beginAutomation(id);
@@ -964,7 +1218,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         const cleanPrompt = clampPrompt(prompt);
         if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
         const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-        return await runMember(account, cleanPrompt, wait);
+        return await runMember(account, cleanPrompt, wait, { onSent });
       } finally {
         if (renderToken && typeof windows.restoreAfterAutomation === 'function') {
           try { windows.restoreAfterAutomation(renderToken); } catch { /* ignore */ }
@@ -985,6 +1239,10 @@ module.exports = {
   buildComposerValueScript,
   buildSendButtonRectScript,
   buildCollectScript,
+  buildBlobDownloadScript,
+  buildBlobFetchScript,
+  extForMime,
+  persistMediaItems,
   planTyping,
   clampPrompt,
   isMusePageUrl,

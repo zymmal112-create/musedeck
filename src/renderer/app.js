@@ -2235,8 +2235,14 @@ function fmtMediaDuration(seconds) {
 
 function mediaCardNodes(media) {
   if (!Array.isArray(media) || !media.length) return [];
-  const openable = (url) => {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+  const isLocalMedia = (url) => typeof url === 'string' && /^musedeck-media:\/\//i.test(url);
+  const openTarget = (url) => {
+    if (typeof url !== 'string' || !url) return;
+    if (isLocalMedia(url)) {
+      api.openMedia(url).catch((err) => toast('error', (err && err.message) || '无法打开视频'));
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) return;
     try { window.open(url, '_blank'); } catch { /* ignore */ }
   };
   return media.map((item) => {
@@ -2245,26 +2251,52 @@ function mediaCardNodes(media) {
       const card = el('button', { class: 'chat-media-file', type: 'button', title: item.src || '' },
         el('span', { class: 'chat-media-file-name' }, item.name || '视频文件'),
         el('span', { class: 'chat-media-file-kind' }, '文件'));
-      if (item.src) card.addEventListener('click', () => openable(item.src));
+      if (item.src) card.addEventListener('click', () => openTarget(item.src));
       return card;
     }
     if (item.kind !== 'video' && item.kind !== 'image') return null;
-    const poster = item.poster || item.thumb || (item.kind === 'image' ? item.src : '') || '';
     const isVideo = item.kind === 'video';
+    const poster = item.poster || item.thumb || (item.kind === 'image' ? item.src : '') || '';
     const dims = isVideo && item.width && item.height ? `${item.width}×${item.height}` : '';
     const meta = [isVideo ? '视频' : '图片', dims, item.duration ? fmtMediaDuration(item.duration) : ''].filter(Boolean).join(' · ');
+    const playable = isVideo && typeof item.src === 'string' && /^(musedeck-media:\/\/|https?:\/\/)/i.test(item.src);
+    if (playable) {
+      const videoNode = el('video', {
+        class: 'chat-media-video',
+        controls: true,
+        preload: 'metadata',
+        playsinline: true,
+        ...(poster ? { poster } : {}),
+        src: item.src,
+      });
+      const openBtn = el('button', { class: 'chat-media-open', type: 'button', title: item.src }, '用系统播放器打开');
+      openBtn.addEventListener('click', () => openTarget(item.src));
+      return el('div', { class: 'chat-media-card chat-media-video-card' },
+        videoNode,
+        el('div', { class: 'chat-media-meta-line' },
+          el('span', { class: 'chat-media-meta' }, meta),
+          openBtn));
+    }
     const thumbNode = poster
       ? el('img', { src: poster, alt: isVideo ? '视频封面' : '图片', class: 'chat-media-thumb' })
       : el('div', { class: 'chat-media-thumb chat-media-thumb-empty' }, isVideo ? '视频' : '图片');
+    if (isVideo) {
+      // Legacy record without a saved video source: keep the cover visible
+      // and tell the user why it cannot play inline.
+      return el('div', { class: 'chat-media-card chat-media-card-static', title: meta },
+        thumbNode,
+        el('span', { class: 'chat-media-meta' }, `${meta || '视频'} · 仅封面（旧记录未保存视频源）`),
+        item.duration ? el('span', { class: 'chat-media-dur' }, fmtMediaDuration(item.duration)) : null);
+    }
     const card = el('button', {
       class: 'chat-media-card',
       type: 'button',
       title: item.src ? '打开查看' : meta,
     }, thumbNode,
-      el('span', { class: 'chat-media-meta' }, meta || (isVideo ? '视频' : '图片')),
+      el('span', { class: 'chat-media-meta' }, meta || '图片'),
       item.duration ? el('span', { class: 'chat-media-dur' }, fmtMediaDuration(item.duration)) : null);
-    const target = item.src || (item.kind === 'image' ? poster : '');
-    if (target) card.addEventListener('click', () => openable(target));
+    const target = item.src || poster;
+    if (target) card.addEventListener('click', () => openTarget(target));
     return card;
   }).filter(Boolean);
 }
@@ -2467,7 +2499,7 @@ async function saveDiscussionMinutes() {
   const skillName = `纪要·${group.name}·${dateStr}`.slice(0, 40);
   try {
     const skill = await api.createSkill({ name: skillName, group: '纪要', content });
-    const notice = `【${dateStr}纪要】${state.chat.topic || group.name}已讨论，结论见技能库「${skill.name}」，请审核后执行。`.slice(0, 500);
+    const notice = `【${dateStr}纪要】${state.chat.topic || group.name}已讨论，结论见技能库「${skill.name}」，请审核后执行。`.slice(0, 1500);
     await api.updateChatGroup({ id: group.id, notice });
     await refresh();
     if (els.infoNoticeRow) els.infoNoticeRow.hidden = false;

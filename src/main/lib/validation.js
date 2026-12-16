@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { normalizeQuota } = require('./quota');
 const { normalizeSkills } = require('./skills');
 const { sanitizeTimezone, sanitizeLocale } = require('./fingerprint');
+const { MAX_NOTICE } = require('./chatroom');
 
 const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -111,9 +112,23 @@ function normalizeCoordinate(value, min, max) {
   return Number.isFinite(number) && number >= min && number <= max ? number : null;
 }
 
+function normalizeSkillSync(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const hash = text(value.hash, 80);
+  if (!hash) return null;
+  return {
+    hash,
+    skillId: text(value.skillId, 64),
+    name: text(value.name, 40),
+    page: text(value.page, 300),
+    installedAt: text(value.installedAt, 40),
+  };
+}
+
 function normalizeAccount(input, { now = new Date().toISOString(), fallbackName = '未命名账号' } = {}) {
   const raw = input && typeof input === 'object' ? input : {};
   const name = text(raw.name, 40) || fallbackName;
+  const skillSync = normalizeSkillSync(raw.skillSync);
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
     name,
@@ -124,6 +139,7 @@ function normalizeAccount(input, { now = new Date().toISOString(), fallbackName 
     proxy: normalizeProxy(raw.proxy),
     quota: normalizeQuota(raw.quota),
     skillId: typeof raw.skillId === 'string' ? text(raw.skillId, 64) : '',
+    ...(skillSync ? { skillSync } : {}),
     timezone: sanitizeTimezone(raw.timezone),
     locale: sanitizeLocale(raw.locale),
     geoLat: normalizeCoordinate(raw.geoLat, -90, 90),
@@ -276,7 +292,7 @@ function normalizeState(raw) {
       id: typeof item.id === 'string' && item.id && !groupIds.has(item.id) ? item.id.slice(0, 64) : randomUUID(),
       name: text(item.name, 40) || '群聊',
       memberIds,
-      notice: text(item.notice, 500),
+      notice: text(item.notice, MAX_NOTICE),
       createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt.slice(0, 40) : new Date().toISOString(),
     };
     groupIds.add(group.id);

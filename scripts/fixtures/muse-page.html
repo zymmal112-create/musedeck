@@ -41,6 +41,7 @@
     (() => {
       const params = new URLSearchParams(location.search);
       const unclear = params.get('mode') === 'unclear';
+      const withMedia = params.get('media') === '1';
       const thread = document.getElementById('thread');
       const input = document.getElementById('composer-input');
       const sendButton = document.getElementById('send-button');
@@ -59,6 +60,19 @@
         wrapper.appendChild(body);
         thread.appendChild(wrapper);
         thread.scrollTop = thread.scrollHeight;
+        return wrapper;
+      };
+
+      const addGeneratedVideo = () => {
+        const wrapper = addMessage('assistant', '成片已生成 0:10');
+        const blob = new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])], { type: 'video/mp4' });
+        const video = document.createElement('video');
+        video.src = URL.createObjectURL(blob);
+        video.setAttribute('poster', 'data:image/gif;base64,R0lGODlhAQABAAAAACw=');
+        video.setAttribute('width', '180');
+        video.setAttribute('height', '320');
+        wrapper.appendChild(video);
+        thread.scrollTop = thread.scrollHeight;
       };
 
       const send = () => {
@@ -70,6 +84,7 @@
         input.dispatchEvent(new Event('input', { bubbles: true }));
         setTimeout(() => {
           addMessage('assistant', `E2E 回复：已收到「${text}」`, '');
+          if (withMedia) addGeneratedVideo();
         }, 900);
       };
 
