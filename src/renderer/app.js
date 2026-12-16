@@ -1999,9 +1999,11 @@ const PIPELINE_NEXT = {
 const pipelinePolicy = globalThis.MuseDeckPipelinePolicy || { shouldStopAfter: () => false, missingSections: () => [] };
 const SECTION_HINTS = Object.freeze({
   '爆款拆解': '结构判定只能五选一：G1奇观揭露 / G2日常BUG / G3身份反转 / G4情绪对撞 / G5产品解构，不能自创名称。',
-  '脚本创作': '必须另起三行：逐镜提示词、首帧提示词、负面约束。',
+  '脚本创作': '必须另起三行：逐镜提示词、首帧提示词、负面约束；并补“镜头卡”（逐镜写景别/机位/运镜起幅→落幅/构图/连续性锚点）与“连续性八查”。',
   '文案润色': '必须另起“字幕排版”，写明每行字数、行数、避开底部20%安全区。',
   '标题钩子': '必须另起“三处同一承诺”，逐项核对标题/封面字/第一句。',
+  '剪辑': '被@只出《制作方案》：逐镜写画面/景别机位/运镜起落幅、首帧要求、风险清单、验收标准，不生成、不交ff。',
+  '发布运营': '先写成片关结论：八项验收全过才写发布包；未过或没有成片写“待成片/判废”，不出发布包。',
 });
 
 function pipelineNextMember(account, members) {

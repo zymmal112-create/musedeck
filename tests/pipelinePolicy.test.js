@@ -22,8 +22,12 @@ test('恢复出片后 kk 交 aa，aa 出片后才交 ff', () => {
 });
 
 test('前期固定输出缺段会被拦下补完', () => {
-  assert.deepEqual(missingSections('脚本创作', '逐镜提示词：雨夜站台；首帧提示词：雨夜站台'), ['负面约束']);
-  assert.deepEqual(missingSections('脚本创作', '逐镜提示词：雨夜站台；首帧提示词：雨夜站台；负面约束：无畸形'), []);
+  const ddBase = '逐镜提示词：雨夜站台；首帧提示词：雨夜站台；负面约束：无畸形';
+  assert.deepEqual(missingSections('脚本创作', ddBase), ['镜头卡', '运镜起落幅', '连续性八查']);
+  assert.deepEqual(
+    missingSections('脚本创作', `${ddBase}；镜头卡：镜号｜时间｜景别｜机位｜运镜（起幅→落幅）｜连续性锚点；连续性八查：逐项勾选`),
+    [],
+  );
   assert.deepEqual(missingSections('爆款拆解', '结构判定：G2日常BUG'), []);
   assert.deepEqual(missingSections('爆款拆解', '结构判定：G1-G5'), ['G编号+名称结构判定']);
   assert.deepEqual(missingSections('爆款拆解', 'G1冷暗定锚→G2掀盖爆发→G3蒸汽涌出'), ['G编号+名称结构判定']);
@@ -34,6 +38,21 @@ test('前期固定输出缺段会被拦下补完', () => {
   assert.deepEqual(missingSections('标题钩子', 'Top1：蒸汽先笑了；封面大字：街没醒；三处同一承诺：一致'), []);
   assert.deepEqual(missingSections('选题侦察', ''), []);
   assert.deepEqual(missingSections('剪辑', ''), []);
+});
+
+test('aa 制作方案缺镜头、首帧、风险或验收会被拦下', () => {
+  assert.deepEqual(missingSections('剪辑', '普通成片交付：自检八项全过'), []);
+  assert.deepEqual(missingSections('剪辑', '《制作方案》只有一句'), ['方案逐镜', '首帧要求', '风险清单', '验收标准']);
+  assert.deepEqual(
+    missingSections('剪辑', '《制作方案》镜头1：水洼涟漪；首帧要求：水洼+涟漪；风险：涟漪过密；验收标准：反差可读'),
+    [],
+  );
+});
+
+test('ff 没有成片关结论不得写发布包', () => {
+  assert.deepEqual(missingSections('发布运营', '抖音发布包：标题、封面、话题'), ['成片关结论']);
+  assert.deepEqual(missingSections('发布运营', '成片关：判废，不发布'), []);
+  assert.deepEqual(missingSections('发布运营', '成片关：通过（八项全过）；抖音发布包：标题、封面、话题'), []);
 });
 
 test('渲染层通过策略对象调用固定输出检查', () => {

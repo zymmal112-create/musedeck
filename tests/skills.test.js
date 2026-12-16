@@ -156,6 +156,22 @@ test('技能内置爆款结构与提示词方法库，防止退回简版', () =>
   assert.match(byName.get('复盘迭代'), /G1-G5/);
 });
 
+test('八个工位都配了镜头、运镜与审片关', () => {
+  const byName = new Map(MEDIA_SKILL_TEMPLATES.map((item) => [item.name, item.content]));
+  assert.match(byName.get('选题侦察'), /镜头可拍性/);
+  assert.match(byName.get('爆款拆解'), /运镜铁律/);
+  assert.match(byName.get('脚本创作'), /镜头卡/);
+  assert.match(byName.get('脚本创作'), /连续性八查/);
+  assert.match(byName.get('文案润色'), /字幕与口型/);
+  assert.match(byName.get('标题钩子'), /封面构图/);
+  assert.match(byName.get('剪辑'), /首帧关/);
+  assert.match(byName.get('剪辑'), /单镜关/);
+  assert.match(byName.get('剪辑'), /成片关/);
+  assert.match(byName.get('发布运营'), /成片关/);
+  assert.match(byName.get('发布运营'), /待成片/);
+  assert.match(byName.get('复盘迭代'), /镜头层归因/);
+});
+
 test('自媒体技能包是写死下一棒的视频全流程，带类型路由与防空转', () => {
   const byName = new Map(MEDIA_SKILL_TEMPLATES.map((item) => [item.name, item.content]));
   const nextBySkill = {
