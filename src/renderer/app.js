@@ -2345,7 +2345,12 @@ async function chatTurnResult(runId, account, options) {
   setChatStatus(`「${account.name}」正在回复…`);
   const messages = state.chat.messages
     .filter((message) => message.role === 'user' || message.role === 'member')
-    .map((message) => ({ role: message.role, name: message.name, text: message.text }));
+    .map((message) => ({
+      role: message.role,
+      name: message.name,
+      text: message.text,
+      ...(Array.isArray(message.media) && message.media.length ? { media: message.media } : {}),
+    }));
   if (options.mode === 'chat' && options.userMessage) {
     const last = messages[messages.length - 1];
     if (last && last.role === 'user' && last.text === options.userMessage) messages.pop();

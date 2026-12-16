@@ -145,7 +145,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 140 个单元测试
+npm test          # 141 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -156,6 +156,11 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.18
+
+- 回复采集改为多气泡合并：Muse 生成媒体时常把成片、自检报告、交接句拆成多个气泡，群聊现在能完整收到报告正文与全部媒体附件，后续成员的上下文也会标注该条附有视频/图片。
+- `npm test` 共 141 项。
 
 ### 2.3.17
 

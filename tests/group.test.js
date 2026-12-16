@@ -196,6 +196,63 @@ test('只有结构化选择器时，助手消息仍须位于用户消息之后�
   assert.equal(collectStructured({ assistantOrder: 2, userOrder: null }).afterUser, false);
 });
 
+test('多气泡回复时采集合并报告气泡文本并从早气泡提取视频媒体', () => {
+  const bigImg = {
+    src: 'blob:https://muse.ai/poster',
+    naturalWidth: 720,
+    naturalHeight: 1280,
+    getBoundingClientRect: () => ({ width: 180, height: 320 }),
+  };
+  const reportChild = {
+    className: '',
+    innerText: '成片已生成并自检通过，时长分辨率合格，配音与锁定台词逐字一致。Video duration: 0:10',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'img') return [bigImg];
+      return [];
+    },
+  };
+  const handoffChild = {
+    className: '',
+    innerText: '@ff 请按定稿发布，交接物为以上成片。',
+    querySelectorAll() { return []; },
+  };
+  const userChild = {
+    className: '',
+    innerText: 'You:',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: 'You:' }] : [];
+    },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"')
+        ? { children: [userChild, reportChild, handoffChild] }
+        : null;
+    },
+    createElement() {
+      return {
+        width: 0, height: 0,
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => 'data:image/jpeg;base64,THUMB',
+      };
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.ok(result.last.includes('自检通过'), '报告气泡应合并进 last');
+  assert.ok(result.last.includes('@ff 请按定稿发布'), '交接气泡应保留在 last 末尾');
+  assert.equal(result.media.length, 1);
+  assert.equal(result.media[0].kind, 'video');
+  assert.equal(result.media[0].duration, 10);
+  assert.equal(result.media[0].poster, 'data:image/jpeg;base64,THUMB');
+});
+
 test('发送确认只在输入框清空或内容变化时返回真', async () => {
   const cleared = {
     isDestroyed: () => false,
