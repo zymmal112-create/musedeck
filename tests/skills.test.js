@@ -93,6 +93,24 @@ test('自媒体技能包模板完整且可规范化', () => {
   assert.doesNotMatch(editing.content, /最多重生成一次/);
 });
 
+test('技能内置爆款结构与提示词方法库，防止退回简版', () => {
+  const byName = new Map(MEDIA_SKILL_TEMPLATES.map((item) => [item.name, item.content]));
+  assert.match(byName.get('选题侦察'), /10秒可拍性/);
+  assert.match(byName.get('爆款拆解'), /G1奇观揭露/);
+  assert.match(byName.get('爆款拆解'), /G5产品解构/);
+  assert.match(byName.get('爆款拆解'), /提示词骨架/);
+  assert.match(byName.get('脚本创作'), /每镜提示词七要素/);
+  assert.match(byName.get('脚本创作'), /首帧铁律/);
+  assert.match(byName.get('脚本创作'), /负面约束/);
+  assert.match(byName.get('文案润色'), /底部20%安全区/);
+  assert.match(byName.get('标题钩子'), /三处同一承诺/);
+  assert.match(byName.get('剪辑'), /八项硬验收/);
+  assert.match(byName.get('剪辑'), /图生视频只写运动/);
+  assert.match(byName.get('剪辑'), /负面词固定/);
+  assert.match(byName.get('发布运营'), /720×1280起/);
+  assert.match(byName.get('复盘迭代'), /G1-G5/);
+});
+
 test('自媒体技能包是写死下一棒的视频全流程，带类型路由与防空转', () => {
   const byName = new Map(MEDIA_SKILL_TEMPLATES.map((item) => [item.name, item.content]));
   const nextBySkill = {

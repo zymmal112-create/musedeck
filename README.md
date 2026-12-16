@@ -37,7 +37,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.23-x64.exe`（安装版）或 `MuseDeck-2.3.23-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.24-x64.exe`（安装版）或 `MuseDeck-2.3.24-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -158,6 +158,13 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.24
+
+- 新增《短视频高质量方法库》`docs/short-video-playbook.md`：把 Sora 2 官方提示词指南、Veo 最佳实践、TikTok 创意规范、Seedance 开源技能与 X/公众号高保真样本，压成可执行的首帧、节拍、提示词、声音、字幕、负面清单和八项验收表。
+- 8 个技能卡同步补入方法：ss 增加 G1-G5 五种爆款结构与提示词骨架；dd 增加每镜七要素、首帧铁律、连贯性与负面约束；jj 增加口播/字幕安全区；kk 增加标题/封面/第一句“三处同一承诺”；aa 增加逐镜生成模板、固定负面词与八项硬验收；ff 增加竖屏规格；gg 增加按结构归因；hh 增加 10 秒可拍性筛选。
+- 暂停闸门不变：aa 仍禁止无确认生成，kk 之后仍不自动排 aa/ff/gg；本次只升级方法与验收，没有恢复出片。
+- `npm test` 共 167 项。
 
 ### 2.3.23
 
