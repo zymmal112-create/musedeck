@@ -22,9 +22,16 @@ function formatTranscript(messages, maxChars = MAX_TRANSCRIPT) {
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!message || message.role === 'system') continue;
     const text = clamp(message.text, MAX_MESSAGE_TEXT).replace(/\s+/g, ' ').trim();
-    if (!text) continue;
+    const mediaNote = Array.isArray(message.media) && message.media.length
+      ? `（媒体：${message.media.map((item) => {
+        if (item && item.kind === 'video') return `视频${item.duration ? `${Math.round(item.duration)}秒` : ''}`;
+        if (item && item.kind === 'image') return '图片';
+        return '文件';
+      }).join('、')}）`
+      : '';
+    if (!text && !mediaNote) continue;
     const name = message.role === 'user' ? '我' : clamp(message.name, 40) || '成员';
-    lines.push(`【${name}】${text}`);
+    lines.push(`【${name}】${text}${mediaNote}`);
   }
   let out = lines.join('\n');
   if (out.length > maxChars) {
@@ -51,8 +58,9 @@ function turnHeaderInstruction({ safeMode, topic, name, skillName, single, round
         ? `你正在和用户一对一聊天。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`
         : `你正在参加一个多账号群聊。\n你的身份：${name}${skillName ? `（技能：${skillName}）` : ''}`;
   // The group announcement is shared context for every member, not just a
-  // dashboard label. It carries handoff order and acceptance rules.
-  const noticeText = !single ? clamp(notice, 500) : '';
+  // dashboard label. It carries handoff order, member capabilities and
+  // acceptance rules, so it needs more than a one-line budget.
+  const noticeText = !single ? clamp(notice, 1500) : '';
   const withNotice = noticeText ? `${header}\n群公告：${noticeText}` : header;
   const instruction = safeMode === 'collab'
     ? '请阅读前面成员已完成的内容，认真衔接并推进任务：不要重复已有部分，缺口处补上自己的判断，按你的技能职责完成本次内容，控制在 400 字以内。'
@@ -126,6 +134,48 @@ function buildTurnPrompt({
 
 const HISTORY_ROLES = new Set(['user', 'member', 'system', 'error']);
 
+// Media attached to a reply (generated video/image/file artifacts). Only
+// bounded http(s) references and small data posters/thumbnails persist;
+// blob URLs die with the page, so the collector already converts those to
+// thumbnails before they reach history.
+function sanitizeMedia(value) {
+  if (!Array.isArray(value)) return undefined;
+  const cleanUrl = (v, maxDataChars) => {
+    const s = typeof v === 'string' ? v : '';
+    if (/^https?:\/\//i.test(s)) return s.slice(0, 2048);
+    if (maxDataChars > 0 && /^data:image\/(jpeg|png|webp);base64,/i.test(s) && s.length <= maxDataChars) return s;
+    return '';
+  };
+  const boundedInt = (v, max) => Math.min(max, Math.max(0, Math.floor(Number(v) || 0)));
+  const out = [];
+  for (const item of value.slice(0, 4)) {
+    if (!item || typeof item !== 'object') continue;
+    const kind = item.kind === 'video' || item.kind === 'image' || item.kind === 'file' ? item.kind : null;
+    if (!kind) continue;
+    const entry = { kind };
+    const src = cleanUrl(item.src, 0);
+    if (src) entry.src = src;
+    const thumb = cleanUrl(item.thumb, 90000);
+    if (thumb) entry.thumb = thumb;
+    const poster = cleanUrl(item.poster, 90000);
+    if (poster) entry.poster = poster;
+    if (kind === 'video') {
+      entry.duration = Math.min(86400, Math.max(0, Number(item.duration) || 0));
+      entry.width = boundedInt(item.width, 8192);
+      entry.height = boundedInt(item.height, 8192);
+    } else if (kind === 'image' && Number.isFinite(Number(item.duration))) {
+      entry.duration = Math.min(86400, Math.max(0, Number(item.duration) || 0));
+    }
+    if (kind === 'file') {
+      entry.name = clamp(item.name, 120) || '视频文件';
+      if (!entry.src) continue;
+    }
+    if (kind !== 'file' && !entry.src && !entry.thumb && !entry.poster) continue;
+    out.push(entry);
+  }
+  return out.length ? out : undefined;
+}
+
 function normalizeChatHistory(input) {
   const out = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
@@ -136,13 +186,15 @@ function normalizeChatHistory(input) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       if (!HISTORY_ROLES.has(item.role)) continue;
       const text = clamp(item.text, 4000);
-      if (!text) continue;
+      const media = sanitizeMedia(item.media);
+      if (!text && !media) continue;
       cleaned.push({
         role: item.role,
         ...(typeof item.id === 'string' && item.id ? { id: item.id.slice(0, 64) } : {}),
         ...(item.name ? { name: clamp(item.name, 40) } : {}),
         ...(item.roleLabel ? { roleLabel: clamp(item.roleLabel, 40) } : {}),
         ...(item.estimated ? { estimated: true } : {}),
+        ...(media ? { media } : {}),
         ...(Number.isFinite(item.ts) ? { ts: item.ts } : {}),
         text,
       });
@@ -173,4 +225,5 @@ module.exports = {
   buildSystemText,
   estimateTurns,
   normalizeChatHistory,
+  sanitizeMedia,
 };

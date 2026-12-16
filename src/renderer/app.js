@@ -2228,6 +2228,47 @@ function renderChatRoom() {
   updateChatComposerHint();
 }
 
+function fmtMediaDuration(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function mediaCardNodes(media) {
+  if (!Array.isArray(media) || !media.length) return [];
+  const openable = (url) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+    try { window.open(url, '_blank'); } catch { /* ignore */ }
+  };
+  return media.map((item) => {
+    if (!item || typeof item !== 'object') return null;
+    if (item.kind === 'file') {
+      const card = el('button', { class: 'chat-media-file', type: 'button', title: item.src || '' },
+        el('span', { class: 'chat-media-file-name' }, item.name || '视频文件'),
+        el('span', { class: 'chat-media-file-kind' }, '文件'));
+      if (item.src) card.addEventListener('click', () => openable(item.src));
+      return card;
+    }
+    if (item.kind !== 'video' && item.kind !== 'image') return null;
+    const poster = item.poster || item.thumb || (item.kind === 'image' ? item.src : '') || '';
+    const isVideo = item.kind === 'video';
+    const dims = isVideo && item.width && item.height ? `${item.width}×${item.height}` : '';
+    const meta = [isVideo ? '视频' : '图片', dims, item.duration ? fmtMediaDuration(item.duration) : ''].filter(Boolean).join(' · ');
+    const thumbNode = poster
+      ? el('img', { src: poster, alt: isVideo ? '视频封面' : '图片', class: 'chat-media-thumb' })
+      : el('div', { class: 'chat-media-thumb chat-media-thumb-empty' }, isVideo ? '视频' : '图片');
+    const card = el('button', {
+      class: 'chat-media-card',
+      type: 'button',
+      title: item.src ? '打开查看' : meta,
+    }, thumbNode,
+      el('span', { class: 'chat-media-meta' }, meta || (isVideo ? '视频' : '图片')),
+      item.duration ? el('span', { class: 'chat-media-dur' }, fmtMediaDuration(item.duration)) : null);
+    const target = item.src || (item.kind === 'image' ? poster : '');
+    if (target) card.addEventListener('click', () => openable(target));
+    return card;
+  }).filter(Boolean);
+}
+
 function renderChatMessages() {
   const messages = state.chat.messages;
   if (!messages.length) {
@@ -2290,7 +2331,9 @@ function renderChatMessages() {
         message.roleLabel ? el('span', { class: 'chat-role-badge' }, message.roleLabel) : null,
         message.estimated ? el('span', {}, '估算') : null,
       ),
-      el('div', { class: 'chat-bubble' }, message.text),
+      el('div', { class: 'chat-bubble' },
+        ...(message.text ? [message.text] : []),
+        ...mediaCardNodes(message.media)),
     );
   });
   els.chatMessages.replaceChildren(...nodes);
@@ -2332,14 +2375,16 @@ async function chatTurnResult(runId, account, options) {
   }
   if (runId !== state.chat.runId) return { ok: false, error: '' };
   const result = response && response.result;
-  if (result && result.ok && result.text) {
+  const resultMedia = result && Array.isArray(result.media) && result.media.length ? result.media : undefined;
+  if (result && result.ok && (result.text || resultMedia)) {
     const roleLabel = skillNameById(account.skillId) || '';
     state.chat.messages.push({
       role: 'member',
       id: account.id,
       name: account.name,
       roleLabel,
-      text: result.text,
+      text: result.text || '',
+      ...(resultMedia ? { media: resultMedia } : {}),
       estimated: Boolean(result.estimated),
       ts: Date.now(),
     });
@@ -2353,7 +2398,7 @@ async function chatTurnResult(runId, account, options) {
   }
   renderChatMessages();
   persistChatHistorySoon();
-  const turnOk = Boolean(result && result.ok && result.text);
+  const turnOk = Boolean(result && result.ok && (result.text || resultMedia));
   return { ok: turnOk, error: turnOk ? '' : ((result && result.error) || '没有收到回复') };
 }
 

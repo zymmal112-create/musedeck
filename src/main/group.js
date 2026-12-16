@@ -325,6 +325,7 @@ function buildCollectScript() {
   const seen = new Set();
   const messages = [];
   let lastStructuredAssistant = null;
+  let lastAssistantNode = null;
   let usedStructuredAssistant = false;
   const documentOrderAfter = (node, reference) => {
     if (!node || !reference) return true;
@@ -339,7 +340,10 @@ function buildCollectScript() {
       const text = (node.innerText || '').trim();
       if (text) {
         messages.push(text);
-        if (documentOrderAfter(node, lastStructuredAssistant)) lastStructuredAssistant = node;
+        if (documentOrderAfter(node, lastStructuredAssistant)) {
+          lastStructuredAssistant = node;
+          lastAssistantNode = node;
+        }
         usedStructuredAssistant = true;
       }
     }
@@ -378,6 +382,7 @@ function buildCollectScript() {
       if (bodies.length) {
         for (const body of bodies) logMessages.push(body);
         lastAssistantChildIndex = childIndex;
+        lastAssistantNode = child;
         continue;
       }
       if (labels.some(isUserLabel)) {
@@ -391,6 +396,7 @@ function buildCollectScript() {
       if (cleaned) {
         logMessages.push(cleaned);
         lastAssistantChildIndex = childIndex;
+        lastAssistantNode = child;
       }
     }
   }
@@ -455,12 +461,82 @@ function buildCollectScript() {
     try { node = document.querySelector(selector); } catch {}
     if (node) { listText = (node.innerText || '').slice(-4000); break; }
   }
+  // Media attached to the reply (generated video/image artifacts): the
+  // dashboard only shows text, so surface kind/duration/size plus a small
+  // poster thumbnail. Blob media is thumbnailed via canvas; remote files
+  // keep their http(s) src so the card can open them.
+  const extractMedia = (root) => {
+    const out = [];
+    if (!root || typeof root.querySelectorAll !== 'function') return out;
+    const push = (item) => { if (out.length < 3) out.push(item); };
+    const canvasThumb = (sourceEl, sw, sh) => {
+      try {
+        if (!sw || !sh || typeof document.createElement !== 'function') return '';
+        const w = Math.min(320, sw);
+        const h = Math.max(1, Math.round(w * sh / sw));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) return '';
+        ctx.drawImage(sourceEl, 0, 0, w, h);
+        return c.toDataURL('image/jpeg', 0.7);
+      } catch { return ''; }
+    };
+    try {
+      for (const video of Array.from(root.querySelectorAll('video'))) {
+        const src = video.currentSrc || video.src || '';
+        push({
+          kind: 'video',
+          duration: Number.isFinite(video.duration) ? Math.round(video.duration * 10) / 10 : 0,
+          width: video.videoWidth || 0,
+          height: video.videoHeight || 0,
+          src: /^https?:/i.test(src) ? src : '',
+          poster: video.readyState >= 2 ? canvasThumb(video, video.videoWidth, video.videoHeight) : '',
+        });
+      }
+    } catch {}
+    if (!out.length) {
+      try {
+        const imgs = Array.from(root.querySelectorAll('img')).filter((img) => {
+          try {
+            const r = img.getBoundingClientRect ? img.getBoundingClientRect() : { width: 0, height: 0 };
+            return r.width * r.height >= 8000;
+          } catch { return false; }
+        });
+        for (const img of imgs.slice(0, 3)) {
+          const src = img.currentSrc || img.src || '';
+          const thumb = /^https?:|^data:/i.test(src) ? src : canvasThumb(img, img.naturalWidth, img.naturalHeight);
+          if (thumb) push({ kind: 'image', thumb });
+        }
+        if (out.length && out[0].kind === 'image') {
+          const badge = (root.innerText || '').match(/\\b(\\d{1,2}):(\\d{2})\\b/);
+          if (badge) out[0].duration = Number(badge[1]) * 60 + Number(badge[2]);
+        }
+      } catch {}
+    }
+    try {
+      for (const a of Array.from(root.querySelectorAll('a[href]'))) {
+        const href = a.href || '';
+        if (!/(\\.mp4|download|storage)/i.test(href)) continue;
+        push({
+          kind: 'file',
+          name: (((a.innerText || '').trim() || href.split('/').pop() || '视频文件')).slice(0, 120),
+          src: href,
+        });
+      }
+    } catch {}
+    return out;
+  };
+  let media = [];
+  try { media = extractMedia(lastAssistantNode); } catch { media = []; }
   return {
     count: messages.length,
     last: messages.length ? messages[messages.length - 1] : '',
     afterUser,
     stop,
     listText,
+    media,
     url: location.href,
     title: document.title,
   };
@@ -761,6 +837,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     let stable = 0;
     let count = baseline.count;
     let listText = baseline.listText || '';
+    let lastMedia = [];
 
     while (Date.now() - started < timeoutMs) {
       await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -791,6 +868,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         if (Date.now() - lastChange > 2600) stable += 1;
       }
       if (snapshot.listText) listText = snapshot.listText;
+      if (Array.isArray(snapshot.media) && snapshot.media.length) lastMedia = snapshot.media;
       const noReplyYet = !lastText && snapshot.count <= baseline.count;
       if ((stable >= 2 && !snapshot.stop) || stable >= 4) {
         break;
@@ -804,7 +882,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     }
 
     if (lastText) {
-      return { id, name: account.name, ok: true, text: lastText, count };
+      return { id, name: account.name, ok: true, text: lastText, count, media: lastMedia };
     }
     const fallback = (listText || '').trim();
     const baselineText = (baseline.listText || '').trim();
@@ -817,6 +895,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         text: fallback,
         count,
         estimated: true,
+        media: lastMedia,
       };
     }
     return {

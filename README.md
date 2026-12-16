@@ -145,7 +145,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 138 个单元测试
+npm test          # 140 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -156,6 +156,12 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.17
+
+- 群聊/单聊现在能显示成员回复里的媒体附件：Muse 生成的视频/图片会以封面卡片形式出现在回复气泡里，带时长与分辨率；文件附件显示文件名入口。媒体信息随聊天记录持久化，界面重载不丢失；后续成员的提示词上下文也会注明该条附有媒体。
+- 群公告注入提示词的长度上限放宽（500→1500 字），成员能力与质检规则能完整进入每个成员的上下文。
+- `npm test` 共 140 项。
 
 ### 2.3.16
 

@@ -8,6 +8,7 @@ const {
   formatTranscript,
   estimateTurns,
   normalizeChatHistory,
+  sanitizeMedia,
   MAX_TURN_PROMPT,
 } = require('../src/main/lib/chatroom');
 
@@ -160,6 +161,36 @@ test('聊天历史归一化过滤无效条目并截断超长文本', () => {
   assert.equal(history['bad-key'], undefined);
   assert.equal(history['s:acc1'], undefined);
   assert.deepEqual(normalizeChatHistory(null), {});
+});
+
+test('聊天历史保留经清洗的媒体附件，坏链接与超限数据被丢弃', () => {
+  const poster = 'data:image/jpeg;base64,' + 'A'.repeat(200);
+  const history = normalizeChatHistory({
+    'g:abc': [
+      {
+        role: 'member', name: 'aa', text: '视频已生成',
+        media: [
+          { kind: 'video', duration: 10, width: 720, height: 1280, poster, src: 'https://cdn.example/v.mp4' },
+          { kind: 'file', name: '../evil.mp4', src: 'javascript:alert(1)' },
+          { kind: 'image', thumb: 'blob:https://muse.ai/dead' },
+          { kind: 'bogus', src: 'https://cdn.example/x' },
+        ],
+      },
+      { role: 'member', name: 'aa', text: '', media: [{ kind: 'image', thumb: poster }] },
+    ],
+  });
+  const items = history['g:abc'];
+  assert.equal(items.length, 2);
+  assert.equal(items[0].media.length, 1);
+  assert.equal(items[0].media[0].kind, 'video');
+  assert.equal(items[0].media[0].duration, 10);
+  assert.equal(items[0].media[0].poster, poster);
+  assert.equal(items[1].media[0].kind, 'image');
+
+  assert.equal(sanitizeMedia('nope'), undefined);
+  assert.equal(sanitizeMedia([{ kind: 'video', poster: 'data:image/jpeg;base64,' + 'A'.repeat(200000) }]), undefined);
+  const transcript = formatTranscript(items);
+  assert.match(transcript, /视频10秒/);
 });
 
 test('轮次估算按人数乘以轮数', () => {

@@ -2386,3 +2386,75 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
+
+/* Media attached to a chat reply (generated video/image/file artifacts) */
+.chat-bubble .chat-media-card,
+.chat-bubble .chat-media-file {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 0;
+  border: 1px solid var(--border, #d8d8de);
+  border-radius: 12px;
+  background: var(--fill-quaternary, #f3f3f6);
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  font: inherit;
+  color: inherit;
+}
+.chat-media-card .chat-media-thumb {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  background: #22222c;
+}
+.chat-media-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  color: #c9c9d4;
+  font-size: 13px;
+}
+.chat-media-meta {
+  display: block;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text-secondary, #5d5d6a);
+}
+.chat-media-dur {
+  position: absolute;
+  right: 8px;
+  bottom: 34px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(12, 12, 18, 0.78);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-media-file {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px !important;
+  cursor: pointer;
+}
+.chat-media-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.chat-media-file-kind {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary, #5d5d6a);
+  border: 1px solid var(--border, #d8d8de);
+  border-radius: 999px;
+  padding: 1px 8px;
+}

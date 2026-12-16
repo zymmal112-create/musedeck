@@ -83,6 +83,64 @@ test('回退读取 sr-only 标签时仍要求助手消息位于最新用户消�
   const newReply = collectFallback(['You:', '助手消息：新回复']);
   assert.equal(newReply.last, '新回复');
   assert.equal(newReply.afterUser, true);
+  // No media nodes in the fake DOM: extraction must stay empty, not throw.
+  assert.equal(newReply.media.length, 0);
+});
+
+test('采集脚本从助手节点提取视频/图片媒体信息', () => {
+  const video = {
+    currentSrc: 'https://cdn.example/generated.mp4',
+    src: '',
+    duration: 10.04,
+    videoWidth: 720,
+    videoHeight: 1280,
+    readyState: 4,
+    getBoundingClientRect: () => ({ width: 180, height: 320 }),
+  };
+  const assistantChild = {
+    className: '',
+    innerText: '视频已生成 0:10',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'video') return [video];
+      if (sel === 'img') return [];
+      if (sel.startsWith('a[')) return [];
+      if (sel.includes('sr-only')) return [];
+      return [];
+    },
+  };
+  const userChild = {
+    className: '',
+    innerText: 'You:',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: 'You:' }] : [];
+    },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"') ? { children: [userChild, assistantChild] } : null;
+    },
+    createElement() {
+      return {
+        width: 0, height: 0,
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => 'data:image/jpeg;base64,POSTER',
+      };
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.media.length, 1);
+  assert.equal(result.media[0].kind, 'video');
+  assert.equal(result.media[0].duration, 10);
+  assert.equal(result.media[0].width, 720);
+  assert.equal(result.media[0].poster, 'data:image/jpeg;base64,POSTER');
+  assert.equal(result.media[0].src, 'https://cdn.example/generated.mp4');
 });
 
 test('非 muse.ai 页面会被 URL 校验和发送脚本拒绝', () => {
