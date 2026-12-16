@@ -2437,6 +2437,7 @@ async function chatTurnResult(runId, account, options) {
     if (last && last.role === 'user' && last.text === options.userMessage) messages.pop();
   }
   let response = null;
+  const stageName = skillNameById(account.skillId) || '';
   try {
     const group = state.chat.singleId ? null : currentGroup();
     response = await api.chatTurn({
@@ -2453,7 +2454,9 @@ async function chatTurnResult(runId, account, options) {
       rounds: options.rounds,
       taskStart: Boolean(options.taskStart),
       handoff: Boolean(options.handoff),
-      timeoutMs: 180000,
+      // Video generation is a long tool call. Text stations still get the
+      // short budget; aa gets up to 30 minutes before the turn is abandoned.
+      timeoutMs: stageName === '剪辑' ? 30 * 60 * 1000 : 180000,
     });
   } catch (err) {
     if (runId !== state.chat.runId) return { ok: false, error: '' };
@@ -2718,8 +2721,15 @@ async function sendChatMessage() {
     const stoppedSkill = skillNameById(account.skillId);
     if (pipelinePolicy.shouldStopAfter(stoppedSkill)) {
       if (runId === state.chat.runId && !state.chat.stopped) {
+        const mediaList = last && Array.isArray(last.media) ? last.media : [];
+        const hasVideo = mediaList.some((item) => item && item.kind === 'video');
+        const hasMedia = mediaList.length > 0;
         const text = stoppedSkill === '剪辑'
-          ? '《制作方案》已出：逐镜画面、素材来源、首帧要求、风险与验收已锁定。尚未生成任何图片/视频/配音；你确认方案并回复“开始生成”后，aa 才出片。'
+          ? hasVideo
+            ? '成片已生成：先按首帧关、单镜关、成片关逐项验收；未通过不交 ff、不发布。你看过再决定是否让 ff 做发布包。'
+            : hasMedia
+              ? '首帧/图片已生成：先过首帧关（主体+钩子可见、9:16、无文字水印、与分镜一致）；过了再生成视频，未过不往下跑。'
+              : '《制作方案》已出：逐镜画面、素材来源、首帧要求、风险与验收已锁定。尚未生成任何图片/视频/配音；你确认方案并回复“开始生成”后，aa 才出片。'
           : '前期包已完成：选题→拆解→分镜→润色→标题。成片生成已暂停，未出片、未发布；下一步由你确认前期包，再让 aa 出《制作方案》，确认方案后才生成。';
         state.chat.messages.push({ role: 'system', text });
         renderChatMessages();

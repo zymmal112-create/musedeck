@@ -399,3 +399,63 @@ test('发送确认只在输入框清空或内容变化时返回真', async () =>
   };
   assert.equal(await waitForSendConfirmed(stuck, '你好', 10), false);
 });
+
+test('首帧图片气泡里的 9:16 不会被误判成 556 秒视频', () => {
+  const frameImg = {
+    src: 'blob:https://muse.ai/first-frame',
+    currentSrc: 'blob:https://muse.ai/first-frame',
+    naturalWidth: 498,
+    naturalHeight: 885,
+    getBoundingClientRect: () => ({ width: 180, height: 320 }),
+  };
+  const frameBubble = {
+    className: '',
+    innerText: '首帧已生成。首帧关自检：9:16、720×1280，过；无文字、无水印，过。',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'img') return [frameImg];
+      return [];
+    },
+  };
+  const userChild = {
+    className: '',
+    innerText: 'You:',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: 'You:' }] : [];
+    },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"') ? { children: [userChild, frameBubble] } : null;
+    },
+    createElement() {
+      return {
+        width: 0, height: 0,
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => 'data:image/jpeg;base64,THUMB',
+      };
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.media.length, 1);
+  assert.equal(result.media[0].kind, 'image');
+  assert.equal(result.media[0].blob, 'blob:https://muse.ai/first-frame');
+  assert.equal(result.media[0].duration, undefined);
+  assert.equal(result.media[0].src, '');
+  assert.equal(result.media[0].thumb, 'data:image/jpeg;base64,THUMB');
+});
+
+test('视频生成回合不会被短静默或 5 分钟上限提前截断', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'group.js'), 'utf8');
+  assert.match(source, /35 \* 60 \* 1000/);
+  assert.match(source, /stable >= 2 && !snapshot\.stop/);
+  assert.doesNotMatch(source, /\|\| stable >= 4/);
+});

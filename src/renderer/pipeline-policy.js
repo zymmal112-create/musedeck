@@ -28,6 +28,14 @@
   // prompt, the negative constraints, the G-structure verdict, the subtitle
   // layout or the cover copy. aa's paused plan and ff's publishing turn have
   // their own gates; none of these rules ever start media generation.
+  // aa's paused planning turn and its real generation report both mention the
+  // plan; only the planning reply must carry the plan template. A report with
+  // a video duration or "成片：" is a delivery, not a plan.
+  function isAaPlanText(text) {
+    const value = String(text || '');
+    return value.includes('《制作方案》') && !/视频时长|成片：|已生成|自检报告|首帧已生成/.test(value);
+  }
+
   const REQUIRED_SECTIONS = Object.freeze({
     '爆款拆解': Object.freeze([
       { label: 'G编号+名称结构判定', test: (text) => /G[1-5][^\n]{0,6}(奇观|日常|身份|情绪|产品)/.test(text) },
@@ -44,10 +52,10 @@
       // aa's paused planning turn must carry the per-shot plan, the first-frame
       // gate and the acceptance gate. Real delivery replies do not contain
       // 《制作方案》 and are therefore not forced into this template.
-      { label: '方案逐镜', test: (text) => !text.includes('《制作方案》') || /镜头\s*[1-9]|逐镜/.test(text) },
-      { label: '首帧要求', test: (text) => !text.includes('《制作方案》') || text.includes('首帧') },
-      { label: '风险清单', test: (text) => !text.includes('《制作方案》') || text.includes('风险') },
-      { label: '验收标准', test: (text) => !text.includes('《制作方案》') || text.includes('验收') },
+      { label: '方案逐镜', test: (text) => !isAaPlanText(text) || /镜头\s*[1-9]|逐镜/.test(text) },
+      { label: '首帧要求', test: (text) => !isAaPlanText(text) || text.includes('首帧') },
+      { label: '风险清单', test: (text) => !isAaPlanText(text) || text.includes('风险') },
+      { label: '验收标准', test: (text) => !isAaPlanText(text) || text.includes('验收') },
     ]),
     '发布运营': Object.freeze([
       // Never let ff publish, or write a publishing pack, without an explicit

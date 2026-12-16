@@ -47,6 +47,9 @@ test('aa 制作方案缺镜头、首帧、风险或验收会被拦下', () => {
     missingSections('剪辑', '《制作方案》镜头1：水洼涟漪；首帧要求：水洼+涟漪；风险：涟漪过密；验收标准：反差可读'),
     [],
   );
+  // A real generation report also mentions the plan, but it is not a plan and
+  // must not be forced back into the plan template.
+  assert.deepEqual(missingSections('剪辑', '《制作方案》已执行；视频时长0:10；成片：已生成；自检报告：八项全过'), []);
 });
 
 test('ff 没有成片关结论不得写发布包', () => {
@@ -66,4 +69,6 @@ test('aa 方案阶段的停链提示写明未生成、等待开始生成', () =>
   assert.match(source, /《制作方案》已出/);
   assert.match(source, /尚未生成任何图片\/视频\/配音/);
   assert.match(source, /回复“开始生成”后，aa 才出片/);
+  assert.match(source, /成片已生成/);
+  assert.match(source, /首帧\/图片已生成/);
 });

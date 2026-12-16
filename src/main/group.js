@@ -558,7 +558,14 @@ function buildCollectScript() {
           for (const img of imgs.slice(0, 3)) {
             const src = img.currentSrc || img.src || '';
             const thumb = /^https?:|^data:/i.test(src) ? src : canvasThumb(img, img.naturalWidth, img.naturalHeight);
-            if (thumb) push({ kind: 'image', thumb });
+            if (thumb) {
+              push({
+                kind: 'image',
+                src: /^https?:/i.test(src) || src.startsWith('data:image/') ? src : '',
+                blob: src.startsWith('blob:') ? src : '',
+                thumb,
+              });
+            }
           }
           // A generated video usually mounts as a poster thumbnail with a
           // duration badge (or a "Video duration: m:ss" caption bubble);
@@ -568,13 +575,16 @@ function buildCollectScript() {
             const joinedText = String(lastText || '');
             const badge = text.match(/Video duration[：:]\\s*(\\d{1,2}):(\\d{2})/)
               || text.match(/视频时长[：:]\\s*(\\d{1,2}):(\\d{2})/)
-              || text.match(/\\b(\\d{1,2}):(\\d{2})\\b/)
+              || text.match(/时长[：:]\\s*(\\d{1,2}):(\\d{2})/)
               || joinedText.match(/视频时长[：:]\\s*(\\d{1,2}):(\\d{2})/);
             if (badge) {
-              const item = out[out.length - 1];
-              item.kind = 'video';
-              item.duration = Number(badge[1]) * 60 + Number(badge[2]);
-              item.poster = item.thumb;
+              const duration = Number(badge[1]) * 60 + Number(badge[2]);
+              if (duration > 0 && duration <= 120) {
+                const item = out[out.length - 1];
+                item.kind = 'video';
+                item.duration = duration;
+                item.poster = item.thumb;
+              }
             }
           }
         } catch {}
@@ -845,7 +855,8 @@ async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logg
         // The download-manager path stays as a fallback for oversized captures.
         let savedUrl = await saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, item.kind, logger);
         if (!savedUrl) {
-          savedUrl = await saveBlobViaDownload(wc, blobUrl, mediaDir, `${baseName}.mp4`, logger);
+          const fallbackExt = item.kind === 'image' ? 'jpg' : 'mp4';
+          savedUrl = await saveBlobViaDownload(wc, blobUrl, mediaDir, `${baseName}.${fallbackExt}`, logger);
         }
         if (savedUrl) {
           copy.src = savedUrl;
@@ -1199,7 +1210,11 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       if (snapshot.listText) listText = snapshot.listText;
       if (Array.isArray(snapshot.media) && snapshot.media.length) lastMedia = snapshot.media;
       const noReplyYet = !lastText && snapshot.count <= baseline.count;
-      if ((stable >= 2 && !snapshot.stop) || stable >= 4) {
+      // While an explicit stop button is visible the turn is still running,
+      // even if the text has been quiet for a while (video generation can
+      // spend minutes with no new text). Only stop when the stop button is
+      // gone; the caller's timeout remains the hard ceiling.
+      if (stable >= 2 && !snapshot.stop) {
         break;
       }
       // A freshly logged-in or woken agent can take well over 35s to start
@@ -1257,7 +1272,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         if (error) return { id, name: account.name, ok: false, error };
         const cleanPrompt = clampPrompt(prompt);
         if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
-        const wait = Math.min(5 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+        const wait = Math.min(35 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
         return await runMember(account, cleanPrompt, wait, { onSent, expectHandoff });
       } finally {
         if (renderToken && typeof windows.restoreAfterAutomation === 'function') {
