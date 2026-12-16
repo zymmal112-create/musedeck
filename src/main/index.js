@@ -29,6 +29,12 @@ app.commandLine.appendSwitch('force-secure-dns-mode', 'off');
 // QUIC (HTTP/3 over UDP) bypasses HTTP proxies entirely; disable it so all
 // account traffic stays on the assigned proxy egress.
 app.commandLine.appendSwitch('disable-quic');
+// Group turns drive account views in the background. Chromium marks an
+// occluded window as backgrounded, and muse.ai then stops delivering
+// realtime replies: the message sits at "Still sending" and later flips to
+// "Delivery not confirmed" even though the composer cleared. Keep occluded
+// windows running so every account can send and receive while hidden.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.setAppUserModelId('com.musedeck.app');
 
 // Keep sessions (Partitions) next to state.json in portable / custom data mode.
