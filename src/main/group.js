@@ -555,22 +555,32 @@ function buildCollectScript() {
               return r.width * r.height >= 8000;
             } catch { return false; }
           });
+          let lastImg = null;
+          let lastItem = null;
           for (const img of imgs.slice(0, 3)) {
             const src = img.currentSrc || img.src || '';
             const thumb = /^https?:|^data:/i.test(src) ? src : canvasThumb(img, img.naturalWidth, img.naturalHeight);
             if (thumb) {
+              const before = out.length;
               push({
                 kind: 'image',
                 src: /^https?:/i.test(src) || src.startsWith('data:image/') ? src : '',
                 blob: src.startsWith('blob:') ? src : '',
                 thumb,
               });
+              if (out.length > before) {
+                lastImg = img;
+                lastItem = out[out.length - 1];
+              }
             }
           }
           // A generated video usually mounts as a poster thumbnail with a
           // duration badge (or a "Video duration: m:ss" caption bubble);
-          // relabel that thumbnail as the video it represents.
-          if (out.length && out[out.length - 1].kind === 'image') {
+          // relabel that thumbnail as the video it represents. The thumbnail
+          // bytes are only the cover, never the video: keep them in
+          // coverBlob/poster, mark posterOnly, and let persistence reveal the
+          // real <video> source (click → blob:/https URL) and save the file.
+          if (lastItem && lastItem.kind === 'image') {
             const text = root.innerText || '';
             const joinedText = String(lastText || '');
             const badge = text.match(/Video duration[：:]\\s*(\\d{1,2}):(\\d{2})/)
@@ -580,10 +590,23 @@ function buildCollectScript() {
             if (badge) {
               const duration = Number(badge[1]) * 60 + Number(badge[2]);
               if (duration > 0 && duration <= 120) {
-                const item = out[out.length - 1];
+                const item = lastItem;
+                const token = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+                let tagged = false;
+                try {
+                  if (lastImg && typeof lastImg.setAttribute === 'function') {
+                    lastImg.setAttribute('data-musedeck-video-cover', token);
+                    tagged = true;
+                  }
+                } catch {}
+                item.coverBlob = item.blob || '';
+                item.coverToken = tagged ? token : '';
+                item.blob = '';
+                item.src = '';
                 item.kind = 'video';
                 item.duration = duration;
-                item.poster = item.thumb;
+                item.poster = item.thumb || '';
+                item.posterOnly = true;
               }
             }
           }
@@ -715,6 +738,152 @@ function buildBlobFetchScript(blobUrl, maxBytes = MAX_MEDIA_BYTES) {
 })()`;
 }
 
+// Muse renders generated videos as a poster thumbnail first; the actual
+// <video> (often backed by a blob: URL or /api/video-proxy) only mounts after
+// the thumbnail is clicked. This script clicks the tagged cover, waits for a
+// new video src / resource entry, and closes any player overlay. As a backup
+// it scans React props/fiber on the thumbnail for a video URL.
+function buildRevealVideoScript(token, waitMs = 5000) {
+  return `(async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const token = ${jsString(token || '')};
+  const waitMs = ${Math.max(500, Number(waitMs) || 5000)};
+  const abs = (value) => {
+    if (!value) return '';
+    if (/^(blob:|data:)/i.test(value)) return value;
+    try { return new URL(value, location.href).href; } catch { return ''; }
+  };
+  const looksLikeVideo = (value) => {
+    if (typeof value !== 'string' || !value || value.length > 4096) return false;
+    if (/^data:|^javascript:/i.test(value)) return false;
+    return /\\.(mp4|webm|mov|m4v)(\\?|#|$)/i.test(value)
+      || /\\/api\\/(video-proxy|session\\/fileserver-read|videos?\\/)/i.test(value);
+  };
+  const readVideoSrcs = () => {
+    const found = [];
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll('video')); } catch {}
+    for (const video of nodes) {
+      let src = video.currentSrc || video.src || '';
+      if (!src && typeof video.querySelector === 'function') {
+        try {
+          const source = video.querySelector('source[src]');
+          if (source) src = source.src || source.getAttribute('src') || '';
+        } catch {}
+      }
+      if (src) found.push(src);
+    }
+    return found;
+  };
+  const resourceNames = () => {
+    try {
+      if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') return [];
+      return performance.getEntriesByType('resource').map((entry) => entry && entry.name).filter(Boolean);
+    } catch { return []; }
+  };
+  const beforeVideos = new Set(readVideoSrcs().map(abs).filter(Boolean));
+  const beforeResources = new Set(resourceNames());
+  const el = token && document.querySelector
+    ? document.querySelector('[data-musedeck-video-cover="' + token + '"]')
+    : null;
+  const fromReact = [];
+  const seen = new Set();
+  let visited = 0;
+  const visit = (value, depth) => {
+    if (value === null || value === undefined || depth > 5 || visited > 500 || fromReact.length >= 4) return;
+    if (typeof value === 'string') { if (looksLikeVideo(value)) fromReact.push(value); return; }
+    if (typeof value !== 'object') return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    visited += 1;
+    let keys = [];
+    try { keys = Object.keys(value); } catch { return; }
+    for (const key of keys) {
+      if (key === 'return' || key === 'alternate' || key === 'stateNode' || key === '_owner'
+        || key === 'ownerDocument' || key === 'owner') continue;
+      let child;
+      try { child = value[key]; } catch { continue; }
+      if (typeof child === 'string') { if (looksLikeVideo(child)) fromReact.push(child); }
+      else if (child && typeof child === 'object') visit(child, depth + 1);
+      if (fromReact.length >= 4) return;
+    }
+  };
+  if (el) {
+    let node = el;
+    for (let up = 0; node && up < 8; up += 1) {
+      let keys = [];
+      try { keys = Object.keys(node); } catch { break; }
+      for (const key of keys) {
+        if (!/^__react(Fiber|Props|InternalInstance)\\$/.test(key)) continue;
+        let value = null;
+        try { value = node[key]; } catch { continue; }
+        if (key.indexOf('__reactProps') !== 0) {
+          let fiber = value;
+          for (let hops = 0; fiber && hops < 30 && fromReact.length < 4; hops += 1) {
+            try { visit(fiber.memoizedProps, 0); fiber = fiber.return; } catch { break; }
+          }
+        } else {
+          visit(value, 0);
+        }
+      }
+      node = node.parentElement || null;
+    }
+  }
+  const collect = () => {
+    const candidates = [];
+    for (const raw of readVideoSrcs()) {
+      const resolved = abs(raw);
+      if (resolved && !beforeVideos.has(resolved)) candidates.push(resolved);
+    }
+    for (const name of resourceNames()) {
+      if (!beforeResources.has(name) && looksLikeVideo(name)) {
+        const resolved = abs(name);
+        if (resolved && candidates.indexOf(resolved) === -1) candidates.push(resolved);
+      }
+    }
+    for (const raw of fromReact) {
+      const resolved = abs(raw);
+      if (resolved && candidates.indexOf(resolved) === -1) candidates.push(resolved);
+    }
+    return candidates;
+  };
+  let src = collect()[0] || '';
+  if (!src && el) {
+    try { if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' }); } catch {}
+    let clickable = el;
+    try { if (typeof el.closest === 'function') clickable = el.closest('button, [role="button"], a') || el; } catch {}
+    try {
+      if (typeof clickable.click === 'function') clickable.click();
+      else if (typeof clickable.dispatchEvent === 'function') clickable.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    } catch {}
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      src = collect()[0] || '';
+      if (src) break;
+      await sleep(150);
+    }
+  }
+  // Close any player overlay opened by the click so the next turn can type.
+  try {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+  } catch {}
+  try {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+    for (const dialog of dialogs) {
+      let buttons = [];
+      try { buttons = Array.from(dialog.querySelectorAll('button')); } catch { continue; }
+      const closer = buttons.find((btn) => {
+        let label = '';
+        try { label = String((btn.getAttribute && btn.getAttribute('aria-label')) || btn.innerText || '').trim(); } catch {}
+        return /^(close|关闭|×|x)$/i.test(label);
+      });
+      if (closer && typeof closer.click === 'function') { closer.click(); break; }
+    }
+  } catch {}
+  return { ok: Boolean(src), src, fromReact: fromReact.length > 0 };
+})()`;
+}
+
 function extForMime(mime, kind = 'video') {
   const base = String(mime || '').split(';')[0].trim().toLowerCase();
   if (base === 'video/mp4') return 'mp4';
@@ -737,6 +906,8 @@ function stripBlobFields(media) {
     if (!item || typeof item !== 'object') return item;
     const copy = { ...item };
     delete copy.blob;
+    delete copy.coverBlob;
+    delete copy.coverToken;
     return copy;
   }).filter(hasDisplayableMedia);
 }
@@ -801,22 +972,39 @@ async function saveBlobViaDownload(wc, blobUrl, mediaDir, filename, logger) {
   return saved;
 }
 
-async function saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, kind, logger) {
+// Fetch any blob:/http(s) URL from inside the Muse page (cookies + proxy are
+// the page's own). Returns the raw bytes + content-type for the caller to
+// validate before writing, so a cover image can never be saved as a video.
+async function fetchMediaViaPage(wc, url) {
   let fetched = null;
   try {
-    fetched = await execWithTimeout(wc, buildBlobFetchScript(blobUrl, MAX_MEDIA_BYTES), 20000);
+    fetched = await execWithTimeout(wc, buildBlobFetchScript(url, MAX_MEDIA_BYTES), 20000);
   } catch {
     fetched = null;
   }
-  if (!fetched || !fetched.ok || typeof fetched.base64 !== 'string' || !fetched.base64) return '';
+  if (!fetched || !fetched.ok || typeof fetched.base64 !== 'string' || !fetched.base64) {
+    return { ok: false, buffer: null, mime: '' };
+  }
   let buffer;
   try {
     buffer = Buffer.from(fetched.base64, 'base64');
   } catch {
-    return '';
+    return { ok: false, buffer: null, mime: '' };
   }
-  if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) return '';
-  const filename = `${baseName}.${extForMime(fetched.mime, kind)}`;
+  if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) return { ok: false, buffer: null, mime: '' };
+  return { ok: true, buffer, mime: String(fetched.mime || '') };
+}
+
+function mimeAcceptedForKind(mime, kind) {
+  const base = String(mime || '').split(';')[0].trim().toLowerCase();
+  if (!base) return true;
+  if (kind === 'video') return /^(video\/|application\/octet-stream$)/.test(base);
+  if (kind === 'image') return base.startsWith('image/');
+  return true;
+}
+
+function writeMediaBuffer(buffer, mime, mediaDir, baseName, kind, logger) {
+  const filename = `${baseName}.${extForMime(mime, kind)}`;
   try {
     fs.writeFileSync(path.join(mediaDir, filename), buffer);
   } catch (err) {
@@ -826,35 +1014,154 @@ async function saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, kind, logger) {
   return mediaUrlFor(filename);
 }
 
-async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logger }) {
+async function saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, kind, logger) {
+  const fetched = await fetchMediaViaPage(wc, blobUrl);
+  if (!fetched.ok || !mimeAcceptedForKind(fetched.mime, kind)) return '';
+  return writeMediaBuffer(fetched.buffer, fetched.mime, mediaDir, baseName, kind, logger);
+}
+
+// Fallback for revealed https video URLs that page-side fetch cannot read
+// (cross-origin CDN without CORS): Electron's session.fetch uses the account
+// partition (cookies + proxy), so the file still lands on disk.
+async function saveVideoViaSessionFetch(wc, url, mediaDir, baseName, kind, logger) {
+  let session = null;
+  try { session = wc && wc.session; } catch { session = null; }
+  if (!session || typeof session.fetch !== 'function') return '';
+  let res;
+  try {
+    res = await session.fetch(url, { credentials: 'include' });
+  } catch {
+    return '';
+  }
+  if (!res || !res.ok) return '';
+  const header = (name) => {
+    try { return res.headers && typeof res.headers.get === 'function' ? (res.headers.get(name) || '') : ''; } catch { return ''; }
+  };
+  const declared = Number(header('content-length') || 0);
+  if (declared > MAX_MEDIA_BYTES) return '';
+  const mime = header('content-type');
+  if (!mimeAcceptedForKind(mime, kind)) return '';
+  let buffer;
+  try {
+    buffer = Buffer.from(await res.arrayBuffer());
+  } catch {
+    return '';
+  }
+  if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) return '';
+  return writeMediaBuffer(buffer, mime, mediaDir, baseName, kind, logger);
+}
+
+async function saveUrlAsMedia(wc, url, mediaDir, baseName, kind, logger, { allowDownload = false } = {}) {
+  if (/^blob:/i.test(url)) {
+    const fetched = await fetchMediaViaPage(wc, url);
+    if (fetched.ok) {
+      if (!mimeAcceptedForKind(fetched.mime, kind)) return '';
+      return writeMediaBuffer(fetched.buffer, fetched.mime, mediaDir, baseName, kind, logger);
+    }
+    if (!allowDownload) return '';
+    const fallbackExt = kind === 'image' ? 'jpg' : 'mp4';
+    return saveBlobViaDownload(wc, url, mediaDir, `${baseName}.${fallbackExt}`, logger);
+  }
+  if (!/^https?:/i.test(url)) return '';
+  const fetched = await fetchMediaViaPage(wc, url);
+  if (fetched.ok) {
+    if (!mimeAcceptedForKind(fetched.mime, kind)) return '';
+    return writeMediaBuffer(fetched.buffer, fetched.mime, mediaDir, baseName, kind, logger);
+  }
+  return saveVideoViaSessionFetch(wc, url, mediaDir, baseName, kind, logger);
+}
+
+function buildMediaBaseName(accountId, index, stamp) {
+  const safeAccount = String(accountId || 'acct').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'acct';
+  return `m-${safeAccount}-${stamp}-${index}-${randomUUID().slice(0, 6)}`;
+}
+
+async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logger, revealTimeoutMs = 5000 }) {
   const list = Array.isArray(media) ? media : [];
   if (!list.length) return media;
   if (!mediaDir) return stripBlobFields(list);
   let dirReady = false;
+  const ensureDir = () => {
+    if (dirReady) return true;
+    try {
+      fs.mkdirSync(mediaDir, { recursive: true });
+      dirReady = true;
+    } catch (err) {
+      if (logger && logger.warn) logger.warn('创建媒体目录失败', { error: err && err.message });
+    }
+    return dirReady;
+  };
   const clean = [];
   for (let index = 0; index < list.length; index += 1) {
     const item = list[index];
     if (!item || typeof item !== 'object') continue;
     const copy = { ...item };
     delete copy.blob;
+    delete copy.coverBlob;
+    delete copy.coverToken;
+    const stamp = Date.now().toString(36);
+    const baseName = buildMediaBaseName(accountId, index, stamp);
+    // Muse mounts a generated video as a poster <img> with a duration
+    // caption; extractMedia keeps that image as the cover and marks
+    // posterOnly. Here the cover is saved as an image and the real <video>
+    // source is revealed (click) and saved as the playable video file.
+    const posterOnly = item.kind === 'video'
+      && (item.posterOnly === true || (Boolean(item.coverBlob) && !item.blob));
+    if (posterOnly) {
+      if (ensureDir() && wc && !wc.isDestroyed()) {
+        const coverBlob = typeof item.coverBlob === 'string' && /^blob:/i.test(item.coverBlob) ? item.coverBlob : '';
+        if (coverBlob) {
+          const coverUrl = await saveUrlAsMedia(wc, coverBlob, mediaDir, `${baseName}-cover`, 'image', logger);
+          if (coverUrl) copy.poster = coverUrl;
+        }
+        if (!copy.poster) copy.poster = item.poster || item.thumb || '';
+        let revealed = null;
+        try {
+          revealed = await execWithTimeout(
+            wc,
+            buildRevealVideoScript(typeof item.coverToken === 'string' ? item.coverToken : '', revealTimeoutMs),
+            Math.max(4000, Number(revealTimeoutMs || 5000) + 3000),
+          );
+        } catch {
+          revealed = null;
+        }
+        const revealedSrc = revealed && revealed.ok && typeof revealed.src === 'string' ? revealed.src : '';
+        let savedVideo = '';
+        if (revealedSrc) {
+          savedVideo = await saveUrlAsMedia(wc, revealedSrc, mediaDir, baseName, 'video', logger, { allowDownload: true });
+        }
+        if (savedVideo) {
+          copy.src = savedVideo;
+          delete copy.posterOnly;
+        } else {
+          // Never leave a cover image in src: a black <video> is worse than
+          // an honest cover card; posterOnly tells the UI the source is missing.
+          copy.src = '';
+          copy.posterOnly = true;
+          if (logger && logger.warn) {
+            logger.warn('未能捕获 Muse 视频文件，保留封面', { index, revealed: Boolean(revealedSrc) });
+          }
+        }
+      } else {
+        copy.src = '';
+        copy.posterOnly = true;
+        copy.poster = item.poster || item.thumb || '';
+      }
+      clean.push(copy);
+      continue;
+    }
     const blobUrl = typeof item.blob === 'string' && /^blob:/i.test(item.blob) ? item.blob : '';
     if (blobUrl && (item.kind === 'video' || item.kind === 'image')) {
-      if (!dirReady) {
-        try {
-          fs.mkdirSync(mediaDir, { recursive: true });
-          dirReady = true;
-        } catch (err) {
-          if (logger && logger.warn) logger.warn('创建媒体目录失败', { error: err && err.message });
-        }
-      }
-      if (dirReady && wc && !wc.isDestroyed()) {
-        const stamp = Date.now().toString(36);
-        const safeAccount = String(accountId || 'acct').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'acct';
-        const baseName = `m-${safeAccount}-${stamp}-${index}-${randomUUID().slice(0, 6)}`;
+      if (ensureDir() && wc && !wc.isDestroyed()) {
         // Page-side fetch is the safest path: it cannot navigate the Muse tab.
-        // The download-manager path stays as a fallback for oversized captures.
-        let savedUrl = await saveBlobViaFetch(wc, blobUrl, mediaDir, baseName, item.kind, logger);
-        if (!savedUrl) {
+        // The download-manager path stays as a fallback when fetch fails.
+        const fetched = await fetchMediaViaPage(wc, blobUrl);
+        let savedUrl = '';
+        if (fetched.ok) {
+          if (mimeAcceptedForKind(fetched.mime, item.kind)) {
+            savedUrl = writeMediaBuffer(fetched.buffer, fetched.mime, mediaDir, baseName, item.kind, logger);
+          }
+        } else {
           const fallbackExt = item.kind === 'image' ? 'jpg' : 'mp4';
           savedUrl = await saveBlobViaDownload(wc, blobUrl, mediaDir, `${baseName}.${fallbackExt}`, logger);
         }
@@ -1300,6 +1607,8 @@ module.exports = {
   buildCollectScript,
   buildBlobDownloadScript,
   buildBlobFetchScript,
+  buildRevealVideoScript,
+  mimeAcceptedForKind,
   extForMime,
   persistMediaItems,
   planTyping,

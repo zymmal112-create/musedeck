@@ -2357,7 +2357,13 @@ function mediaCardNodes(media) {
     const poster = item.poster || item.thumb || (item.kind === 'image' ? item.src : '') || '';
     const dims = isVideo && item.width && item.height ? `${item.width}×${item.height}` : '';
     const meta = [isVideo ? '视频' : '图片', dims, item.duration ? fmtMediaDuration(item.duration) : ''].filter(Boolean).join(' · ');
-    const playable = isVideo && typeof item.src === 'string' && /^(musedeck-media:\/\/|https?:\/\/)/i.test(item.src);
+    // A video src must be a real video URL. Legacy records saved the webp
+    // cover as src (v2.4.1 bug), so image extensions are treated as cover-only.
+    const playable = isVideo
+      && !item.posterOnly
+      && typeof item.src === 'string'
+      && /^(musedeck-media:\/\/|https?:\/\/)/i.test(item.src)
+      && !/\.(webp|jpe?g|png|gif)(\?|#|$)/i.test(item.src);
     if (playable) {
       const videoNode = el('video', {
         class: 'chat-media-video',
@@ -2383,7 +2389,7 @@ function mediaCardNodes(media) {
       // and tell the user why it cannot play inline.
       return el('div', { class: 'chat-media-card chat-media-card-static', title: meta },
         thumbNode,
-        el('span', { class: 'chat-media-meta' }, `${meta || '视频'} · 仅封面（旧记录未保存视频源）`),
+        el('span', { class: 'chat-media-meta' }, `${meta || '视频'} · 仅封面（${item.posterOnly ? '视频文件未捕获' : '旧记录未保存视频源'}）`),
         item.duration ? el('span', { class: 'chat-media-dur' }, fmtMediaDuration(item.duration)) : null);
     }
     const card = el('button', {

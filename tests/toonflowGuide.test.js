@@ -16,6 +16,11 @@ test('完整指南覆盖组合工具、人物一致性与长视频规则', () =>
     'museStatus', 'addMediaNode', 'importMuseMedia', 'generateNode', 'approved:true',
     '```toonflow', '12 轮', '24 个', '{{ref N}}', '三视图', '#B8232E',
     '五要素', 'J-Cut', 'arrangeCanvas', 'node:setPrompt', 'museImport',
+    // 抖音教程 + GitHub 调研补充的能力边界、8 维清单、首尾帧与故障排查
+    'RGB(235-245,175-195,185-205)', '≥228 字', '8 项强制细节清单', '首尾帧', '插值',
+    '无原生配音', '滚动 24 小时', '单批最多 6 条', '无法生成', '登录与安全',
+    '1/3/5/7/9 秒抽帧', '避免', 'Format lock', '关键帧驱动',
+    'apimodels/muse-video-prompts', 'hoodini/ai-agents-skills', 'fuhanhao/AI_Time',
   ]) {
     assert.ok(TOONFLOW_GUIDE_FULL.includes(marker), `完整指南缺少：${marker}`);
   }
@@ -26,6 +31,7 @@ test('精简指南保持短小且覆盖浏览器账号必须知道的规则', ()
   for (const marker of [
     'museStatus', 'addMediaNode', 'importMuseMedia', 'connectNodes', 'generateNode', 'approved',
     '{{ref N}}', '三视图', 'arrangeCanvas',
+    'RGB(235-245,175-195,185-205)', '≥228字', '首尾帧', '无原生配音', '抽帧', '一批≤6段',
   ]) {
     assert.ok(TOONFLOW_GUIDE_COMPACT.includes(marker), `精简指南缺少：${marker}`);
   }

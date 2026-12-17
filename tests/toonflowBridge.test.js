@@ -446,3 +446,15 @@ test('importMuseMedia 按 kind/mediaIndex 选择媒体、支持自定义路径�
     fs.rmSync(emptyDir, { recursive: true, force: true });
   }
 });
+
+test('只有视频封面 webp 时 importMuseMedia 不会把封面当视频导入', async () => {
+  const mediaDir = makeMediaDir([{ name: 'm-aa-cover.webp', content: Buffer.from('cover-only') }]);
+  try {
+    const calls = [];
+    const bridge = createToonflowBridge({ call: fakeCall(importHandlers(calls), calls), mediaDir });
+    await assert.rejects(() => bridge.importMuseMedia({ kind: 'video' }), /还没有 video 类型/);
+    assert.equal(calls.some((entry) => entry.tool === 'addNode'), false);
+  } finally {
+    fs.rmSync(mediaDir, { recursive: true, force: true });
+  }
+});
