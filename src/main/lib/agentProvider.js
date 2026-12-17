@@ -240,13 +240,15 @@ async function executeAgentTurn({
   rounds = 1,
   single = false,
   timeoutMs = 180000,
+  toolGuide = '',
 } = {}) {
   if (!agent) return { ok: false, error: 'Agent 不存在或已被删除' };
   if (!String(agent.baseUrl || '').trim()) return { ok: false, error: 'Agent 未配置连接地址' };
   const member = { id: agent.id, name: agent.name };
-  const bundledPrompt = buildTurnPrompt({
+  const basePrompt = buildTurnPrompt({
     mode, topic, notice, userMessage, member, skill, transcript, round, rounds, single,
   });
+  const bundledPrompt = toolGuide ? `${basePrompt}\n\n${toolGuide}` : basePrompt;
   try {
     let text = '';
     if (agent.kind === 'opencode') {
@@ -263,7 +265,9 @@ async function executeAgentTurn({
         member: agent.name,
       }, wait);
     } else {
-      const system = buildSystemText({ mode, topic, notice, member, skill, round, rounds, single });
+      const system = [buildSystemText({ mode, topic, notice, member, skill, round, rounds, single }), toolGuide]
+        .filter(Boolean)
+        .join('\n\n');
       const messages = [];
       if (system) messages.push({ role: 'system', content: system });
       for (const item of Array.isArray(transcript) ? transcript.slice(-80) : []) {

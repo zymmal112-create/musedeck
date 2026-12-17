@@ -2503,6 +2503,13 @@ body.page-toonflow .list-pane { display: none; }
 body.page-toonflow .list-foot { display: none; }
 body.page-toonflow .rail-btn#nav-toonflow.active { color: #fff; background: rgba(255, 255, 255, 0.14); }
 
+.chat-system-tool {
+  white-space: pre-wrap;
+  text-align: left;
+  word-break: break-word;
+}
+.tf-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 2px; }
+
 .tf-root { display: flex; flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); }
 .tf-page { flex: 1; min-width: 0; max-width: 920px; margin: 0 auto; padding: 22px 26px 40px; display: flex; flex-direction: column; gap: 14px; }
 .tf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }

@@ -347,6 +347,16 @@ async function init() {
       state.workspace = payload;
       applyWorkspaceState();
       syncWorkspaceOverlay();
+      const extras = payload && Array.isArray(payload.extras) ? payload.extras : [];
+      const activeExtra = extras.find((entry) => entry && entry.id === payload.activeId);
+      if (activeExtra && activeExtra.error) {
+        const message = activeExtra.error;
+        const onToonflowPage = state.uiPage === 'toonflow';
+        backToDashboard().finally(() => {
+          if (onToonflowPage) window.MuseDeckToonflowUI?.showError(message);
+          else toast('error', `Toonflow 工作台加载失败：${message}`);
+        });
+      }
     });
     api.onGroupProgress((payload) => handleGroupProgress(payload));
   } catch (err) {
@@ -1201,10 +1211,18 @@ function applyWorkspaceState() {
   const active = Boolean(state.workspace && state.workspace.activeId);
   document.body.classList.toggle('workspace', active);
   const activeId = active ? state.workspace.activeId : null;
+  const extras = (state.workspace && Array.isArray(state.workspace.extras)) ? state.workspace.extras : [];
+  const activeExtra = activeId ? extras.find((entry) => entry && entry.id === activeId) : null;
   const runtime = (state.data && state.data.runtime && activeId) ? state.data.runtime[activeId] : null;
-  const loading = Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
+  const loading = activeExtra ? !activeExtra.loaded : Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
   document.body.classList.toggle('workspace-loading', loading);
   if (els.wsLoading) els.wsLoading.hidden = !loading;
+  const wsTitle = $('#ws-loading-title');
+  const wsDesc = $('#ws-loading-desc');
+  if (wsTitle) wsTitle.textContent = activeExtra ? '正在打开 Toonflow 工作台' : '正在加载账号页面';
+  if (wsDesc) wsDesc.textContent = activeExtra
+    ? 'Toonflow 在后台运行并嵌入当前窗口，不需要单独打开应用'
+    : '通过该账号的代理线路连接 muse.ai，慢一点是正常的';
   setUiPage(state.uiPage || 'accounts');
 }
 
@@ -2391,7 +2409,7 @@ function renderChatMessages() {
   }
   const nodes = messages.map((message) => {
     if (message.role === 'system') {
-      return el('div', { class: 'chat-system' }, message.text);
+      return el('div', { class: message.tool ? 'chat-system chat-system-tool' : 'chat-system' }, message.text);
     }
     if (message.role === 'error') {
       return el('div', { class: 'chat-msg error' },
@@ -2427,82 +2445,152 @@ function renderChatMessages() {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
+const TOONFLOW_MAX_STEPS = 6;
+
+function extractToonflowActions(text) {
+  const actions = [];
+  const re = /```toonflow\s*([\s\S]*?)```/gi;
+  let match;
+  while ((match = re.exec(String(text || '')))) {
+    let parsed = null;
+    try { parsed = JSON.parse(match[1].trim()); } catch { continue; }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || typeof item.tool !== 'string' || !item.tool.trim()) continue;
+      const args = item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments)
+        ? item.arguments
+        : (item.args && typeof item.args === 'object' && !Array.isArray(item.args) ? item.args : {});
+      actions.push({ tool: item.tool.trim(), arguments: args });
+    }
+  }
+  return actions;
+}
+
+function stripToonflowBlocks(text) {
+  return String(text || '').replace(/```toonflow[\s\S]*?```/gi, '').trim();
+}
+
+function formatToonflowToolResults(results) {
+  const lines = (Array.isArray(results) ? results : []).slice(0, 8).map((item) => {
+    const name = item && item.tool ? item.tool : '工具';
+    if (!item || !item.ok) return `- ${name} 失败：${String((item && item.error) || '未知错误').slice(0, 180)}`;
+    const raw = item.text || (typeof item.result === 'string' ? item.result : JSON.stringify(item.result));
+    const text = String(raw || '成功').replace(/\s+/g, ' ').trim();
+    return `- ${name} 成功：${text.slice(0, 180)}${text.length > 180 ? '…' : ''}`;
+  });
+  return `Toonflow 工具执行结果：\n${lines.join('\n')}`;
+}
+
 async function chatTurnResult(runId, account, options) {
-  if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
-  setChatStatus(`「${account.name}」正在回复…`);
-  const messages = state.chat.messages
-    .filter((message) => message.role === 'user' || message.role === 'member')
-    .map((message) => ({
-      role: message.role,
-      name: message.name,
-      text: message.text,
-      ...(Array.isArray(message.media) && message.media.length ? { media: message.media } : {}),
-    }));
-  if (options.mode === 'chat' && options.userMessage) {
-    const last = messages[messages.length - 1];
-    if (last && last.role === 'user' && last.text === options.userMessage) messages.pop();
-  }
-  let response = null;
-  const stageName = skillNameById(account.skillId) || '';
-  try {
-    const group = state.chat.singleId ? null : currentGroup();
-    response = await api.chatTurn({
-      id: account.id,
-      memberKind: account.kind === 'agent' ? 'agent' : 'account',
-      mode: options.mode,
-      single: Boolean(state.chat.singleId),
-      groupId: group ? group.id : '',
-      topic: state.chat.topic,
-      notice: group ? group.notice || '' : '',
-      userMessage: options.userMessage || '',
-      messages,
-      round: options.round,
-      rounds: options.rounds,
-      taskStart: Boolean(options.taskStart),
-      handoff: Boolean(options.handoff),
-      // Video generation is a long tool call. Text stations still get the
-      // short budget; aa gets up to 30 minutes before the turn is abandoned.
-      timeoutMs: stageName === '剪辑' ? 30 * 60 * 1000 : 180000,
-    });
-  } catch (err) {
+  const baseOptions = options || {};
+  let current = { ...baseOptions };
+  let last = { ok: false, error: '' };
+  for (let step = 0; step < TOONFLOW_MAX_STEPS; step += 1) {
+    if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
+    setChatStatus(`「${account.name}」正在回复…`);
+    const messages = state.chat.messages
+      .filter((message) => message.role === 'user' || message.role === 'member')
+      .map((message) => ({
+        role: message.role,
+        name: message.name,
+        text: message.text,
+        ...(Array.isArray(message.media) && message.media.length ? { media: message.media } : {}),
+      }));
+    if (current.mode === 'chat' && current.userMessage) {
+      const lastMessage = messages[messages.length - 1];
+      if (lastMessage && lastMessage.role === 'user' && lastMessage.text === current.userMessage) messages.pop();
+    }
+    let response = null;
+    const stageName = skillNameById(account.skillId) || '';
+    try {
+      const group = state.chat.singleId ? null : currentGroup();
+      response = await api.chatTurn({
+        id: account.id,
+        memberKind: account.kind === 'agent' ? 'agent' : 'account',
+        mode: current.mode,
+        single: Boolean(state.chat.singleId),
+        groupId: group ? group.id : '',
+        topic: state.chat.topic,
+        notice: group ? group.notice || '' : '',
+        userMessage: current.userMessage || '',
+        messages,
+        round: current.round,
+        rounds: current.rounds,
+        taskStart: Boolean(current.taskStart),
+        handoff: Boolean(current.handoff),
+        toonflowDrive: true,
+        // Video generation is a long tool call. Text stations still get the
+        // short budget; aa gets up to 30 minutes before the turn is abandoned.
+        timeoutMs: stageName === '剪辑' ? 30 * 60 * 1000 : 180000,
+      });
+    } catch (err) {
+      if (runId !== state.chat.runId) return { ok: false, error: '' };
+      state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
+      renderChatMessages();
+      persistChatHistorySoon();
+      return { ok: false, error: err.message, retryable: false };
+    }
     if (runId !== state.chat.runId) return { ok: false, error: '' };
-    state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
-    renderChatMessages();
-    persistChatHistorySoon();
-    return { ok: false, error: err.message, retryable: false };
-  }
-  if (runId !== state.chat.runId) return { ok: false, error: '' };
-  const result = response && response.result;
-  const resultMedia = result && Array.isArray(result.media) && result.media.length ? result.media : undefined;
-  if (result && result.ok && (result.text || resultMedia)) {
+    const result = response && response.result;
+    const resultMedia = result && Array.isArray(result.media) && result.media.length ? result.media : undefined;
+    if (!(result && result.ok && (result.text || resultMedia))) {
+      state.chat.messages.push({
+        role: 'error',
+        id: account.id,
+        name: account.name,
+        text: (result && result.error) || '没有收到回复',
+      });
+      renderChatMessages();
+      persistChatHistorySoon();
+      return { ok: false, error: (result && result.error) || '没有收到回复', text: '', incomplete: false };
+    }
+    const rawText = result.text || '';
+    const actions = extractToonflowActions(rawText);
+    const displayText = actions.length ? stripToonflowBlocks(rawText) : rawText;
     const roleLabel = skillNameById(account.skillId) || '';
     state.chat.messages.push({
       role: 'member',
       id: account.id,
       name: account.name,
       roleLabel,
-      text: result.text || '',
+      text: displayText || (actions.length ? '（正在操作 Toonflow…）' : ''),
       ...(resultMedia ? { media: resultMedia } : {}),
       estimated: Boolean(result.estimated),
       ts: Date.now(),
     });
-  } else {
-    state.chat.messages.push({
-      role: 'error',
-      id: account.id,
-      name: account.name,
-      text: (result && result.error) || '没有收到回复',
-    });
+    renderChatMessages();
+    persistChatHistorySoon();
+    last = {
+      ok: true,
+      error: '',
+      text: displayText || rawText,
+      incomplete: Boolean(result.incomplete),
+    };
+    if (!actions.length || typeof api.toonflowTools !== 'function') return last;
+    setChatStatus(`「${account.name}」正在操作 Toonflow…`);
+    let toolResults;
+    try {
+      toolResults = await api.toonflowTools(actions);
+    } catch (err) {
+      toolResults = actions.map((action) => ({ tool: action.tool, ok: false, error: err.message || String(err) }));
+    }
+    if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
+    const summary = formatToonflowToolResults(toolResults);
+    state.chat.messages.push({ role: 'system', text: summary, tool: true, ts: Date.now() });
+    renderChatMessages();
+    persistChatHistorySoon();
+    const compactSummary = summary.length > 520 ? `${summary.slice(0, 519)}…` : summary;
+    current = {
+      ...baseOptions,
+      mode: 'chat',
+      round: undefined,
+      rounds: undefined,
+      taskStart: false,
+      handoff: false,
+      userMessage: `系统已执行你在 Toonflow 发起的工具调用，结果如下：\n${compactSummary}\n请根据结果继续；需要继续操作就再输出 \`\`\`toonflow 代码块，全部完成后不要再输出该代码块，直接给出最终答复。`,
+    };
   }
-  renderChatMessages();
-  persistChatHistorySoon();
-  const turnOk = Boolean(result && result.ok && (result.text || resultMedia));
-  return {
-    ok: turnOk,
-    error: turnOk ? '' : ((result && result.error) || '没有收到回复'),
-    text: (result && result.text) || '',
-    incomplete: Boolean(result && result.incomplete),
-  };
+  return last;
 }
 
 async function chatTurnFor(runId, account, options) {
@@ -3631,7 +3719,8 @@ function bindEvents() {
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
   $('#nav-toonflow')?.addEventListener('click', async () => {
-    if (state.workspace && state.workspace.activeId) await backToDashboard();
+    const activeId = state.workspace && state.workspace.activeId;
+    if (activeId && activeId !== 'toonflow-workspace') await backToDashboard();
     showPane('toonflow');
     setUiPage('toonflow');
     window.MuseDeckToonflowUI?.open();

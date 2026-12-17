@@ -40,8 +40,36 @@ const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, publicAccount, publicSettings, publicAgent, appInfo } = require('./view');
 const { validateIpcArgs } = require('./lib/ipcContract');
-const { discoverConfig: discoverToonflowConfig, ToonflowMcpClient, buildStatus: buildToonflowStatus } = require('./lib/toonflowMcp');
+const { discoverConfig: discoverToonflowConfig, ToonflowMcpClient, buildStatus: buildToonflowStatus, webUrlFor: toonflowWebUrl, readDesktopRuntime: readToonflowDesktopRuntime, pickConnection: pickToonflowConnection, buildToolCall: buildToonflowToolCall } = require('./lib/toonflowMcp');
 const net = require('node:net');
+const { spawn, spawnSync } = require('node:child_process');
+
+const TOONFLOW_VIEW_ID = 'toonflow-workspace';
+const TOONFLOW_TOOL_GUIDE = [
+  '【Toonflow 操控】你可以直接操作本机 Toonflow（它已在后台运行并嵌入 MuseDeck，无需用户手动点击）。',
+  '需要调用工具时，在回复末尾输出一个代码块（JSON 数组）：',
+  '```toonflow',
+  '[{"tool":"工具名","arguments":{}}]',
+  '```',
+  'MuseDeck 会自动执行并把结果返回给你继续（最多 6 轮）。全部完成后不要再输出该代码块，直接给最终答复。',
+  '常用工具与参数：',
+  '- getAppState{}（查看当前连接/项目/面板）',
+  '- createProject{"name":"项目名"}（新建并打开项目，自动创建首个画布）',
+  '- openProject{"directory":"已存在的项目目录"}',
+  '- getCanvas{"include":["canvases","nodeTypes"]}（查看画布列表、节点类型与当前节点）',
+  '- addCanvas{"name":"画布名"}',
+  '- addNode{"type":"节点类型","position":{"x":0,"y":0},"label":"显示名"}',
+  '- getNodeTools{"nodeIds":["节点id"]}（查该节点可用操作 node:xxx 及参数）',
+  '- nodeTools{"nodeId":"节点id","name":"node:xxx","args":{}}（执行节点操作，如设置提示词、生成）',
+  '- connectNodes{"connections":[{"source":"源id","sourceHandle":"源输出","target":"目标id","targetHandle":"目标输入"}]}',
+  '- moveNodes / renameNodes / deleteNodes / switchCanvas / workspaceFiles / read / write / edit',
+  'target（connectionId/directory/canvasId）由 MuseDeck 自动补全，不要自己填写。生成图片/视频前先用 getNodeTools 查清参数。',
+].join('\n');
+const TOONFLOW_BLOCK_RE = /```toonflow[\s\S]*?```/gi;
+
+function stripToonflowBlocks(text) {
+  return String(text || '').replace(TOONFLOW_BLOCK_RE, '').trim();
+}
 
 async function fetchGeoForIp(ip) {
   try {
@@ -581,7 +609,7 @@ function registerIpc(ctx) {
     } : null;
     const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
     if (agent) {
-      const prompt = buildTurnPrompt({
+      let prompt = buildTurnPrompt({
         mode: payload.mode,
         topic: payload.topic,
         notice: payload.notice,
@@ -593,6 +621,7 @@ function registerIpc(ctx) {
         rounds: payload.rounds,
         single: Boolean(payload && payload.single),
       });
+      if (payload && payload.toonflowDrive === true) prompt = `${prompt}\n\n${TOONFLOW_TOOL_GUIDE}`;
       const result = await executeAgentTurn({
         agent,
         skill,
@@ -605,6 +634,7 @@ function registerIpc(ctx) {
         rounds: payload.rounds,
         single: Boolean(payload && payload.single),
         timeoutMs: payload.timeoutMs,
+        toolGuide: payload && payload.toonflowDrive === true ? TOONFLOW_TOOL_GUIDE : '',
       });
       return { prompt, result };
     }
@@ -660,8 +690,8 @@ function registerIpc(ctx) {
         skill: installSkill,
         notice: noticeText,
         single,
-      })}\n\n${taskPrompt}`
-      : taskPrompt;
+      })}\n\n${taskPrompt}${payload && payload.toonflowDrive === true ? `\n\n${TOONFLOW_TOOL_GUIDE}` : ''}`
+      : (payload && payload.toonflowDrive === true ? `${taskPrompt}\n\n${TOONFLOW_TOOL_GUIDE}` : taskPrompt);
     const onSent = installNeeded ? () => {
       const page = conversationKey(typeof windows.getUrl === 'function' ? windows.getUrl(account.id) : '') || pageBefore;
       account.skillSync = {
@@ -684,7 +714,7 @@ function registerIpc(ctx) {
       const stage = stageForSkill(baseSkill && baseSkill.name, memberName);
       const index = stage ? STAGE_ORDER.findIndex((entry) => entry.key === stage.key) : -1;
       const fallbackNext = index >= 0 ? STAGE_ORDER[(index + 1) % STAGE_ORDER.length].key : '';
-      const replyText = String(result.text || '').trim()
+      const replyText = stripToonflowBlocks(result.text) || String(result.text || '').trim()
         || (Array.isArray(result.media) && result.media.length ? '（已生成成片，未附【交接】）' : '');
       if (replyText) {
         group.brief = updateBriefFromReply(sharedBrief, {
@@ -1256,14 +1286,25 @@ function registerIpc(ctx) {
     return publicSettings(next);
   });
 
-  // ---- Toonflow 直连（官方本地 MCP，Streamable HTTP） ----
-  // No manual folder bridge: MuseDeck talks to the running Toonflow MCP endpoint
-  // directly. If Toonflow is not running, connect() launches it via the official
-  // launcher first. Canvas/node tools still need a connected Toonflow page (an
-  // official limitation); workspace file tools work without one.
+  // ---- Toonflow 内嵌工作台 + 官方本地 MCP（Streamable HTTP） ----
+  // Single-window design: MuseDeck starts the Toonflow host in the background
+  // (its own window is hidden), embeds its official web workbench inside the
+  // MuseDeck main window, and lets Muse agents drive it through MCP tool calls.
 
   let toonflowClient = null;
   let toonflowClientKey = '';
+  let toonflowTools = null;
+  let toonflowToolsKey = '';
+  let toonflowStarting = null;
+  let toonflowOwnedPid = 0;
+  let toonflowHideWatcher = null;
+  let toonflowQueue = Promise.resolve();
+  // The desktop host has its own hidden page connected over MCP, and the
+  // embedded workbench registers a second connection. Remember which one is
+  // the visible workbench so agent tool calls drive the page the user sees.
+  let toonflowViewConnectionId = '';
+  const toonflowHostConnectionIds = new Set();
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function isPortListening(url) {
     if (!url) return Promise.resolve(false);
@@ -1283,8 +1324,10 @@ function registerIpc(ctx) {
   function toonflowClientFor(config) {
     const key = `${config.url}|${config.token}`;
     if (!toonflowClient || toonflowClientKey !== key) {
-      toonflowClient = new ToonflowMcpClient({ url: config.url, token: config.token, timeoutMs: 8000 });
+      toonflowClient = new ToonflowMcpClient({ url: config.url, token: config.token, timeoutMs: 20000 });
       toonflowClientKey = key;
+      toonflowTools = null;
+      toonflowToolsKey = '';
     }
     return toonflowClient;
   }
@@ -1307,20 +1350,342 @@ function registerIpc(ctx) {
     };
   }
 
+  // Hide the Toonflow desktop host window on Windows: its web workbench is
+  // embedded in MuseDeck, so a second visible window would break single-window.
+  // The page and MCP server keep working while hidden (verified live).
+  // On a fresh launch Toonflow first shows a splash window and only later the
+  // main window, so the watcher keeps running for a while after the first hide
+  // instead of exiting immediately.
+  function hideToonflowHostWindow({ watch = false } = {}) {
+    if (process.platform !== 'win32' || ctx.isSmoke) return;
+    if (toonflowHideWatcher) return;
+    const maxIterations = watch ? 120 : 4;
+    const lingerAfterHide = watch ? 40 : 0;
+    const script = [
+      "Add-Type @'",
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public class MuseDeckToonflowWin {',
+      '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);',
+      '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);',
+      '}',
+      "'@",
+      `$max = ${maxIterations}`,
+      `$linger = ${lingerAfterHide}`,
+      '$lastHid = -1',
+      'for ($i = 0; $i -lt $max; $i++) {',
+      '  $hid = $false',
+      '  foreach ($p in (Get-Process bun, Toonflow, startupLauncher -ErrorAction SilentlyContinue)) {',
+      '    try {',
+      "      if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -like '*Toonflow*') {",
+      '        if ([MuseDeckToonflowWin]::IsWindowVisible($p.MainWindowHandle)) {',
+      '          [MuseDeckToonflowWin]::ShowWindow($p.MainWindowHandle, 0) | Out-Null',
+      '          $hid = $true',
+      '        }',
+      '      }',
+      '    } catch {}',
+      '  }',
+      '  if ($hid) { $lastHid = $i; if ($linger -le 0) { exit 2 } }',
+      '  if ($lastHid -ge 0 -and ($i - $lastHid) -ge $linger) { exit 2 }',
+      '  Start-Sleep -Milliseconds 500',
+      '}',
+      'if ($lastHid -ge 0) { exit 2 }',
+      'exit 0',
+    ].join('\n');
+    try {
+      const startedAt = Date.now();
+      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      toonflowHideWatcher = child;
+      const clear = () => { if (toonflowHideWatcher === child) toonflowHideWatcher = null; };
+      child.on('exit', (code) => {
+        logger.info('Toonflow 窗口隐藏脚本结束', { code, ms: Date.now() - startedAt });
+        clear();
+      });
+      child.on('error', (err) => {
+        logger.warn('Toonflow 窗口隐藏脚本失败', { error: err.message });
+        clear();
+      });
+      child.unref?.();
+    } catch (err) {
+      logger.warn('Toonflow 窗口隐藏脚本无法启动', { error: err.message });
+    }
+  }
+
+  async function toonflowWaitWeb(dataDir, timeoutMs = 15000) {
+    const deadline = Date.now() + timeoutMs;
+    let url = toonflowWebUrl(dataDir);
+    while (Date.now() < deadline) {
+      url = toonflowWebUrl(dataDir);
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(1500) });
+        if (res.ok) return url;
+      } catch {
+        // not ready yet
+      }
+      await sleep(500);
+    }
+    return '';
+  }
+
+  function connectionList(state) {
+    return ((state && state.connections) || []).filter((c) => c && c.id);
+  }
+
+  // Resolve the connection that belongs to the embedded workbench. Connections
+  // present before the view was mounted belong to the host's own hidden page.
+  function toonflowViewConnection(state) {
+    const list = connectionList(state);
+    if (toonflowViewConnectionId && list.some((c) => c.id === toonflowViewConnectionId)) {
+      return toonflowViewConnectionId;
+    }
+    toonflowViewConnectionId = '';
+    const candidates = list.filter((c) => !toonflowHostConnectionIds.has(c.id));
+    if (!candidates.length) return '';
+    // The newest page registers last; a reloaded workbench replaces its old id.
+    toonflowViewConnectionId = candidates[candidates.length - 1].id;
+    return toonflowViewConnectionId;
+  }
+
+  function rememberHostConnections(state) {
+    for (const conn of connectionList(state)) {
+      if (conn.id !== toonflowViewConnectionId) toonflowHostConnectionIds.add(conn.id);
+    }
+  }
+
+  async function openToonflowView(config, { activate = false } = {}) {
+    const webUrl = await toonflowWaitWeb(config.dataDir, 15000);
+    if (!webUrl || !ctx.dashboard || !ctx.dashboard()) return '';
+    await windows.openExtraView({
+      id: TOONFLOW_VIEW_ID,
+      url: webUrl,
+      title: 'Toonflow 工作台',
+      partition: 'persist:musedeck-toonflow',
+      activate,
+    });
+    return webUrl;
+  }
+
+  // Canvas tools need a Toonflow page connected over MCP. Muse agents must be
+  // able to work without the user opening anything first, so when the embedded
+  // workbench is not mounted we mount it and wait for its page connection.
+  // Tool calls then target that page, so the workbench keeps showing the
+  // project/canvas the agents operate on.
+  //
+  // The Toonflow SPA only finishes rendering its workspace route (home ->
+  // project canvas) while the view is actually shown: a hidden view accepts
+  // tool calls once a canvas is open, but a hidden home -> workspace transition
+  // never settles and the MCP call times out. So the view is brought to the
+  // front on first mount, when the agent opens/switches projects, and whenever
+  // the workbench is still sitting on the home screen.
+  async function toonflowEnsurePage(config, client, { activate = false } = {}) {
+    let state = await client.getAppState();
+    const mounted = typeof windows.hasExtraView === 'function' && windows.hasExtraView(TOONFLOW_VIEW_ID);
+    if (!mounted) {
+      rememberHostConnections(state);
+      toonflowViewConnectionId = '';
+      try {
+        await openToonflowView(config, { activate: true });
+      } catch (err) {
+        logger.warn('自动打开 Toonflow 工作台失败', { error: err.message });
+      }
+      for (let i = 0; i < 24; i += 1) {
+        await sleep(500);
+        state = await client.getAppState();
+        if (toonflowViewConnection(state)) return state;
+      }
+      return state;
+    }
+    const viewId = toonflowViewConnection(state);
+    const viewConn = viewId ? connectionList(state).find((c) => c.id === viewId) : null;
+    const atHome = !viewConn || !(viewConn.state && viewConn.state.directory);
+    const activeId = typeof windows.workspaceState === 'function' ? windows.workspaceState().activeId : '';
+    if ((activate || atHome) && activeId !== TOONFLOW_VIEW_ID) {
+      try {
+        const webUrl = toonflowWebUrl(config.dataDir);
+        if (webUrl && ctx.dashboard && ctx.dashboard()) {
+          await windows.openExtraView({
+            id: TOONFLOW_VIEW_ID,
+            url: webUrl,
+            title: 'Toonflow 工作台',
+            partition: 'persist:musedeck-toonflow',
+            activate: true,
+          });
+        }
+      } catch (err) {
+        logger.warn('切换 Toonflow 工作台失败', { error: err.message });
+      }
+    }
+    return state;
+  }
+
+  async function toonflowOpenProjectInView(client, directory) {
+    const before = await client.getAppState();
+    const viewId = toonflowViewConnection(before);
+    const conn = (viewId && connectionList(before).find((c) => c.id === viewId))
+      || pickToonflowConnection(before, '', viewId);
+    if (!conn) throw new Error('Toonflow 页面尚未连接：请先打开 Toonflow 工作台');
+    await client.callTool('openProject', { target: { connectionId: conn.id }, args: { directory } });
+    for (let i = 0; i < 12; i += 1) {
+      await sleep(300);
+      const next = await client.getAppState();
+      const cur = connectionList(next).find((c) => c.id === conn.id) || pickToonflowConnection(next, directory);
+      if (cur && cur.state && cur.state.directory === directory) return { state: next, connectionId: cur.id };
+    }
+    return { state: await client.getAppState(), connectionId: conn.id };
+  }
+
+  async function toonflowStartHost(config) {
+    const child = spawn(config.launcherPath, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    hideToonflowHostWindow({ watch: true });
+    for (let i = 0; i < 40; i += 1) {
+      await sleep(1000);
+      const next = discoverToonflowConfig();
+      if (await isPortListening(next.url)) {
+        // Wait for the web workbench too: desktopRuntime.json is written by
+        // the same host process, so its pid is trustworthy only once the web
+        // port answers (a stale file from a previous run may still be there).
+        const webUrl = await toonflowWaitWeb(next.dataDir, 12000);
+        const rt = readToonflowDesktopRuntime(next.dataDir);
+        toonflowOwnedPid = rt && webUrl ? rt.pid : 0;
+        return { config: next, started: true };
+      }
+    }
+    throw new Error('已尝试启动 Toonflow，但 40 秒内未检测到 MCP 端口（请确认 Toonflow 设置→MCP 已开启）');
+  }
+
   async function toonflowEnsureRunning() {
-    let config = discoverToonflowConfig();
-    if (await isPortListening(config.url)) return { config, started: false };
-    if (!config.launcherPath) {
-      throw new Error('未找到 Toonflow 启动程序（startupLauncher.exe），请确认 Toonflow 已正确安装');
+    if (toonflowStarting) return toonflowStarting;
+    toonflowStarting = (async () => {
+      let config = discoverToonflowConfig();
+      if (await isPortListening(config.url)) {
+        hideToonflowHostWindow();
+        return { config, started: false };
+      }
+      if (!config.launcherPath) {
+        throw new Error('未找到 Toonflow 启动程序（startupLauncher.exe），请确认 Toonflow 已正确安装');
+      }
+      return toonflowStartHost(config);
+    })();
+    try {
+      return await toonflowStarting;
+    } finally {
+      toonflowStarting = null;
     }
-    const err = await shell.openPath(config.launcherPath);
-    if (err) throw new Error(`启动 Toonflow 失败：${err}`);
-    for (let i = 0; i < 30; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      config = discoverToonflowConfig();
-      if (await isPortListening(config.url)) return { config, started: true };
+  }
+
+  async function toonflowAutoStart() {
+    if (ctx.isSmoke) return { running: false, skipped: true };
+    try {
+      const { config, started } = await toonflowEnsureRunning();
+      const webUrl = await toonflowWaitWeb(config.dataDir, 20000);
+      logger.info('Toonflow 后台已就绪', { started, webUrl, ready: Boolean(webUrl) });
+      return { running: true, webUrl, ready: Boolean(webUrl), started };
+    } catch (err) {
+      logger.warn('Toonflow 后台自启动失败', { error: err.message });
+      return { running: false, error: err.message || String(err) };
     }
-    throw new Error('已尝试启动 Toonflow，但 30 秒内未检测到 MCP 端口（请确认 Toonflow 设置→MCP 已开启）');
+  }
+
+  function toonflowShutdownIfOwned() {
+    if (!toonflowOwnedPid) return;
+    const pid = toonflowOwnedPid;
+    toonflowOwnedPid = 0;
+    try {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } catch {
+      // best effort
+    }
+  }
+
+  async function toonflowClientReady() {
+    const { config } = await toonflowEnsureRunning();
+    const client = toonflowClientFor(config);
+    await client.initialize();
+    return { client, config };
+  }
+
+  async function toonflowSchemas(client, config, { refresh = false } = {}) {
+    const key = `${config.url}|${config.token}`;
+    if (refresh || !toonflowTools || toonflowToolsKey !== key) {
+      const list = await client.listTools();
+      toonflowTools = Array.isArray(list) ? list : [];
+      toonflowToolsKey = key;
+    }
+    return toonflowTools;
+  }
+
+  // Bridge-only helper: create a fresh project folder, then let Toonflow's
+  // openProject initialize the workspace (first canvas, project list entry).
+  async function toonflowCreateProject(client, rawArgs) {
+    const name = String((rawArgs && (rawArgs.name || rawArgs.title)) || '').trim();
+    if (!name) throw new Error('createProject 需要 name（项目名）');
+    const state = await client.getAppState();
+    const viewId = toonflowViewConnection(state);
+    const conn = (viewId && connectionList(state).find((c) => c.id === viewId)) || pickToonflowConnection(state);
+    if (!conn) throw new Error('Toonflow 页面尚未连接：请先打开 Toonflow 工作台');
+    let directory = typeof (rawArgs && rawArgs.directory) === 'string' ? rawArgs.directory.trim() : '';
+    if (!directory) {
+      const list = (conn.state && conn.state.projectList) || [];
+      const root = list.length && list[0].directory
+        ? path.dirname(list[0].directory)
+        : (state.workspaceRoot || '');
+      if (!root) throw new Error('找不到 Toonflow 项目根目录，请在 createProject 里传入 directory');
+      const safe = name.replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '').slice(0, 60) || `project-${Date.now()}`;
+      directory = path.join(root, safe);
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    await toonflowOpenProjectInView(client, directory);
+    const next = await client.getAppState();
+    const cur = connectionList(next).find((c) => c.id === conn.id) || pickToonflowConnection(next, directory);
+    return { directory, name, canvasId: (cur && cur.state && cur.state.directory === directory && cur.state.canvasId) || '', connectionId: conn.id };
+  }
+
+  async function toonflowExecuteOne(client, config, action) {
+    const tool = String((action && action.tool) || '').trim();
+    if (!tool) throw new Error('缺少工具名');
+    const rawArgs = action && action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
+      ? action.arguments
+      : {};
+    if (tool === 'getAppState') {
+      const { data, text } = await client.callTool('getAppState', {});
+      return data !== null ? data : text;
+    }
+    if (tool === 'createProject') return toonflowCreateProject(client, rawArgs);
+    let schemas = await toonflowSchemas(client, config);
+    if (!schemas.some((entry) => entry && entry.name === tool)) {
+      schemas = await toonflowSchemas(client, config, { refresh: true });
+    }
+    if (!schemas.some((entry) => entry && entry.name === tool)) {
+      throw new Error(`未知的 Toonflow 工具：${tool}`);
+    }
+    const state = await client.getAppState();
+    const call = buildToonflowToolCall(tool, rawArgs, { tools: schemas, state, preferConnectionId: toonflowViewConnection(state) });
+    const { data, text } = await client.callTool(call.name, call.args);
+    return data !== null ? data : text;
+  }
+
+  async function toonflowRunActions(actions) {
+    const list = Array.isArray(actions) ? actions.slice(0, 12) : [];
+    if (!list.length) throw new Error('没有可执行的 Toonflow 工具调用');
+    const { client, config } = await toonflowClientReady();
+    const opensProject = list.some((action) => action && (action.tool === 'createProject' || action.tool === 'openProject'));
+    await toonflowEnsurePage(config, client, { activate: opensProject });
+    const results = [];
+    for (const action of list) {
+      const tool = String((action && action.tool) || '').trim();
+      try {
+        const value = await toonflowExecuteOne(client, config, action);
+        const text = typeof value === 'string' ? value : JSON.stringify(value);
+        results.push({ tool, ok: true, result: value, text: String(text || '').slice(0, 6000) });
+      } catch (err) {
+        results.push({ tool, ok: false, error: err.message || String(err) });
+      }
+    }
+    return results;
   }
 
   handle('toonflow:status', async () => {
@@ -1373,18 +1738,68 @@ function registerIpc(ctx) {
     return { ...summarizeToonflowStatus(status), running: true, started };
   });
 
+  handle('toonflow:workspace-open', async () => {
+    if (ctx.isSmoke) return { available: false, smoke: true };
+    const { config, started } = await toonflowEnsureRunning();
+    const webUrl = await toonflowWaitWeb(config.dataDir, 20000);
+    if (!webUrl) throw new Error('Toonflow 网页工作台尚未就绪，请稍后重试');
+    hideToonflowHostWindow();
+    const win = ctx.dashboard();
+    if (!win || win.isDestroyed()) throw new Error('MuseDeck 主窗口不可用');
+    const mounted = typeof windows.hasExtraView === 'function' && windows.hasExtraView(TOONFLOW_VIEW_ID);
+    if (!mounted) {
+      try {
+        const client = toonflowClientFor(config);
+        await client.initialize();
+        rememberHostConnections(await client.getAppState());
+      } catch {
+        // tracking the view connection is best-effort
+      }
+      toonflowViewConnectionId = '';
+    }
+    const opened = await windows.openExtraView({
+      id: TOONFLOW_VIEW_ID,
+      url: webUrl,
+      title: 'Toonflow 工作台',
+      partition: 'persist:musedeck-toonflow',
+    });
+    if (opened.mode === 'unavailable') {
+      await shell.openExternal(webUrl);
+      return { available: false, external: true, url: webUrl, started };
+    }
+    if (!mounted || !opened.reused) {
+      try {
+        const client = toonflowClientFor(config);
+        await client.initialize();
+        for (let i = 0; i < 16; i += 1) {
+          await sleep(500);
+          if (toonflowViewConnection(await client.getAppState())) break;
+        }
+      } catch {
+        // the view still loads even if connection tracking is delayed
+      }
+    }
+    return { available: true, url: webUrl, started, reused: Boolean(opened.reused) };
+  });
+
+  handle('toonflow:tools', (actions) => {
+    const run = toonflowQueue.then(() => toonflowRunActions(actions));
+    toonflowQueue = run.catch(() => {});
+    return run;
+  });
+
   handle('toonflow:open-project', async (directory) => {
     const dir = String(directory || '').trim();
     if (!dir || !fs.existsSync(dir)) throw new Error('项目目录不存在');
-    const config = discoverToonflowConfig();
-    const client = toonflowClientFor(config);
-    await client.initialize();
-    const opened = await client.openProject(dir);
+    const { client, config } = await toonflowClientReady();
+    await toonflowEnsurePage(config, client, { activate: true });
+    const opened = await toonflowOpenProjectInView(client, dir);
     const status = await buildToonflowStatus({ client, config, pageConnected: true });
+    const cur = connectionList(opened.state).find((c) => c.id === opened.connectionId) || pickToonflowConnection(opened.state, dir);
     return {
       ...summarizeToonflowStatus(status),
       connectionId: opened.connectionId,
-      directory: (opened.state.connections[0] && opened.state.connections[0].state.directory) || dir,
+      directory: (cur && cur.state && cur.state.directory) || dir,
       running: true,
     };
   });
@@ -1392,9 +1807,7 @@ function registerIpc(ctx) {
   handle('toonflow:canvas', async (directory, canvasId) => {
     const dir = String(directory || '').trim();
     if (!dir) throw new Error('缺少项目目录');
-    const config = discoverToonflowConfig();
-    const client = toonflowClientFor(config);
-    await client.initialize();
+    const { client } = await toonflowClientReady();
     const { canvas, nodes } = await client.readCanvas(dir, canvasId ? String(canvasId) : '');
     return {
       canvasId: canvas.canvasId || canvas.id || canvasId || '',
@@ -1434,6 +1847,12 @@ function registerIpc(ctx) {
     await shell.openExternal(info.releasesUrl);
     return true;
   });
+
+  return {
+    toonflowAutoStart,
+    toonflowShutdownIfOwned,
+    toonflowEnsureRunning,
+  };
 }
 
 module.exports = { registerIpc };

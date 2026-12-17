@@ -94,6 +94,10 @@ class AccountWindows {
     this.userAgent = buildUserAgent();
 
     this.entries = new Map();
+    // Non-account workspace views (e.g. the embedded Toonflow workbench).
+    // Kept separate from account entries so account limits, sleep timers and
+    // runtime state never count them.
+    this.extras = new Map();
     this.opening = new Map();
     this.deleting = new Map();
     this.cancelledOpens = new Set();
@@ -265,6 +269,13 @@ class AccountWindows {
         // view outside the host window's content area prevents Chromium
         // from laying it out at all (verified live: 0x0 rects, composer
         // never appears), so bounds must remain the normal content rect.
+        entry.view.setBounds(bounds);
+      } catch {
+        // view is closing
+      }
+    }
+    for (const entry of this.extras.values()) {
+      try {
         entry.view.setBounds(bounds);
       } catch {
         // view is closing
@@ -1000,8 +1011,190 @@ class AccountWindows {
     return true;
   }
 
+  /* ---------------- extra workspace views (Toonflow workbench) ---------------- */
+
+  /**
+   * Open a non-account page (the Toonflow web workbench) inside the host
+   * window's main area. Reuses the same bounds/visibility contract as account
+   * views, so it feels like part of MuseDeck rather than another app window.
+   */
+  /** True when the extra (Toonflow) view is currently mounted in the host. */
+  hasExtraView(id) {
+    return this.extras.has(id);
+  }
+
+  async openExtraView({ id, url, title, partition = 'persist:musedeck-toonflow', activate = true } = {}) {
+    if (!id || !url) throw new Error('缺少工作区参数');
+    if (!this.host || this.host.isDestroyed()) return { mode: 'unavailable' };
+    const existing = this.extras.get(id);
+    if (existing) {
+      existing.lastUsed = Date.now();
+      if (activate) this.#showExtra(id);
+      return { reused: true, mode: 'embedded' };
+    }
+    const ses = session.fromPartition(partition);
+    const extraAllowed = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
+    ses.setPermissionRequestHandler((_wc, permission, callback) => callback(extraAllowed.has(permission) || permissionAllowed(permission)));
+    ses.setPermissionCheckHandler((_wc, permission) => extraAllowed.has(permission) || permissionAllowed(permission));
+    const view = new WebContentsView({
+      webPreferences: {
+        partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: true,
+        webviewTag: false,
+        backgroundThrottling: false,
+      },
+    });
+    try {
+      view.setBackgroundColor(this.#themeBackground());
+    } catch {
+      // optional on some builds
+    }
+    const entry = {
+      id,
+      kind: 'extra',
+      view,
+      session: ses,
+      partition,
+      accountName: title || '工作区',
+      lastUsed: Date.now(),
+      loading: true,
+      loaded: false,
+      error: '',
+      loadSeq: 0,
+    };
+    this.extras.set(id, entry);
+    view.setVisible(false);
+    this.host.contentView.addChildView(view);
+    this.syncBounds();
+    this.#wireExtra(entry, url);
+    if (activate) this.#showExtra(id);
+    else this.#notifyWorkspace();
+    return { reused: false, mode: 'embedded' };
+  }
+
+  #wireExtra(entry, url) {
+    const wc = entry.view.webContents;
+    const seq = ++entry.loadSeq;
+    wc.setWindowOpenHandler(({ url: target }) => {
+      if (target && /^https?:/i.test(target)) shell.openExternal(target).catch(() => {});
+      return { action: 'deny' };
+    });
+    wc.on('did-start-loading', () => {
+      if (entry.loadSeq !== seq) return;
+      entry.loading = true;
+      entry.error = '';
+      this.#applyVisibility();
+    });
+    wc.on('did-finish-load', () => {
+      if (entry.loadSeq !== seq) return;
+      entry.loading = false;
+      entry.loaded = true;
+      entry.error = '';
+      this.#applyVisibility();
+      this.#notifyWorkspace();
+    });
+    // SPA route/hash updates can fire did-start-loading without a matching
+    // did-finish-load; settle the loading flag when the spinner stops.
+    wc.on('did-stop-loading', () => {
+      if (entry.loadSeq !== seq) return;
+      const wasLoading = entry.loading;
+      entry.loading = false;
+      if (!entry.error && !entry.loaded) entry.loaded = true;
+      if (wasLoading) {
+        this.#applyVisibility();
+        this.#notifyWorkspace();
+      }
+    });
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return;
+      entry.loading = false;
+      entry.loaded = false;
+      entry.error = `页面加载失败：${errorDescription || `错误 ${errorCode}`}`;
+      this.#applyVisibility();
+      this.#notifyWorkspace();
+    });
+    wc.on('render-process-gone', (_event, details) => {
+      this.logger.warn('工作区页面进程退出', { id: entry.id, reason: details && details.reason });
+      entry.loaded = false;
+      entry.loading = true;
+      setTimeout(() => {
+        if (!wc.isDestroyed()) wc.reload();
+      }, 1200);
+    });
+    wc.on('context-menu', (_event, params) => {
+      const items = [];
+      if (params.isEditable) {
+        items.push({ role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' });
+      } else if (params.selectionText) {
+        items.push({ role: 'copy', label: '复制' });
+      }
+      if (items.length) items.push({ type: 'separator' });
+      items.push({ label: '刷新', click: () => wc.reload() });
+      Menu.buildFromTemplate(items).popup({ window: this.host && !this.host.isDestroyed() ? this.host : undefined });
+    });
+    wc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const ctrl = input.control || input.meta;
+      if (input.key === 'F5' || (ctrl && input.key.toLowerCase() === 'r')) {
+        event.preventDefault();
+        wc.reload();
+      }
+    });
+    wc.loadURL(url).catch((err) => {
+      entry.loading = false;
+      entry.error = err && err.message ? err.message : String(err);
+      this.#applyVisibility();
+      this.#notifyWorkspace();
+    });
+  }
+
+  #showExtra(id, { focus = true } = {}) {
+    const entry = this.extras.get(id);
+    if (!entry || !this.host || this.host.isDestroyed()) return false;
+    this.activeId = id;
+    entry.lastUsed = Date.now();
+    this.syncBounds();
+    this.#applyVisibility();
+    this.#updateHostTitle();
+    if (focus) {
+      this.host.show();
+      this.host.focus();
+    }
+    this.#notifyWorkspace();
+    return true;
+  }
+
+  closeExtra(id) {
+    const entry = this.extras.get(id);
+    if (!entry) return false;
+    this.#destroyExtra(entry);
+    this.extras.delete(id);
+    if (this.activeId === id) this.activeId = null;
+    this.#applyVisibility();
+    this.#updateHostTitle();
+    this.#notifyWorkspace();
+    return true;
+  }
+
+  #destroyExtra(entry) {
+    this.#flushSessionStorage(entry.session);
+    try {
+      if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(entry.view);
+    } catch {
+      // already detached
+    }
+    try {
+      entry.view.webContents.close();
+    } catch {
+      // already destroyed
+    }
+  }
+
   hideWorkspace() {
-    if (!this.activeId && !this.#hasVisibleViews()) return false;
+    if (!this.activeId && !this.#hasVisibleViews() && !this.extras.size) return false;
     this.activeId = null;
     for (const entry of this.entries.values()) {
       if (entry.kind === 'view') {
@@ -1010,6 +1203,13 @@ class AccountWindows {
         } catch {
           // ignore
         }
+      }
+    }
+    for (const entry of this.extras.values()) {
+      try {
+        entry.view.setVisible(false);
+      } catch {
+        // ignore
       }
     }
     this.#updateHostTitle();
@@ -1028,6 +1228,22 @@ class AccountWindows {
       openIds: Array.from(this.entries.keys()),
       sleepingIds: Array.from(this.sleeping.keys()),
       sidebarWidth: this.layout.sidebarWidth,
+      extras: Array.from(this.extras.values()).map((entry) => {
+        let url = '';
+        try {
+          url = entry.view.webContents.getURL();
+        } catch {
+          // view is closing
+        }
+        return {
+          id: entry.id,
+          title: entry.accountName,
+          loaded: Boolean(entry.loaded),
+          loading: Boolean(entry.loading),
+          error: entry.error || '',
+          url,
+        };
+      }),
     };
   }
 
@@ -1076,11 +1292,27 @@ class AccountWindows {
         // ignore
       }
     }
+    for (const entry of this.extras.values()) {
+      // Extra views (Toonflow workbench) load visibly while active: the
+      // page registers its MCP connection after layout, and a hidden
+      // WebContentsView never hydrates.
+      const visible = entry.id === this.activeId && !this.overlay && !entry.error && (entry.loaded === true || entry.loading === true);
+      try {
+        entry.view.setVisible(visible);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   #updateHostTitle() {
     if (!this.host || this.host.isDestroyed()) return;
     if (this.activeId) {
+      const extra = this.extras.get(this.activeId);
+      if (extra) {
+        this.host.setTitle(`${extra.accountName || '工作区'} — MuseDeck`);
+        return;
+      }
       const account = this.getAccount(this.activeId);
       this.host.setTitle(account ? `${account.name} — MuseDeck` : 'MuseDeck');
     } else {
@@ -1377,6 +1609,10 @@ class AccountWindows {
       this.#destroyView(entry);
       this.entries.delete(entry.id);
     }
+    for (const entry of Array.from(this.extras.values())) {
+      this.#destroyExtra(entry);
+    }
+    this.extras.clear();
     this.activeId = null;
   }
 
@@ -1390,7 +1626,11 @@ class AccountWindows {
         entry.win.destroy();
       }
     }
+    for (const entry of Array.from(this.extras.values())) {
+      this.#destroyExtra(entry);
+    }
     this.entries.clear();
+    this.extras.clear();
     this.sleeping.clear();
     this.activeId = null;
     this.#notifyWorkspace();
@@ -1501,10 +1741,19 @@ class AccountWindows {
       // leave the frontmost view alone.
       if (this.rescueTokens.size === 0 && this.activeId === token.id) {
         const prevId = this.preRescueActiveId;
-        const prevEntry = prevId && prevId !== token.id ? this.entries.get(prevId) : null;
+        const prevEntry = prevId && prevId !== token.id
+          ? (this.entries.get(prevId) || this.extras.get(prevId))
+          : null;
         this.preRescueActiveId = null;
         if (prevEntry && prevEntry.kind === 'view') {
           this.#showOnly(prevId);
+        } else if (prevEntry && prevEntry.kind === 'extra') {
+          this.activeId = prevId;
+          prevEntry.lastUsed = Date.now();
+          this.syncBounds();
+          this.#applyVisibility();
+          this.#updateHostTitle();
+          this.#notifyWorkspace();
         } else {
           this.activeId = null;
           this.#applyVisibility();

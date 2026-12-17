@@ -11,6 +11,10 @@ const {
   parseSseMessages,
   ToonflowMcpClient,
   buildStatus,
+  readDesktopRuntime,
+  webUrlFor,
+  pickConnection,
+  buildToolCall,
 } = require('../src/main/lib/toonflowMcp');
 const { validateIpcArgs } = require('../src/main/lib/ipcContract');
 
@@ -236,10 +240,110 @@ test('buildStatus 汇总连接、页面与项目列表', async () => {
 test('toonflow IPC 契约校验参数类型', () => {
   assert.deepEqual(validateIpcArgs('toonflow:status', []), []);
   assert.deepEqual(validateIpcArgs('toonflow:connect', []), []);
+  assert.deepEqual(validateIpcArgs('toonflow:workspace-open', []), []);
+  assert.deepEqual(validateIpcArgs('toonflow:tools', [[{ tool: 'getAppState', arguments: {} }]]), [[{ tool: 'getAppState', arguments: {} }]]);
   assert.deepEqual(validateIpcArgs('toonflow:open-project', ['E:\\ws\\demo']), ['E:\\ws\\demo']);
   assert.deepEqual(validateIpcArgs('toonflow:canvas', ['E:\\ws\\demo', '']), ['E:\\ws\\demo', '']);
   assert.deepEqual(validateIpcArgs('toonflow:canvas', ['E:\\ws\\demo', null]), ['E:\\ws\\demo', null]);
   assert.throws(() => validateIpcArgs('toonflow:open-project', [123]), /应为 string/);
   assert.throws(() => validateIpcArgs('toonflow:canvas', []), /缺少第 1 个参数/);
+  assert.throws(() => validateIpcArgs('toonflow:tools', ['not-an-array']), /应为 object\[\]/);
   assert.throws(() => validateIpcArgs('series:catalog', []), /未注册的 IPC 通道/);
+});
+
+test('readDesktopRuntime 读取宿主端口，webUrlFor 回退默认端口', () => {
+  const { root, dataDir } = makeDataDir();
+  try {
+    assert.equal(readDesktopRuntime(dataDir), null);
+    assert.equal(webUrlFor(dataDir), 'http://127.0.0.1:56484/');
+    fs.writeFileSync(path.join(dataDir, 'desktopRuntime.json'), JSON.stringify({ pid: 4321, port: 56500 }));
+    assert.deepEqual(readDesktopRuntime(dataDir), { pid: 4321, port: 56500 });
+    assert.equal(webUrlFor(dataDir), 'http://127.0.0.1:56500/');
+    // Real install layout: stable/data -> stable/app/Resources/desktopRuntime.json
+    const resourcesDir = path.join(root, 'app', 'Resources');
+    fs.mkdirSync(resourcesDir, { recursive: true });
+    fs.writeFileSync(path.join(resourcesDir, 'desktopRuntime.json'), JSON.stringify({ pid: 9001, port: 56600 }));
+    assert.deepEqual(readDesktopRuntime(dataDir), { pid: 9001, port: 56600 });
+    assert.equal(webUrlFor(dataDir), 'http://127.0.0.1:56600/');
+    fs.writeFileSync(path.join(dataDir, 'desktopRuntime.json'), '{broken');
+    assert.deepEqual(readDesktopRuntime(dataDir), { pid: 9001, port: 56600 });
+    fs.rmSync(path.join(resourcesDir, 'desktopRuntime.json'));
+    assert.equal(readDesktopRuntime(dataDir), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('pickConnection 优先已打开项目，否则回退首个连接', () => {
+  const state = {
+    connections: [
+      { id: 'home', state: { panel: 'home' } },
+      { id: 'proj', state: { panel: 'canvas', directory: 'E:\\ws\\demo' } },
+    ],
+  };
+  assert.equal(pickConnection(state).id, 'proj');
+  assert.equal(pickConnection(state, 'E:\\ws\\other').id, 'proj');
+  assert.equal(pickConnection({ connections: [{ id: 'home', state: { panel: 'home' } }] }).id, 'home');
+  assert.equal(pickConnection({ connections: [] }), null);
+  assert.equal(pickConnection(null), null);
+
+  // The embedded workbench connection wins over the host's hidden page.
+  const twoPages = {
+    connections: [
+      { id: 'host', state: { panel: 'canvas', directory: 'E:\\ws\\old' } },
+      { id: 'view', state: { panel: 'home' } },
+    ],
+  };
+  assert.equal(pickConnection(twoPages, '', 'view').id, 'view');
+  assert.equal(pickConnection(twoPages, '', 'gone').id, 'host');
+  assert.equal(pickConnection(twoPages, 'E:\\ws\\old', 'view').id, 'host');
+});
+
+test('buildToolCall 自动补全 target 并保留显式参数', () => {
+  const tools = [
+    { name: 'addNode', inputSchema: { type: 'object', properties: { target: {}, args: {} } } },
+    { name: 'openProject', inputSchema: { type: 'object', properties: { target: {}, args: {} } } },
+    { name: 'getSettings', inputSchema: { type: 'object', properties: { target: {}, args: {} } } },
+    { name: 'plainTool', inputSchema: { type: 'object', properties: { args: {} } } },
+  ];
+  const state = {
+    connections: [
+      { id: 'c1', state: { panel: 'canvas', directory: 'E:\\ws\\demo', canvasId: '画布1.json' } },
+    ],
+  };
+  const add = buildToolCall('addNode', { type: 'image', position: { x: 1, y: 2 } }, { tools, state });
+  assert.equal(add.name, 'addNode');
+  assert.deepEqual(add.args, {
+    target: { connectionId: 'c1', directory: 'E:\\ws\\demo' },
+    args: { type: 'image', position: { x: 1, y: 2 } },
+  });
+
+  const open = buildToolCall('openProject', { target: { directory: 'E:\\ws\\other' }, args: { directory: 'E:\\ws\\other' } }, { tools, state });
+  assert.deepEqual(open.args, {
+    target: { connectionId: 'c1' },
+    args: { directory: 'E:\\ws\\other' },
+  });
+
+  const plain = buildToolCall('plainTool', { foo: 1 }, { tools, state });
+  assert.deepEqual(plain.args, { args: { foo: 1 } });
+
+  // preferConnectionId routes openProject (and the follow-up canvas tools) to
+  // the embedded workbench instead of the host's hidden page.
+  const twoPages = {
+    connections: [
+      { id: 'host', state: { panel: 'canvas', directory: 'E:\\ws\\old', canvasId: 'old.json' } },
+      { id: 'view', state: { panel: 'canvas', directory: 'E:\\ws\\demo', canvasId: '画布1.json' } },
+    ],
+  };
+  const openView = buildToolCall('openProject', { directory: 'E:\\ws\\other' }, { tools, state: twoPages, preferConnectionId: 'view' });
+  assert.deepEqual(openView.args, { target: { connectionId: 'view' }, args: { directory: 'E:\\ws\\other' } });
+  const addView = buildToolCall('addNode', { type: 'image' }, { tools, state: twoPages, preferConnectionId: 'view' });
+  assert.deepEqual(addView.args, {
+    target: { connectionId: 'view', directory: 'E:\\ws\\demo' },
+    args: { type: 'image' },
+  });
+
+  assert.throws(() => buildToolCall('', {}, { tools, state }), /缺少 Toonflow 工具名/);
+  assert.throws(() => buildToolCall('nope', {}, { tools, state }), /未知的 Toonflow 工具/);
+  assert.throws(() => buildToolCall('addNode', {}, { tools, state: { connections: [] } }), /页面尚未连接/);
 });

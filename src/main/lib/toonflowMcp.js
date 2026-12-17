@@ -37,6 +37,88 @@ function launcherPathFor(dataDir) {
   return fs.existsSync(candidate) ? candidate : '';
 }
 
+/** Read the running desktop host descriptor: { pid, port }. Never throws. */
+function readDesktopRuntime(dataDir) {
+  if (!dataDir) return null;
+  // The electrobun host writes it next to Resources (stable/app/Resources);
+  // older builds / tests may place it directly in the data directory.
+  const candidates = [
+    path.join(dataDir, '..', 'app', 'Resources', 'desktopRuntime.json'),
+    path.join(dataDir, 'desktopRuntime.json'),
+  ];
+  let runtime = null;
+  for (const file of candidates) {
+    runtime = readJsonSafe(file);
+    if (runtime && typeof runtime === 'object') break;
+  }
+  if (!runtime || typeof runtime !== 'object') return null;
+  const port = Number(runtime.port);
+  const pid = Number(runtime.pid);
+  if (!Number.isFinite(port) || port <= 0) return null;
+  return { pid: Number.isFinite(pid) && pid > 0 ? pid : 0, port };
+}
+
+/** Web workspace URL served by the desktop host (default 56484). */
+function webUrlFor(dataDir, fallbackPort = 56484) {
+  const runtime = readDesktopRuntime(dataDir);
+  const port = runtime ? runtime.port : fallbackPort;
+  return `http://127.0.0.1:${port}/`;
+}
+
+/**
+ * Pick the connection a tool call should target. Precedence: explicit
+ * directory match, then the page MuseDeck embeds (so the user actually sees
+ * the work), then any connection with an open project, then the first one.
+ */
+function pickConnection(state, preferDirectory, preferConnectionId) {
+  const connections = ((state && state.connections) || []).filter((c) => c && c.state);
+  if (!connections.length) return null;
+  if (preferDirectory) {
+    const hit = connections.find((c) => c.state.directory === preferDirectory);
+    if (hit) return hit;
+  }
+  if (preferConnectionId) {
+    const hit = connections.find((c) => c.id === preferConnectionId);
+    if (hit) return hit;
+  }
+  return connections.find((c) => c.state.directory) || connections[0];
+}
+
+/**
+ * Normalize an agent-issued tool call into Toonflow's `{ target?, args }`
+ * envelope. Agents write plain arguments (`{directory: "..."}`); the bridge
+ * injects the live connectionId/workspace so agents never guess volatile IDs.
+ */
+function buildToolCall(toolName, rawArgs, { tools, state, preferConnectionId } = {}) {
+  const name = String(toolName || '').trim();
+  if (!name) throw new Error('缺少 Toonflow 工具名');
+  const schema = Array.isArray(tools) ? tools.find((t) => t && t.name === name) : null;
+  if (!schema) throw new Error(`未知的 Toonflow 工具：${name}`);
+  const raw = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+  const needsTarget = Boolean(schema.inputSchema && schema.inputSchema.properties && schema.inputSchema.properties.target);
+  let envelope;
+  if (raw.target && typeof raw.target === 'object' && raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args)) {
+    envelope = { target: { ...raw.target }, args: raw.args };
+  } else {
+    envelope = { args: raw };
+  }
+  if (needsTarget) {
+    const hint = envelope.target && typeof envelope.target.directory === 'string' ? envelope.target.directory : '';
+    const conn = pickConnection(state, hint, preferConnectionId);
+    if (!conn) throw new Error('Toonflow 页面尚未连接：请先打开 Toonflow 工作台');
+    if (name === 'openProject') {
+      envelope.target = { connectionId: conn.id };
+    } else {
+      const target = { ...(envelope.target || {}), connectionId: conn.id };
+      if (!target.directory && conn.state && conn.state.directory) target.directory = conn.state.directory;
+      envelope.target = target;
+    }
+  } else {
+    delete envelope.target;
+  }
+  return { name, args: envelope };
+}
+
 function readMobileLink(settings) {
   const link = settings && settings.mobileLink;
   if (!link || typeof link !== 'object') return null;
@@ -313,6 +395,10 @@ module.exports = {
   discoverConfig,
   parseSseMessages,
   launcherPathFor,
+  readDesktopRuntime,
+  webUrlFor,
+  pickConnection,
+  buildToolCall,
   ToonflowMcpClient,
   buildStatus,
 };

@@ -212,8 +212,9 @@ async function start() {
     },
   });
 
-  registerIpc({
+  const ipcApi = registerIpc({
     app,
+    isSmoke,
     ipcMain: require('electron').ipcMain,
     state,
     persist,
@@ -256,6 +257,11 @@ async function start() {
     if (quota) quota.stop();
     if (quotaTimer) clearInterval(quotaTimer);
     if (quotaPersistTimer) clearTimeout(quotaPersistTimer);
+    try {
+      if (ipcApi && typeof ipcApi.toonflowShutdownIfOwned === 'function') ipcApi.toonflowShutdownIfOwned();
+    } catch {
+      // best effort: stop a Toonflow host we launched ourselves
+    }
     if (windows) windows.destroyAll();
   });
   app.on('window-all-closed', () => {
@@ -266,6 +272,16 @@ async function start() {
   applySettings();
   createDashboard();
   updater.start();
+
+  // Toonflow runs as a hidden background host so Muse agents can drive it
+  // without the user opening another app; its web workbench is embedded in
+  // the MuseDeck window on demand.
+  if (!isSmoke && ipcApi && typeof ipcApi.toonflowAutoStart === 'function') {
+    const timer = setTimeout(() => {
+      ipcApi.toonflowAutoStart().catch((err) => logger.warn('Toonflow 后台启动失败', { error: err.message }));
+    }, 1500);
+    timer.unref?.();
+  }
 
   if (!isSmoke && state.settings.restoreOpenAccounts && state.settings.singleWindow !== false
     && Array.isArray(state.settings.lastOpenAccountIds) && state.settings.lastOpenAccountIds.length) {
@@ -947,12 +963,15 @@ async function runSmoke() {
       const pane = document.getElementById('pane-toonflow');
       const root = document.getElementById('toonflow-root');
       const status = await window.musedeck.toonflowStatus();
+      const text = root ? root.textContent : '';
       return {
         open: Boolean(pane && pane.offsetParent),
         bodyClass: document.body.className,
         navActive: Boolean(document.getElementById('nav-toonflow') && document.getElementById('nav-toonflow').classList.contains('active')),
-        hasConnectButton: Boolean(root && Array.from(root.querySelectorAll('button')).some((b) => b.textContent.includes('连接 Toonflow'))),
+        hasRetryButton: Boolean(root && Array.from(root.querySelectorAll('button')).some((b) => b.textContent.includes('Toonflow'))),
         hasStatusCard: Boolean(root && root.querySelector('.tf-card')),
+        embeddedHint: text.includes('内嵌'),
+        smokeHint: text.includes('冒烟'),
         statusShapeOk: Boolean(status && typeof status.running === 'boolean' && typeof status.connected === 'boolean' && Array.isArray(status.projects)),
         seriesNavGone: !document.getElementById('nav-series'),
       };

@@ -5,6 +5,7 @@ const OBJECT = Object.freeze({ type: 'object' });
 const NUMBER = Object.freeze({ type: 'number' });
 const BOOLEAN = Object.freeze({ type: 'boolean' });
 const STRING_ARRAY = Object.freeze({ type: 'array', items: 'string' });
+const OBJECT_ARRAY = Object.freeze({ type: 'array', items: 'object' });
 const OPTIONAL_STRING = Object.freeze({ type: 'string', optional: true });
 const OPTIONAL_STRING_OR_NULL = Object.freeze({ type: 'string', optional: true, nullable: true });
 const ONLINE_SKILL_SOURCE = Object.freeze({ type: 'union', types: ['string', 'object'] });
@@ -73,6 +74,8 @@ const IPC_CONTRACTS = Object.freeze({
   'settings:update': [OBJECT],
   'toonflow:status': [],
   'toonflow:connect': [],
+  'toonflow:workspace-open': [],
+  'toonflow:tools': [OBJECT_ARRAY],
   'toonflow:open-project': [STRING],
   'toonflow:canvas': [STRING, OPTIONAL_STRING_OR_NULL],
   'media:open': [STRING],

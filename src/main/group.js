@@ -1204,7 +1204,11 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         // short quiet window used to capture the "I'll search now" preamble
         // and stall the chain at the second station. Wait much longer when
         // the handoff marker has not appeared yet.
-        const quietMs = expectHandoff && !hasHandoff(lastText) ? 12000 : 2600;
+        // A toonflow action block is also a complete station: MuseDeck will
+        // execute it and send the results back, so don't wait out the long
+        // handoff quiet window for it.
+        const pendingToolCall = /```toonflow/i.test(lastText);
+        const quietMs = expectHandoff && !hasHandoff(lastText) && !pendingToolCall ? 12000 : 2600;
         if (Date.now() - lastChange > quietMs) stable += 1;
       }
       if (snapshot.listText) listText = snapshot.listText;
@@ -1234,7 +1238,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         text: lastText,
         count,
         media,
-        incomplete: Boolean(expectHandoff && !hasHandoff(lastText)),
+        incomplete: Boolean(expectHandoff && !hasHandoff(lastText) && !/```toonflow/i.test(lastText)),
       };
     }
     const fallback = (listText || '').trim();
