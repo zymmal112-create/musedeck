@@ -46,6 +46,23 @@ const STOP_SELECTORS = [
   'button[data-testid*="stop" i]',
 ];
 
+// Reference attachments live in the composer chrome. Muse keeps a removed
+// attachment's node in the DOM while its exit animation plays (and sometimes
+// leaves a height:0 wrapper behind), so probes only count chips that are
+// still genuinely visible.
+const ATTACHMENT_INPUT_SELECTORS = [
+  '[data-hatch-composer-chrome] input[type="file"]',
+  'input[type="file"]',
+];
+
+const ATTACHMENT_REMOVE_SELECTORS = [
+  'button[aria-label="移除附件"]',
+  'button[aria-label*="Remove attachment" i]',
+  'button[title*="移除附件"]',
+  'button[aria-label*="移除附件"]',
+  'button[aria-label*="移除文件"]',
+];
+
 const ASSISTANT_SELECTORS = [
   '[data-message-author-role="assistant"]',
   '[data-testid*="assistant" i]',
@@ -293,6 +310,119 @@ function buildSendButtonRectScript() {
     }
   }
   return { x: null, y: null };
+})()`;
+}
+
+function buildAttachStateScript() {
+  return `(() => {
+  if (!/^https:\\/\\/([a-z0-9-]+\\.)*muse\\.ai(?:\\/|$)/i.test(location.href)) {
+    return { ok: false, reason: 'not-muse', url: location.href, count: 0, items: [], names: [], hasInput: false };
+  }
+  const removeSelectors = ${jsString(ATTACHMENT_REMOVE_SELECTORS)};
+  const inputSelectors = ${jsString(ATTACHMENT_INPUT_SELECTORS)};
+  const visible = (el) => {
+    if (!el || !el.isConnected) return false;
+    let node = el;
+    while (node && node.nodeType === 1) {
+      if (node === document.documentElement) break;
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      if (Number(style.opacity) === 0) return false;
+      if (node.style && (node.style.height === '0px' || node.style.maxHeight === '0px')) return false;
+      if (node !== el && (style.overflow === 'hidden' || style.overflow === 'clip'
+        || style.overflowY === 'hidden' || style.overflowY === 'clip')) {
+        const box = node.getBoundingClientRect();
+        if (box.height < 2 || box.width < 2) return false;
+      }
+      node = node.parentElement;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width >= 4 && rect.height >= 4;
+  };
+  const buttons = [];
+  const seen = new Set();
+  for (const selector of removeSelectors) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+    for (const node of nodes) {
+      if (seen.has(node)) continue;
+      if (!visible(node)) continue;
+      seen.add(node);
+      buttons.push(node);
+    }
+  }
+  const describe = (btn) => {
+    let name = '';
+    let kind = 'file';
+    let node = btn.parentElement;
+    for (let depth = 0; depth < 5 && node && node !== document.body; depth += 1) {
+      const img = typeof node.querySelector === 'function' ? node.querySelector('img[alt]') : null;
+      if (img && img.getAttribute('alt')) {
+        name = img.getAttribute('alt');
+        kind = 'image';
+        break;
+      }
+      const video = typeof node.querySelector === 'function' ? node.querySelector('video') : null;
+      if (video) kind = 'video';
+      const text = String(node.innerText || '').replace(/\\s+/g, ' ').trim();
+      if (text && text.length <= 160) {
+        name = text;
+        if (/\\.(mp4|mov|webm|mkv|m4v|avi)(\\s|$)/i.test(text)) kind = 'video';
+        else if (/\\.(png|jpe?g|webp|gif|bmp|avif)(\\s|$)/i.test(text)) kind = 'image';
+        break;
+      }
+      node = node.parentElement;
+    }
+    try { btn.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {}
+    const rect = btn.getBoundingClientRect();
+    return {
+      name: String(name || '').slice(0, 160),
+      kind,
+      x: Math.round((rect.left + rect.width / 2) * 100) / 100,
+      y: Math.round((rect.top + rect.height / 2) * 100) / 100,
+    };
+  };
+  const items = buttons.map(describe);
+  let hasInput = false;
+  for (const selector of inputSelectors) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+    if (nodes.some((node) => !node.disabled)) { hasInput = true; break; }
+  }
+  return {
+    ok: true,
+    url: location.href,
+    count: items.length,
+    items,
+    names: items.map((item) => item.name).filter(Boolean),
+    hasInput,
+  };
+})()`;
+}
+
+function buildStopScript() {
+  return `(() => {
+  if (!/^https:\\/\\/([a-z0-9-]+\\.)*muse\\.ai(?:\\/|$)/i.test(location.href)) {
+    return { clicked: false, reason: 'not-muse' };
+  }
+  const selectors = ${jsString(['button[data-testid="hatch-composer-stop-button"]', ...STOP_SELECTORS])};
+  const visible = (el) => {
+    if (!el || !el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0;
+  };
+  for (const selector of selectors) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+    const hit = nodes.filter((node) => visible(node) && !node.disabled).pop();
+    if (hit) {
+      try { hit.click(); } catch {}
+      return { clicked: true };
+    }
+  }
+  return { clicked: false };
 })()`;
 }
 
@@ -846,6 +976,133 @@ async function waitForSendConfirmed(wc, prompt, timeoutMs = 1500) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   return false;
+}
+
+function ensureDebugger(wc) {
+  if (!wc || wc.isDestroyed()) return false;
+  try {
+    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function cdpSender(wc, timeoutMs = 10000) {
+  const dbg = wc.debugger;
+  return (method, params) => {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`CDP 命令超时 ${method}`)), timeoutMs);
+      timer.unref?.();
+    });
+    const run = Promise.resolve().then(() => dbg.sendCommand(method, params));
+    return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
+  };
+}
+
+// Click each visible attachment chip's remove button with real mouse events
+// until none remain. Leftover nodes in Muse's exit-animation wrappers are
+// filtered out by buildAttachStateScript, so they do not block this loop.
+async function clearVisibleAttachmentsViaCdp(wc, sendCmd, { timeoutMs = 6000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let state = null;
+  while (Date.now() < deadline) {
+    state = await execWithTimeout(wc, buildAttachStateScript(), 6000).catch(() => null);
+    if (!state || !state.ok) return { ok: false, reason: (state && state.reason) || 'probe-failed', count: 0 };
+    if (state.count === 0) return { ok: true, count: 0 };
+    const target = state.items[0];
+    if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+      return { ok: false, reason: 'no-target', count: state.count };
+    }
+    await sendCmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target.x, y: target.y, button: 'none' }).catch(() => {});
+    await sendCmd('Input.dispatchMouseEvent', {
+      type: 'mousePressed', x: target.x, y: target.y, button: 'left', clickCount: 1,
+    }).catch(() => {});
+    await sendCmd('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x: target.x, y: target.y, button: 'left', clickCount: 1,
+    }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+  state = await execWithTimeout(wc, buildAttachStateScript(), 6000).catch(() => state);
+  if (state && state.ok && state.count === 0) return { ok: true, count: 0 };
+  return { ok: false, reason: 'attachments-stuck', count: state && state.ok ? state.count : -1 };
+}
+
+// Inject reference files into Muse's hidden composer file input via CDP
+// DOM.setFileInputFiles, then wait until every file shows up as a visible
+// attachment chip before any text is typed or sent.
+async function attachFilesViaCdp(wc, files) {
+  const list = (Array.isArray(files) ? files : []).filter((item) => typeof item === 'string' && item);
+  if (!list.length) return { ok: true, count: 0 };
+  if (!wc || wc.isDestroyed()) return { ok: false, reason: 'window-closed' };
+  if (!ensureDebugger(wc)) return { ok: false, reason: 'cdp-unavailable' };
+  if (!isMusePageUrl(wc.getURL())) return { ok: false, reason: 'not-muse' };
+  const sendCmd = cdpSender(wc);
+  const cleared = await clearVisibleAttachmentsViaCdp(wc, sendCmd, { timeoutMs: 6000 });
+  if (!cleared.ok) return { ok: false, reason: cleared.reason, count: cleared.count };
+  const state = await execWithTimeout(wc, buildAttachStateScript(), 6000).catch(() => null);
+  if (!state || !state.ok) return { ok: false, reason: (state && state.reason) || 'probe-failed' };
+  if (!state.hasInput) return { ok: false, reason: 'file-input-missing' };
+  await sendCmd('DOM.enable').catch(() => {});
+  let objectId = '';
+  try {
+    const evaluated = await sendCmd('Runtime.evaluate', {
+      expression: `(() => {
+  const selectors = ${jsString(ATTACHMENT_INPUT_SELECTORS)};
+  for (const selector of selectors) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(selector)); } catch { continue; }
+    const input = nodes.filter((node) => !node.disabled).pop();
+    if (input) {
+      try { input.value = ''; } catch {}
+      return input;
+    }
+  }
+  return null;
+})()`,
+      returnByValue: false,
+    });
+    objectId = evaluated && evaluated.result && evaluated.result.objectId ? evaluated.result.objectId : '';
+  } catch {
+    objectId = '';
+  }
+  if (!objectId) return { ok: false, reason: 'file-input-missing' };
+  try {
+    await sendCmd('DOM.setFileInputFiles', { files: list, objectId });
+  } catch (err) {
+    return { ok: false, reason: 'attach-failed', detail: err && err.message };
+  }
+  // React handles the change event asynchronously; wait until the visible
+  // chip count matches the number of files requested.
+  const deadline = Date.now() + 12000;
+  let last = null;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    last = await execWithTimeout(wc, buildAttachStateScript(), 6000).catch(() => last);
+    if (last && last.ok && last.count === list.length) {
+      return { ok: true, count: last.count, names: last.names };
+    }
+    if (last && last.ok && last.count > list.length) break;
+  }
+  const got = last && last.ok ? last.count : -1;
+  // Never leave unexpected chips behind for the next send.
+  await clearVisibleAttachmentsViaCdp(wc, sendCmd, { timeoutMs: 4000 }).catch(() => {});
+  return { ok: false, reason: 'attach-mismatch', count: got, expected: list.length };
+}
+
+function describeAttachFailure(result) {
+  const reason = result && result.reason;
+  if (reason === 'cdp-unavailable') return '无法附加参考素材：页面调试接口不可用，未发送消息';
+  if (reason === 'file-input-missing') return 'Muse 页面没有找到附件上传入口，请确认已登录并停留在对话页';
+  if (reason === 'attach-mismatch') {
+    const got = result.count >= 0 ? result.count : '未知';
+    return `参考素材附加未确认（已显示 ${got}/${result.expected} 个），未发送消息`;
+  }
+  if (reason === 'attachments-stuck') return 'Muse 输入框里还有旧附件未清理，请先在 Muse 页面手动移除后再试';
+  if (reason === 'window-closed') return '账号窗口已关闭，未发送消息';
+  if (reason === 'not-muse') return '账号页面已不在 muse.ai，未发送消息';
+  return '附加参考素材失败，未发送消息';
 }
 
 function buildBlobDownloadScript(blobUrl, filename) {
@@ -1715,8 +1972,9 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
   // the literal 【交接】 header. Both forms are a finished station; requiring
   // only the header made every reply look unfinished, which doubled every
   // turn and could interrupt a long video generation with a follow-up.
-  async function runMember(account, prompt, timeoutMs, { onSent, expectHandoff = false } = {}) {
+  async function runMember(account, prompt, timeoutMs, { onSent, expectHandoff = false, attachments = [] } = {}) {
     const id = account.id;
+    const files = (Array.isArray(attachments) ? attachments : []).filter((item) => typeof item === 'string' && item);
     const wc = windows.getWebContents(id);
     if (!wc || wc.isDestroyed()) return { id, name: account.name, ok: false, error: '账号窗口已关闭' };
 
@@ -1744,6 +2002,14 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       // baseline is optional
     }
 
+    if (files.length) {
+      const attached = await attachFilesViaCdp(wc, files);
+      if (!attached.ok) {
+        return { id, name: account.name, ok: false, error: describeAttachFailure(attached) };
+      }
+      progress({ phase: 'attached', id, name: account.name, count: attached.count });
+    }
+
     let sent = null;
     try {
       sent = await sendPromptViaAnyPath(wc, prompt);
@@ -1756,6 +2022,13 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
       };
     }
     if (!sent || !sent.ok) {
+      if (files.length && !wc.isDestroyed()) {
+        try {
+          if (ensureDebugger(wc)) await clearVisibleAttachmentsViaCdp(wc, cdpSender(wc), { timeoutMs: 2500 });
+        } catch {
+          // best effort cleanup only
+        }
+      }
       return {
         id,
         name: account.name,
@@ -1776,6 +2049,25 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         await onSent();
       } catch (err) {
         if (logger && logger.warn) logger.warn('发送后回调执行失败', { id, error: err && err.message });
+      }
+    }
+    // Muse normally empties the composer once the message is sent, but its
+    // exit animation leaves stale nodes behind. Wait for visible chips to
+    // clear and remove any that survive so the next turn starts clean.
+    if (files.length && !wc.isDestroyed()) {
+      const cleanDeadline = Date.now() + 3000;
+      let state = null;
+      while (Date.now() < cleanDeadline) {
+        state = await execWithTimeout(wc, buildAttachStateScript(), 4000).catch(() => state);
+        if (state && state.ok && state.count === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (state && state.ok && state.count > 0) {
+        try {
+          if (ensureDebugger(wc)) await clearVisibleAttachmentsViaCdp(wc, cdpSender(wc), { timeoutMs: 3000 });
+        } catch {
+          // best effort cleanup only
+        }
       }
     }
     const started = Date.now();
@@ -1877,7 +2169,7 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     };
   }
 
-  async function turn({ id, prompt, timeoutMs, onSent, expectHandoff = false } = {}) {
+  async function turn({ id, prompt, timeoutMs, onSent, expectHandoff = false, attachments = [] } = {}) {
     return enqueueAccountTask(id, async () => {
       const marked = typeof windows.beginAutomation === 'function' && typeof windows.endAutomation === 'function';
       if (marked) windows.beginAutomation(id);
@@ -1890,7 +2182,8 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
         const cleanPrompt = clampPrompt(prompt);
         if (!cleanPrompt) return { id, name: account.name, ok: false, error: '本轮提示词为空' };
         const wait = Math.min(35 * 60 * 1000, Math.max(30 * 1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-        return await runMember(account, cleanPrompt, wait, { onSent, expectHandoff });
+        const files = (Array.isArray(attachments) ? attachments : []).filter((item) => typeof item === 'string' && item);
+        return await runMember(account, cleanPrompt, wait, { onSent, expectHandoff, attachments: files });
       } finally {
         if (renderToken && typeof windows.restoreAfterAutomation === 'function') {
           try { windows.restoreAfterAutomation(renderToken); } catch { /* ignore */ }
@@ -1900,11 +2193,31 @@ function createGroupManager({ windows, getAccount, ensureOpen, onProgress, logge
     });
   }
 
-  return { turn };
+  // Ask Muse to stop the reply currently being generated on an account page.
+  // The waiting turn notices the stop button disappear and finishes with
+  // whatever text has streamed so far.
+  async function stop(id) {
+    const wc = windows.getWebContents(id);
+    if (!wc || wc.isDestroyed()) return { ok: false, reason: 'window-closed' };
+    try {
+      const result = await execWithTimeout(wc, buildStopScript(), 6000);
+      if (result && result.clicked) return { ok: true };
+      return { ok: false, reason: (result && result.reason) || 'no-stop-button' };
+    } catch (err) {
+      return { ok: false, reason: String((err && err.message) || err) };
+    }
+  }
+
+  return { turn, stop };
 }
 
 module.exports = {
   createGroupManager,
+  buildAttachStateScript,
+  buildStopScript,
+  attachFilesViaCdp,
+  clearVisibleAttachmentsViaCdp,
+  describeAttachFailure,
   buildInjectionScript,
   buildComposerProbeScript,
   buildFocusComposerScript,

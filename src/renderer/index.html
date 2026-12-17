@@ -69,7 +69,7 @@
       <button type="button" class="rail-btn" id="nav-chat" title="群聊">
         <svg class="icon"><use href="#i-users"/></svg>
       </button>
-      <button type="button" class="rail-btn" id="nav-toonflow" title="Toonflow 工作台">
+      <button type="button" class="rail-btn" id="nav-muse" title="Muse 创作">
         <svg class="icon"><use href="#i-focus"/></svg>
       </button>
       <button type="button" class="rail-btn" id="nav-skills" title="技能库">
@@ -264,8 +264,54 @@
         </div>
       </div>
 
-      <div id="pane-toonflow" class="pane-view" hidden>
-        <div id="toonflow-root" class="tf-root"></div>
+      <div id="pane-muse" class="pane-view" hidden>
+        <div class="muse-page">
+          <div class="muse-head">
+            <div>
+              <h3>Muse 创作</h3>
+              <p class="hint">直接输入提示词并附加参考图 / 视频，由 Muse 网页版完成生成，不经过其他付费模型。</p>
+            </div>
+          </div>
+          <div class="muse-card">
+            <div class="muse-row">
+              <label class="muse-label" for="muse-account">使用账号</label>
+              <div class="muse-account-row">
+                <select id="muse-account" aria-label="选择用于生成的 Muse 账号"></select>
+                <button type="button" class="btn small ghost" id="btn-muse-open-account">打开账号页</button>
+              </div>
+            </div>
+            <div class="muse-row">
+              <label class="muse-label" for="muse-prompt">提示词</label>
+              <textarea id="muse-prompt" rows="6" maxlength="6000" placeholder="描述你想让 Muse 生成的内容，例如：参考这张海报的风格，生成一张 16:9 的电影感主视觉，并输出 5 秒竖屏视频。"></textarea>
+            </div>
+            <div class="muse-row">
+              <div class="muse-ref-head">
+                <span class="muse-label">参考素材 <em id="muse-ref-count">0 / 8</em></span>
+                <button type="button" class="btn small ghost" id="btn-muse-pick">
+                  <svg class="icon"><use href="#i-plus"/></svg>添加图片 / 视频
+                </button>
+              </div>
+              <div class="muse-ref-list" id="muse-ref-list"></div>
+            </div>
+            <div class="muse-actions">
+              <span class="muse-status" id="muse-status">就绪</span>
+              <button type="button" class="btn small danger ghost" id="btn-muse-stop" hidden>停止生成</button>
+              <button type="button" class="btn primary" id="btn-muse-send">
+                <svg class="icon"><use href="#i-spark"/></svg>开始生成
+              </button>
+            </div>
+            <p class="hint">提示词和参考素材会发送到所选账号的 Muse 对话页；生成会消耗该 Muse 账号的额度。</p>
+          </div>
+          <div class="muse-card muse-result">
+            <div class="muse-result-head">
+              <span class="muse-label">生成结果</span>
+              <button type="button" class="btn small ghost" id="btn-muse-clear-result" hidden>清空结果</button>
+            </div>
+            <div class="muse-result-body" id="muse-result-body">
+              <p class="hint" id="muse-result-empty">还没有生成结果。</p>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div id="pane-accounts" class="pane-view">
@@ -841,7 +887,6 @@
 
   <script src="chat-history-sync.js"></script>
   <script src="pipeline-policy.js"></script>
-  <script src="toonflow-ui.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

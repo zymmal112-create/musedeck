@@ -77,6 +77,14 @@ const state = {
     rounds: 2,
     runId: 0,
   },
+  muse: {
+    accountId: '',
+    busy: false,
+    refs: [],
+    status: '',
+    statusError: false,
+    result: null,
+  },
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -213,6 +221,18 @@ const els = {
   relayList: $('#relay-list'),
 
   paneSkills: $('#pane-skills'),
+  paneMuse: $('#pane-muse'),
+  museAccount: $('#muse-account'),
+  museOpenAccount: $('#btn-muse-open-account'),
+  musePrompt: $('#muse-prompt'),
+  museRefCount: $('#muse-ref-count'),
+  musePick: $('#btn-muse-pick'),
+  museRefList: $('#muse-ref-list'),
+  museStatus: $('#muse-status'),
+  museStop: $('#btn-muse-stop'),
+  museSend: $('#btn-muse-send'),
+  museResultBody: $('#muse-result-body'),
+  museClearResult: $('#btn-muse-clear-result'),
   skillEditorTitle: $('#skill-editor-title'),
   skillList: $('#skill-list'),
   skillCount: $('#skill-count'),
@@ -347,16 +367,6 @@ async function init() {
       state.workspace = payload;
       applyWorkspaceState();
       syncWorkspaceOverlay();
-      const extras = payload && Array.isArray(payload.extras) ? payload.extras : [];
-      const activeExtra = extras.find((entry) => entry && entry.id === payload.activeId);
-      if (activeExtra && activeExtra.error) {
-        const message = activeExtra.error;
-        const onToonflowPage = state.uiPage === 'toonflow';
-        backToDashboard().finally(() => {
-          if (onToonflowPage) window.MuseDeckToonflowUI?.showError(message);
-          else toast('error', `Toonflow 工作台加载失败：${message}`);
-        });
-      }
     });
     api.onGroupProgress((payload) => handleGroupProgress(payload));
   } catch (err) {
@@ -514,6 +524,7 @@ function render() {
   renderConvList();
   ensureConvSelection();
   if (els.paneAccounts && !els.paneAccounts.hidden) renderAccountBlocks();
+  if (state.uiPage === 'muse') renderMusePage();
 
   els.openAll.disabled = !accounts.some((account) => !runtime[account.id] || runtime[account.id].state === 'sleeping');
   els.closeAll.disabled = runtimeEntries.length === 0;
@@ -773,11 +784,11 @@ function renderConvList() {
 }
 
 function setUiPage(page) {
-  state.uiPage = ['chats', 'skills', 'toonflow'].includes(page) ? page : 'accounts';
+  state.uiPage = ['chats', 'skills', 'muse'].includes(page) ? page : 'accounts';
   document.body.classList.toggle('page-accounts', state.uiPage === 'accounts');
   document.body.classList.toggle('page-chats', state.uiPage === 'chats');
   document.body.classList.toggle('page-skills', state.uiPage === 'skills');
-  document.body.classList.toggle('page-toonflow', state.uiPage === 'toonflow');
+  document.body.classList.toggle('page-muse', state.uiPage === 'muse');
   const plus = $('#btn-new-group');
   if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : state.uiPage === 'skills' ? '新建技能' : '添加账号';
 }
@@ -788,16 +799,15 @@ function showPane(kind) {
   els.paneGroup.hidden = !isChat;
   els.paneEmpty.hidden = kind !== 'empty';
   if (els.paneSkills) els.paneSkills.hidden = kind !== 'skills';
-  const toonflowPane = $('#pane-toonflow');
-  if (toonflowPane) toonflowPane.hidden = kind !== 'toonflow';
+  if (els.paneMuse) els.paneMuse.hidden = kind !== 'muse';
   const accountsBtn = $('#nav-accounts');
   const chatBtn = $('#nav-chat');
   const skillsBtn = $('#nav-skills');
-  const toonflowBtn = $('#nav-toonflow');
+  const museBtn = $('#nav-muse');
   if (accountsBtn) accountsBtn.classList.toggle('active', kind === 'accounts' || kind === 'empty');
   if (chatBtn) chatBtn.classList.toggle('active', isChat);
   if (skillsBtn) skillsBtn.classList.toggle('active', kind === 'skills');
-  if (toonflowBtn) toonflowBtn.classList.toggle('active', kind === 'toonflow');
+  if (museBtn) museBtn.classList.toggle('active', kind === 'muse');
 }
 
 function ensureConvSelection() {
@@ -1219,18 +1229,9 @@ function applyWorkspaceState() {
   if (els.wsLoading) els.wsLoading.hidden = !loading;
   const wsTitle = $('#ws-loading-title');
   const wsDesc = $('#ws-loading-desc');
-  if (wsTitle) wsTitle.textContent = activeExtra ? '正在打开 Toonflow 工作台' : '正在加载账号页面';
-  if (wsDesc) wsDesc.textContent = activeExtra
-    ? 'Toonflow 在后台运行并嵌入当前窗口，不需要单独打开应用'
-    : '通过该账号的代理线路连接 muse.ai，慢一点是正常的';
-  if (activeExtra) {
-    // The embedded Toonflow workbench owns the main area: hide MuseDeck's
-    // list pane / status bar so there is no blank strip beside the canvas.
-    showPane('toonflow');
-    setUiPage('toonflow');
-  } else {
-    setUiPage(state.uiPage || 'accounts');
-  }
+  if (wsTitle) wsTitle.textContent = '正在加载账号页面';
+  if (wsDesc) wsDesc.textContent = '通过该账号的代理线路连接 muse.ai，慢一点是正常的';
+  setUiPage(state.uiPage || 'accounts');
 }
 
 function workspaceAccount(account) {
@@ -1241,27 +1242,9 @@ function workspaceAccount(account) {
 }
 
 async function backToDashboard() {
-  const leavingExtra = Boolean(
-    state.workspace
-    && state.workspace.activeId
-    && Array.isArray(state.workspace.extras)
-    && state.workspace.extras.some((entry) => entry && entry.id === state.workspace.activeId),
-  );
   try {
     state.workspace = await api.backToDashboard();
     applyWorkspaceState();
-    if (leavingExtra && state.uiPage === 'toonflow') {
-      // Leaving the embedded workbench returns to the account workspace
-      // instead of stranding the user on the Toonflow status pane.
-      const targetId = state.activeConv && state.activeConv.kind === 'account'
-        ? state.activeConv.id
-        : ((state.data && state.data.accounts[0]) || {}).id;
-      if (targetId) selectAccountConv(targetId);
-      else {
-        showPane('empty');
-        setUiPage('accounts');
-      }
-    }
   } catch (err) {
     toast('error', err.message);
   }
@@ -2269,7 +2252,14 @@ function setChatStatus(text) {
 }
 
 function handleGroupProgress(payload) {
-  if (!payload || !state.chat.busy) return;
+  if (!payload) return;
+  if (state.muse.busy && payload.id && payload.id === state.muse.accountId) {
+    if (payload.phase === 'attached') setMuseStatus(`已附加 ${payload.count || 0} 个参考素材，正在发送…`);
+    else if (payload.phase === 'sent') setMuseStatus('已发送，等待 Muse 回复…');
+    else if (payload.phase === 'streaming') setMuseStatus(`Muse 正在生成… 已输出 ${payload.chars || 0} 字`);
+    else if (payload.phase === 'media') setMuseStatus(`正在保存生成结果（${payload.count || 1} 个）…`);
+  }
+  if (!state.chat.busy) return;
   const name = payload.name || '成员';
   if (payload.phase === 'streaming' && payload.chars) {
     setChatStatus(`「${name}」正在回复… ${payload.chars} 字`);
@@ -2476,194 +2466,80 @@ function renderChatMessages() {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
-const TOONFLOW_MAX_STEPS = 12;
-const TOONFLOW_MAX_ACTIONS = 24;
-const TOONFLOW_TOOL_RESULT_MAX = 12000;
-
-function extractToonflowActions(text) {
-  const actions = [];
-  const re = /```toonflow\s*([\s\S]*?)```/gi;
-  let match;
-  while ((match = re.exec(String(text || '')))) {
-    let parsed = null;
-    try { parsed = JSON.parse(match[1].trim()); } catch { continue; }
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    for (const item of list) {
-      if (!item || typeof item !== 'object' || typeof item.tool !== 'string' || !item.tool.trim()) continue;
-      const args = item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments)
-        ? item.arguments
-        : (item.args && typeof item.args === 'object' && !Array.isArray(item.args) ? item.args : {});
-      actions.push({ tool: item.tool.trim(), arguments: args });
-    }
-  }
-  return actions;
-}
-
-function stripToonflowBlocks(text) {
-  return String(text || '').replace(/```toonflow[\s\S]*?```/gi, '').trim();
-}
-
-function formatToonflowToolResults(results) {
-  const lines = (Array.isArray(results) ? results : []).slice(0, 8).map((item) => {
-    const name = item && item.tool ? item.tool : '工具';
-    if (!item || !item.ok) return `- ${name} 失败：${String((item && item.error) || '未知错误').slice(0, 180)}`;
-    const raw = item.text || (typeof item.result === 'string' ? item.result : JSON.stringify(item.result));
-    const text = String(raw || '成功').replace(/\s+/g, ' ').trim();
-    return `- ${name} 成功：${text.slice(0, 180)}${text.length > 180 ? '…' : ''}`;
-  });
-  return `Toonflow 工具执行结果：\n${lines.join('\n')}`;
-}
-
-// Full results are what the agent needs (node IDs, configs, errors, outputs).
-// Chat only shows a short receipt; the model receives this text verbatim.
-function formatToonflowToolResultText(results) {
-  const list = Array.isArray(results) ? results : [];
-  const lines = list.map((item) => {
-    const name = item && item.tool ? item.tool : '工具';
-    if (!item || !item.ok) return `- ${name} 失败：${String((item && item.error) || '未知错误').slice(0, 800)}`;
-    const raw = item.text || (typeof item.result === 'string' ? item.result : JSON.stringify(item.result));
-    const text = String(raw || '成功').replace(/\s+/g, ' ').trim();
-    return `- ${name} 成功：${text.slice(0, 3000)}${text.length > 3000 ? '…（已截断，可缩小查询范围或分页读取）' : ''}`;
-  });
-  let out = `Toonflow 工具执行结果：\n${lines.join('\n')}`;
-  if (out.length > TOONFLOW_TOOL_RESULT_MAX) {
-    out = `${out.slice(0, TOONFLOW_TOOL_RESULT_MAX - 24)}\n…（结果过长已截断）`;
-  }
-  return out;
-}
-
 async function chatTurnResult(runId, account, options) {
-  const baseOptions = options || {};
-  let current = { ...baseOptions };
-  let last = { ok: false, error: '' };
-  for (let step = 0; step < TOONFLOW_MAX_STEPS; step += 1) {
-    if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
-    setChatStatus(`「${account.name}」正在回复…`);
-    const messages = state.chat.messages
-      .filter((message) => message.role === 'user' || message.role === 'member')
-      .map((message) => ({
-        role: message.role,
-        name: message.name,
-        text: message.text,
-        ...(Array.isArray(message.media) && message.media.length ? { media: message.media } : {}),
-      }));
-    if (current.mode === 'chat' && current.userMessage) {
-      const lastMessage = messages[messages.length - 1];
-      if (lastMessage && lastMessage.role === 'user' && lastMessage.text === current.userMessage) messages.pop();
-    }
-    let response = null;
-    const stageName = skillNameById(account.skillId) || '';
-    try {
-      const group = state.chat.singleId ? null : currentGroup();
-      response = await api.chatTurn({
-        id: account.id,
-        memberKind: account.kind === 'agent' ? 'agent' : 'account',
-        mode: current.mode,
-        single: Boolean(state.chat.singleId),
-        groupId: group ? group.id : '',
-        topic: state.chat.topic,
-        notice: group ? group.notice || '' : '',
-        userMessage: current.userMessage || '',
-        messages,
-        round: current.round,
-        rounds: current.rounds,
-        taskStart: Boolean(current.taskStart),
-        handoff: Boolean(current.handoff),
-        toonflowDrive: true,
-        toolResult: current.toolResult || '',
-        // Video generation is a long tool call. Text stations still get the
-        // short budget; aa gets up to 30 minutes before the turn is abandoned.
-        timeoutMs: stageName === '剪辑' ? 30 * 60 * 1000 : 180000,
-      });
-    } catch (err) {
-      if (runId !== state.chat.runId) return { ok: false, error: '' };
-      state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
-      renderChatMessages();
-      persistChatHistorySoon();
-      return { ok: false, error: err.message, retryable: false };
-    }
+  const current = { ...(options || {}) };
+  if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
+  setChatStatus(`「${account.name}」正在回复…`);
+  const messages = state.chat.messages
+    .filter((message) => message.role === 'user' || message.role === 'member')
+    .map((message) => ({
+      role: message.role,
+      name: message.name,
+      text: message.text,
+      ...(Array.isArray(message.media) && message.media.length ? { media: message.media } : {}),
+    }));
+  if (current.mode === 'chat' && current.userMessage) {
+    const lastMessage = messages[messages.length - 1];
+    if (lastMessage && lastMessage.role === 'user' && lastMessage.text === current.userMessage) messages.pop();
+  }
+  let response = null;
+  const stageName = skillNameById(account.skillId) || '';
+  try {
+    const group = state.chat.singleId ? null : currentGroup();
+    response = await api.chatTurn({
+      id: account.id,
+      memberKind: account.kind === 'agent' ? 'agent' : 'account',
+      mode: current.mode,
+      single: Boolean(state.chat.singleId),
+      groupId: group ? group.id : '',
+      topic: state.chat.topic,
+      notice: group ? group.notice || '' : '',
+      userMessage: current.userMessage || '',
+      messages,
+      round: current.round,
+      rounds: current.rounds,
+      taskStart: Boolean(current.taskStart),
+      handoff: Boolean(current.handoff),
+      // Video generation is a long reply. Text stations still get the short
+      // budget; the editing station gets up to 30 minutes before abandoning.
+      timeoutMs: stageName === '剪辑' ? 30 * 60 * 1000 : 180000,
+    });
+  } catch (err) {
     if (runId !== state.chat.runId) return { ok: false, error: '' };
-    const result = response && response.result;
-    const resultMedia = result && Array.isArray(result.media) && result.media.length ? result.media : undefined;
-    if (!(result && result.ok && (result.text || resultMedia))) {
-      state.chat.messages.push({
-        role: 'error',
-        id: account.id,
-        name: account.name,
-        text: (result && result.error) || '没有收到回复',
-      });
-      renderChatMessages();
-      persistChatHistorySoon();
-      return { ok: false, error: (result && result.error) || '没有收到回复', text: '', incomplete: false };
-    }
-    const rawText = result.text || '';
-    const actions = extractToonflowActions(rawText).slice(0, TOONFLOW_MAX_ACTIONS);
-    const displayText = actions.length ? stripToonflowBlocks(rawText) : rawText;
-    const roleLabel = skillNameById(account.skillId) || '';
+    state.chat.messages.push({ role: 'error', id: account.id, name: account.name, text: err.message });
+    renderChatMessages();
+    persistChatHistorySoon();
+    return { ok: false, error: err.message, retryable: false };
+  }
+  if (runId !== state.chat.runId) return { ok: false, error: '' };
+  const result = response && response.result;
+  const resultMedia = result && Array.isArray(result.media) && result.media.length ? result.media : undefined;
+  if (!(result && result.ok && (result.text || resultMedia))) {
     state.chat.messages.push({
-      role: 'member',
+      role: 'error',
       id: account.id,
       name: account.name,
-      roleLabel,
-      text: displayText || (actions.length ? '（正在操作 Toonflow…）' : ''),
-      ...(resultMedia ? { media: resultMedia } : {}),
-      estimated: Boolean(result.estimated),
-      ts: Date.now(),
+      text: (result && result.error) || '没有收到回复',
     });
     renderChatMessages();
     persistChatHistorySoon();
-    last = {
-      ok: true,
-      error: '',
-      text: displayText || rawText,
-      incomplete: Boolean(result.incomplete),
-    };
-    if (!actions.length || typeof api.toonflowTools !== 'function') return last;
-    setChatStatus(`「${account.name}」正在操作 Toonflow…`);
-    // Hand the bridge the media Muse just produced (this reply first, then
-    // earlier chat replies) so importMuseMedia can pick "本轮生成的图".
-    const turnMedia = [];
-    const seenMedia = new Set();
-    const pushMedia = (items) => {
-      for (const item of items || []) {
-        const src = item && typeof item.src === 'string' ? item.src : '';
-        if (!src || seenMedia.has(src)) continue;
-        seenMedia.add(src);
-        turnMedia.push({ src, kind: item.kind || '' });
-        if (turnMedia.length >= 12) return;
-      }
-    };
-    pushMedia(resultMedia);
-    for (let i = state.chat.messages.length - 1; i >= 0 && turnMedia.length < 12; i -= 1) {
-      const message = state.chat.messages[i];
-      if (message && Array.isArray(message.media)) pushMedia(message.media);
-    }
-    let toolResults;
-    try {
-      toolResults = await api.toonflowTools(actions, { turnMedia });
-    } catch (err) {
-      toolResults = actions.map((action) => ({ tool: action.tool, ok: false, error: err.message || String(err) }));
-    }
-    if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
-    const summary = formatToonflowToolResults(toolResults);
-    const fullResult = formatToonflowToolResultText(toolResults);
-    state.chat.messages.push({ role: 'system', text: summary, tool: true, ts: Date.now() });
-    renderChatMessages();
-    persistChatHistorySoon();
-    current = {
-      ...baseOptions,
-      mode: 'chat',
-      round: undefined,
-      rounds: undefined,
-      taskStart: false,
-      handoff: false,
-      // Full results travel in toolResult; the short instruction stays in the
-      // user message so browser accounts do not lose it to the prompt clamp.
-      userMessage: '系统已执行你在 Toonflow 发起的工具调用，结果见下。请根据结果继续；需要继续操作就再输出 ```toonflow 代码块，全部完成后不要再输出该代码块，直接给出最终答复。',
-      toolResult: fullResult,
-    };
+    return { ok: false, error: (result && result.error) || '没有收到回复', text: '', incomplete: false };
   }
-  return last;
+  const rawText = result.text || '';
+  const roleLabel = skillNameById(account.skillId) || '';
+  state.chat.messages.push({
+    role: 'member',
+    id: account.id,
+    name: account.name,
+    roleLabel,
+    text: rawText,
+    ...(resultMedia ? { media: resultMedia } : {}),
+    estimated: Boolean(result.estimated),
+    ts: Date.now(),
+  });
+  renderChatMessages();
+  persistChatHistorySoon();
+  return { ok: true, error: '', text: rawText, incomplete: Boolean(result.incomplete) };
 }
 
 async function chatTurnFor(runId, account, options) {
@@ -3757,6 +3633,233 @@ function closeModal(layer, { keepTheme = false } = {}) {
   setTimeout(syncWorkspaceOverlay, 200);
 }
 
+/* ---------------- Muse 创作 ---------------- */
+
+const MUSE_MAX_REFS = 8;
+
+function museAccounts() {
+  return ((state.data && state.data.accounts) || []).filter((account) => account && account.kind !== 'agent');
+}
+
+function currentMuseAccount() {
+  return museAccounts().find((account) => account.id === state.muse.accountId) || null;
+}
+
+function setMuseStatus(text, isError = false) {
+  state.muse.status = text || '';
+  state.muse.statusError = Boolean(isError);
+  if (!els.museStatus) return;
+  els.museStatus.textContent = state.muse.status || '就绪';
+  els.museStatus.classList.toggle('error', state.muse.statusError);
+}
+
+function formatFileSize(bytes) {
+  const size = Number(bytes) || 0;
+  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(size >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+  if (size >= 1024) return `${Math.round(size / 1024)} KB`;
+  return `${size} B`;
+}
+
+function renderMusePage() {
+  if (!els.museAccount) return;
+  const accounts = museAccounts();
+  const runtime = (state.data && state.data.runtime) || {};
+  if (!accounts.some((account) => account.id === state.muse.accountId)) {
+    const preferred = accounts.find((account) => runtime[account.id] && runtime[account.id].state !== 'sleeping')
+      || accounts[0];
+    state.muse.accountId = preferred ? preferred.id : '';
+  }
+  const options = accounts.length
+    ? accounts.map((account) => {
+      const rt = runtime[account.id];
+      const suffix = rt ? (rt.state === 'sleeping' ? ' · 休眠中' : ' · 已打开') : ' · 未打开';
+      return el('option', { value: account.id }, `${account.name}${suffix}`);
+    })
+    : [el('option', { value: '' }, '还没有可用账号')];
+  els.museAccount.replaceChildren(...options);
+  els.museAccount.value = state.muse.accountId;
+  els.museAccount.disabled = state.muse.busy || !accounts.length;
+  if (els.museOpenAccount) {
+    const current = currentMuseAccount();
+    const opened = Boolean(current && runtime[current.id] && runtime[current.id].state !== 'sleeping');
+    els.museOpenAccount.disabled = state.muse.busy || !current;
+    els.museOpenAccount.textContent = opened ? '聚焦账号页' : '打开账号页';
+  }
+  if (els.musePrompt) els.musePrompt.disabled = state.muse.busy;
+  if (els.musePick) els.musePick.disabled = state.muse.busy || state.muse.refs.length >= MUSE_MAX_REFS;
+  if (els.museSend) els.museSend.disabled = state.muse.busy || !accounts.length;
+  if (els.museStop) els.museStop.hidden = !state.muse.busy;
+  if (els.museRefCount) els.museRefCount.textContent = `${state.muse.refs.length} / ${MUSE_MAX_REFS}`;
+  if (els.museRefList) {
+    const chips = state.muse.refs.map((ref, index) => {
+      const remove = el('button', {
+        class: 'muse-ref-remove', type: 'button', title: `移除 ${ref.name}`, 'aria-label': `移除 ${ref.name}`,
+      }, icon('x'));
+      remove.addEventListener('click', () => {
+        if (state.muse.busy) return;
+        state.muse.refs.splice(index, 1);
+        renderMusePage();
+      });
+      return el('div', { class: 'muse-ref-chip', title: ref.path || ref.name },
+        el('span', { class: 'muse-ref-kind' }, ref.kind === 'video' ? '视频' : '图片'),
+        el('span', { class: 'muse-ref-name' }, ref.name),
+        el('span', { class: 'muse-ref-size' }, formatFileSize(ref.size)),
+        remove,
+      );
+    });
+    els.museRefList.replaceChildren(...chips);
+  }
+  if (els.museStatus) {
+    els.museStatus.textContent = state.muse.status || '就绪';
+    els.museStatus.classList.toggle('error', Boolean(state.muse.statusError));
+  }
+  renderMuseResult();
+}
+
+function renderMuseResult() {
+  if (!els.museResultBody) return;
+  const result = state.muse.result;
+  if (els.museClearResult) els.museClearResult.hidden = state.muse.busy || !result;
+  if (!result) {
+    els.museResultBody.replaceChildren(el('p', { class: 'hint' }, '还没有生成结果。'));
+    return;
+  }
+  const nodes = [];
+  if (result.prompt) nodes.push(el('p', { class: 'muse-result-prompt' }, `提示词：${result.prompt}`));
+  if (Array.isArray(result.references) && result.references.length) {
+    nodes.push(el('div', { class: 'muse-result-refs' },
+      ...result.references.map((ref) => el('span', { class: 'muse-result-ref' },
+        `${ref.kind === 'video' ? '视频' : '图片'} · ${ref.name}`))));
+  }
+  if (result.ok) {
+    if (result.text) nodes.push(el('div', { class: 'muse-result-text' }, result.text));
+    const media = Array.isArray(result.media) ? result.media : [];
+    if (media.length) nodes.push(el('div', { class: 'muse-result-media' }, ...mediaCardNodes(media)));
+    if (!result.text && !media.length) nodes.push(el('p', { class: 'hint' }, 'Muse 没有返回文本或媒体。'));
+  } else {
+    nodes.push(el('p', { class: 'muse-result-error' }, result.error || '生成失败'));
+  }
+  els.museResultBody.replaceChildren(...nodes);
+}
+
+async function openMusePage() {
+  if (state.workspace && state.workspace.activeId) await backToDashboard();
+  showPane('muse');
+  setUiPage('muse');
+  renderMusePage();
+}
+
+async function pickMuseReferences() {
+  if (state.muse.busy) return;
+  try {
+    const picked = await api.pickMuseReferences();
+    if (!Array.isArray(picked) || !picked.length) return;
+    const seen = new Set(state.muse.refs.map((ref) => String(ref.path).toLowerCase()));
+    for (const ref of picked) {
+      if (!ref || !ref.path) continue;
+      const key = String(ref.path).toLowerCase();
+      if (seen.has(key)) continue;
+      if (state.muse.refs.length >= MUSE_MAX_REFS) {
+        toast('info', `参考素材最多 ${MUSE_MAX_REFS} 个`);
+        break;
+      }
+      seen.add(key);
+      state.muse.refs.push({
+        path: ref.path,
+        name: ref.name || ref.path,
+        size: ref.size || 0,
+        kind: ref.kind === 'video' ? 'video' : 'image',
+      });
+    }
+    renderMusePage();
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function openMuseAccountPage() {
+  const account = currentMuseAccount();
+  if (!account) {
+    toast('info', '请先添加 Muse 账号');
+    return;
+  }
+  const runtime = (state.data && state.data.runtime) || {};
+  try {
+    if (runtime[account.id] && runtime[account.id].state !== 'sleeping') {
+      await api.focusAccount(account.id);
+    } else {
+      await api.openAccount(account.id);
+      setStatus(`正在打开 ${account.name}`);
+    }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
+async function sendMusePrompt() {
+  if (state.muse.busy) return;
+  const account = currentMuseAccount();
+  if (!account) {
+    toast('error', '还没有可用账号，请先添加 Muse 账号');
+    return;
+  }
+  const prompt = (els.musePrompt && els.musePrompt.value ? els.musePrompt.value : '').trim();
+  if (!prompt) {
+    toast('error', '请输入提示词');
+    if (els.musePrompt) els.musePrompt.focus();
+    return;
+  }
+  const references = state.muse.refs.map((ref) => ref.path);
+  const referenceInfo = state.muse.refs.map((ref) => ({ ...ref }));
+  state.muse.busy = true;
+  state.muse.result = null;
+  setMuseStatus(references.length ? '正在附加参考素材并发送…' : '正在发送…');
+  renderMusePage();
+  try {
+    const response = await api.museGenerate({ id: account.id, prompt, references });
+    const result = response && response.result ? response.result : null;
+    if (result && result.ok) {
+      state.muse.result = {
+        ok: true,
+        prompt,
+        references: referenceInfo,
+        text: result.text || '',
+        media: Array.isArray(result.media) ? result.media : [],
+      };
+      setMuseStatus(result.estimated ? '生成完成（回复为估算内容）' : '生成完成');
+      toast('success', 'Muse 已完成生成');
+    } else {
+      const error = (result && result.error) || '没有收到回复';
+      state.muse.result = { ok: false, prompt, references: referenceInfo, error };
+      setMuseStatus(`生成失败：${error}`, true);
+      toast('error', error);
+    }
+  } catch (err) {
+    const error = (err && err.message) || '生成失败';
+    state.muse.result = { ok: false, prompt, references: referenceInfo, error };
+    setMuseStatus(`生成失败：${error}`, true);
+    toast('error', error);
+  } finally {
+    state.muse.busy = false;
+    renderMusePage();
+  }
+}
+
+async function stopMuseGenerate() {
+  const account = currentMuseAccount();
+  if (!state.muse.busy || !account) return;
+  setMuseStatus('正在停止…');
+  renderMusePage();
+  try {
+    const response = await api.museStop(account.id);
+    if (!response || !response.stopped) {
+      toast('info', '当前没有可停止的生成（可能已经结束）');
+    }
+  } catch (err) {
+    toast('error', err.message);
+  }
+}
+
 /* ---------------- events ---------------- */
 
 async function syncWindowMaxIcon() {
@@ -3791,13 +3894,7 @@ function bindEvents() {
   syncWindowMaxIcon();
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
-  $('#nav-toonflow')?.addEventListener('click', async () => {
-    const activeId = state.workspace && state.workspace.activeId;
-    if (activeId && activeId !== 'toonflow-workspace') await backToDashboard();
-    showPane('toonflow');
-    setUiPage('toonflow');
-    window.MuseDeckToonflowUI?.open();
-  });
+  $('#nav-muse')?.addEventListener('click', openMusePage);
   $('#nav-skills').addEventListener('click', showSkillsPage);
   $('#nav-network').addEventListener('click', openNetworkModal);
   $('#nav-chat').addEventListener('click', () => {
@@ -3908,6 +4005,26 @@ function bindEvents() {
       event.preventDefault();
       sendChatMessage();
     }
+  });
+
+  els.museAccount?.addEventListener('change', () => {
+    state.muse.accountId = els.museAccount.value || '';
+    renderMusePage();
+  });
+  els.museOpenAccount?.addEventListener('click', openMuseAccountPage);
+  els.musePick?.addEventListener('click', pickMuseReferences);
+  els.museSend?.addEventListener('click', sendMusePrompt);
+  els.museStop?.addEventListener('click', stopMuseGenerate);
+  els.musePrompt?.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      sendMusePrompt();
+    }
+  });
+  els.museClearResult?.addEventListener('click', () => {
+    if (state.muse.busy) return;
+    state.muse.result = null;
+    renderMuseResult();
   });
 
   els.search.addEventListener('input', () => {

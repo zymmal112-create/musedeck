@@ -725,6 +725,104 @@ function registerIpc(ctx) {
     return { prompt, result, installed: installNeeded };
   });
 
+  // ---- Muse 创作：直接输入提示词 + 参考素材，由 Muse 网页版完成生成 ----
+  // No third-party workbench or paid model is involved: references are
+  // injected into Muse's own composer file input and the prompt is typed into
+  // the same Remy chat, then the reply text and generated media are collected.
+  const MUSE_MAX_REFS = 8;
+  const MUSE_MAX_PROMPT = 6000;
+  const MUSE_MAX_REF_BYTES = 200 * 1024 * 1024;
+  const MUSE_GENERATE_TIMEOUT_MS = 20 * 60 * 1000;
+  const MUSE_REF_EXTS = {
+    image: ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif'],
+    video: ['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.avi'],
+  };
+
+  function museRefKind(filePath) {
+    const ext = path.extname(String(filePath || '')).toLowerCase();
+    if (MUSE_REF_EXTS.image.includes(ext)) return 'image';
+    if (MUSE_REF_EXTS.video.includes(ext)) return 'video';
+    return '';
+  }
+
+  function describeMuseReference(filePath) {
+    const raw = String(filePath || '').trim();
+    if (!raw) throw new Error('参考素材路径无效');
+    let stat;
+    try {
+      stat = fs.statSync(raw);
+    } catch {
+      throw new Error(`参考素材不存在：${path.basename(raw)}`);
+    }
+    if (!stat.isFile()) throw new Error(`参考素材不是文件：${path.basename(raw)}`);
+    const kind = museRefKind(raw);
+    if (!kind) throw new Error(`不支持的参考素材格式：${path.basename(raw)}（仅支持图片或视频）`);
+    if (stat.size > MUSE_MAX_REF_BYTES) throw new Error(`参考素材过大：${path.basename(raw)}（单个不超过 200 MB）`);
+    return { path: raw, name: path.basename(raw), size: stat.size, kind };
+  }
+
+  function normalizeMuseReferences(input) {
+    if (input === undefined || input === null) return [];
+    if (!Array.isArray(input)) throw new Error('参考素材列表格式无效');
+    if (input.length > MUSE_MAX_REFS) throw new Error(`参考素材最多 ${MUSE_MAX_REFS} 个`);
+    const seen = new Set();
+    const list = [];
+    for (const item of input) {
+      if (typeof item !== 'string') throw new Error('参考素材路径格式无效');
+      const ref = describeMuseReference(item);
+      const key = ref.path.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(ref);
+    }
+    return list;
+  }
+
+  handle('muse:pick-references', async () => {
+    const win = ctx.dashboard();
+    const options = {
+      title: '选择参考素材（图片或视频，可多选）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '图片和视频', extensions: [...MUSE_REF_EXTS.image, ...MUSE_REF_EXTS.video].map((ext) => ext.slice(1)) },
+        { name: '图片', extensions: MUSE_REF_EXTS.image.map((ext) => ext.slice(1)) },
+        { name: '视频', extensions: MUSE_REF_EXTS.video.map((ext) => ext.slice(1)) },
+      ],
+    };
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !Array.isArray(result.filePaths) || !result.filePaths.length) return [];
+    if (result.filePaths.length > MUSE_MAX_REFS) throw new Error(`一次最多选择 ${MUSE_MAX_REFS} 个参考素材`);
+    return result.filePaths.map(describeMuseReference);
+  });
+
+  handle('muse:generate', async (payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const account = requireAccount(data.id);
+    if (!ctx.group) throw new Error('群聊模块尚未就绪');
+    const prompt = String(data.prompt || '').replace(/\u0000/g, '').trim();
+    if (!prompt) throw new Error('请输入提示词');
+    if (prompt.length > MUSE_MAX_PROMPT) throw new Error(`提示词不能超过 ${MUSE_MAX_PROMPT} 字`);
+    const references = normalizeMuseReferences(data.references);
+    const timeoutMs = Number.isFinite(Number(data.timeoutMs)) && Number(data.timeoutMs) > 0
+      ? Number(data.timeoutMs)
+      : MUSE_GENERATE_TIMEOUT_MS;
+    const result = await ctx.group.turn({
+      id: account.id,
+      prompt,
+      timeoutMs,
+      attachments: references.map((ref) => ref.path),
+    });
+    return { id: account.id, prompt, references, result };
+  });
+
+  handle('muse:stop', async (id) => {
+    const account = requireAccount(id);
+    if (!ctx.group) throw new Error('群聊模块尚未就绪');
+    if (typeof ctx.group.stop !== 'function') return { stopped: false, reason: 'unsupported' };
+    const result = await ctx.group.stop(account.id);
+    return { stopped: Boolean(result && result.ok), reason: (result && result.reason) || '' };
+  });
+
   handle('agent:models', async (payload) => {
     const baseUrl = String((payload && payload.baseUrl) || '').trim().replace(/\/+$/, '');
     if (!baseUrl) throw new Error('请先填写接口地址');

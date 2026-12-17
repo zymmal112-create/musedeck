@@ -227,19 +227,93 @@ async function main() {
   assert.ok(fs.statSync(savedPath).size > 8, '保存的视频文件不应为空');
   assert.equal(mediaTurn.media[0].poster.startsWith('data:image/'), true, '应保留视频封面');
 
+  // Scenario 6: reference attachments are injected into Muse's hidden file
+  // input, stale chips are cleared first, and the composer is clean after send.
+  await win.loadURL('https://muse.ai/chat');
+  await win.webContents.executeJavaScript(
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    true,
+  );
+  const refImage = path.join(dataDir, 'ref-poster.webp');
+  const refVideo = path.join(dataDir, 'ref-video.mp4');
+  fs.writeFileSync(refImage, Buffer.from([82, 73, 70, 70, 1, 2, 3, 4]));
+  fs.writeFileSync(refVideo, Buffer.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]));
+  await win.webContents.executeJavaScript(
+    `window.__musedeckE2E.addAttachment('stale-upload.png')`,
+    true,
+  );
+  progress.length = 0;
+  const attachTurn = await group.turn({
+    id: account.id,
+    prompt: 'E2E 参考素材消息',
+    timeoutMs: 30000,
+    attachments: [refImage, refVideo],
+  });
+  assert.equal(attachTurn.ok, true, `附件回合失败：${JSON.stringify(attachTurn)}`);
+  assert.match(
+    attachTurn.text,
+    /E2E 回复：已收到「E2E 参考素材消息」，附件 ref-poster\.webp、ref-video\.mp4/,
+  );
+  assert.equal(
+    progress.some((item) => item.phase === 'attached' && item.count === 2),
+    true,
+    '应报告已附加 2 个参考素材',
+  );
+  const attachState = await win.webContents.executeJavaScript(`({
+    visible: window.__musedeckE2E.visibleAttachmentCount(),
+    last: window.__musedeckE2E.lastAttachments(),
+    user: window.__musedeckE2E.userMessageCount(),
+  })`, true);
+  assert.deepEqual(attachState.last, ['ref-poster.webp', 'ref-video.mp4'], '旧附件应被清理，只发送本次参考素材');
+  assert.equal(attachState.visible, 0, '发送后输入框不应残留可见附件');
+  assert.equal(attachState.user, 1);
+
+  // Scenario 7: stop() clicks Muse's stop button and the waiting turn ends
+  // with whatever partial reply Muse leaves in the thread.
+  await win.loadURL('https://muse.ai/chat?mode=stop');
+  await win.webContents.executeJavaScript(
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    true,
+  );
+  const stopPromise = group.turn({
+    id: account.id,
+    prompt: 'E2E 停止测试',
+    timeoutMs: 30000,
+  });
+  let stopClicked = null;
+  for (let i = 0; i < 40; i += 1) {
+    const ready = await win.webContents.executeJavaScript(
+      `!document.getElementById('stop-button').hidden`,
+      true,
+    );
+    if (ready) {
+      stopClicked = await group.stop(account.id);
+      break;
+    }
+    await delay(150);
+  }
+  assert.equal(stopClicked && stopClicked.ok, true, `停止按钮应被点击：${JSON.stringify(stopClicked)}`);
+  const stoppedTurn = await stopPromise;
+  assert.equal(stoppedTurn.ok, true, `停止后的回合应返回已有回复：${JSON.stringify(stoppedTurn)}`);
+  assert.match(stoppedTurn.text, /E2E 已停止：E2E 停止测试/);
+  const noStop = await group.stop(account.id);
+  assert.equal(noStop.ok, false, '没有停止按钮时 stop 应返回未点击');
+
   console.log('GROUP_E2E_OK', JSON.stringify({
     normal: { text: normal.text, userMessages: normalCounts.user },
     uncertain: { error: uncertain.error, userMessages: uncertainCounts.user },
     fallback: { text: fallbackTurn.text, userMessages: fallbackCounts.user },
     fallbackUncertain: { error: fallbackUncertain.error, userMessages: injectedUnclearCount },
     media: { src: mediaTurn.media[0].src, bytes: fs.statSync(savedPath).size },
+    attachments: { text: attachTurn.text, sent: attachState.last },
+    stop: { text: stoppedTurn.text, clicked: Boolean(stopClicked && stopClicked.ok) },
   }));
 }
 
 watchdog = setTimeout(() => {
   console.error('GROUP_E2E_TIMEOUT');
   finish(2);
-}, 90000);
+}, 150000);
 
 app.whenReady()
   .then(main)

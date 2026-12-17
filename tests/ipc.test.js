@@ -3,6 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('node:net');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const Module = require('node:module');
 
 // Stub 'electron' before loading ipc.js (see windows.test.js).
@@ -715,6 +718,150 @@ test('chat-history:apply 拒绝已删除账号或群聊的会话，并覆盖其�
   assert.deepEqual(Object.keys(received.upsert), ['s:acct-chat']);
   assert.deepEqual(received.remove.sort(), ['s:ghost', 's:other']);
   assert.deepEqual(result.data.rejected, ['s:ghost']);
+});
+
+test('muse:generate 校验提示词和参考素材并把附件路径交给 group.turn', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-muse-ipc-'));
+  const image = path.join(dir, 'poster.webp');
+  const video = path.join(dir, 'clip.mp4');
+  const note = path.join(dir, 'note.txt');
+  fs.writeFileSync(image, Buffer.from([1, 2, 3]));
+  fs.writeFileSync(video, Buffer.from([4, 5, 6, 7]));
+  fs.writeFileSync(note, 'text');
+  const state = normalizeState({ accounts: [{ id: 'acct-muse', name: 'aa' }] });
+  const calls = [];
+  const { invoke } = createHarness(state, {
+    ctx: {
+      group: {
+        turn: async (payload) => {
+          calls.push(payload);
+          return { ok: true, text: '生成完成', media: [{ kind: 'image', src: 'https://muse.ai/x.png' }] };
+        },
+      },
+    },
+  });
+  try {
+    const result = await invoke('muse:generate', {
+      id: 'acct-muse',
+      prompt: '参考海报风格生成主视觉',
+      references: [image, video, image],
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].id, 'acct-muse');
+    assert.equal(calls[0].prompt, '参考海报风格生成主视觉');
+    assert.deepEqual(calls[0].attachments, [image, video]);
+    assert.equal(calls[0].timeoutMs, 20 * 60 * 1000);
+    assert.equal(result.data.result.text, '生成完成');
+    assert.deepEqual(result.data.references.map((ref) => ref.kind), ['image', 'video']);
+
+    const empty = await invoke('muse:generate', { id: 'acct-muse', prompt: '   ', references: [] });
+    assert.equal(empty.ok, false);
+    assert.match(empty.error, /请输入提示词/);
+    const tooLong = await invoke('muse:generate', { id: 'acct-muse', prompt: '字'.repeat(6001) });
+    assert.equal(tooLong.ok, false);
+    assert.match(tooLong.error, /6000/);
+    const badExt = await invoke('muse:generate', { id: 'acct-muse', prompt: '生成', references: [note] });
+    assert.equal(badExt.ok, false);
+    assert.match(badExt.error, /不支持的参考素材格式/);
+    const missing = await invoke('muse:generate', {
+      id: 'acct-muse', prompt: '生成', references: [path.join(dir, 'ghost.png')],
+    });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /参考素材不存在/);
+    const tooMany = await invoke('muse:generate', {
+      id: 'acct-muse',
+      prompt: '生成',
+      references: Array.from({ length: 9 }, (_, index) => path.join(dir, `f${index}.png`)),
+    });
+    assert.equal(tooMany.ok, false);
+    assert.match(tooMany.error, /最多 8 个/);
+    const noAccount = await invoke('muse:generate', { id: 'ghost', prompt: '生成' });
+    assert.equal(noAccount.ok, false);
+    assert.match(noAccount.error, /账号不存在/);
+    assert.equal(calls.length, 1, '校验失败不应调用 group.turn');
+
+    const noGroup = createHarness(state, { ctx: { group: null } });
+    const missingGroup = await noGroup.invoke('muse:generate', { id: 'acct-muse', prompt: '生成' });
+    assert.equal(missingGroup.ok, false);
+    assert.match(missingGroup.error, /群聊模块尚未就绪/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('muse:pick-references 多选图片视频并拒绝不支持的格式', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-muse-pick-'));
+  const image = path.join(dir, 'a.png');
+  const video = path.join(dir, 'b.mp4');
+  const bad = path.join(dir, 'c.txt');
+  fs.writeFileSync(image, Buffer.from([1]));
+  fs.writeFileSync(video, Buffer.from([2, 3]));
+  fs.writeFileSync(bad, 'x');
+  const original = fakeElectron.dialog.showOpenDialog;
+  try {
+    fakeElectron.dialog.showOpenDialog = async (...args) => {
+      const options = args[args.length - 1];
+      assert.ok(options.properties.includes('multiSelections'));
+      return { canceled: false, filePaths: [image, video] };
+    };
+    const state = normalizeState({});
+    const { invoke } = createHarness(state);
+    const picked = await invoke('muse:pick-references');
+    assert.equal(picked.ok, true, JSON.stringify(picked));
+    assert.deepEqual(
+      picked.data.map((ref) => [ref.name, ref.kind, ref.size]),
+      [['a.png', 'image', 1], ['b.mp4', 'video', 2]],
+    );
+
+    fakeElectron.dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+    const canceled = await invoke('muse:pick-references');
+    assert.equal(canceled.ok, true);
+    assert.deepEqual(canceled.data, []);
+
+    fakeElectron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [image, bad] });
+    const rejected = await invoke('muse:pick-references');
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /不支持的参考素材格式/);
+
+    fakeElectron.dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: Array.from({ length: 9 }, () => image),
+    });
+    const overflow = await invoke('muse:pick-references');
+    assert.equal(overflow.ok, false);
+    assert.match(overflow.error, /最多选择 8 个/);
+  } finally {
+    fakeElectron.dialog.showOpenDialog = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('muse:stop 转发到 group.stop 并返回是否点到停止按钮', async () => {
+  const state = normalizeState({ accounts: [{ id: 'acct-stop', name: 'aa' }] });
+  const calls = [];
+  let nextResult = { ok: true };
+  const { invoke } = createHarness(state, {
+    ctx: {
+      group: {
+        stop: async (id) => {
+          calls.push(id);
+          return nextResult;
+        },
+      },
+    },
+  });
+  const stopped = await invoke('muse:stop', 'acct-stop');
+  assert.equal(stopped.ok, true);
+  assert.deepEqual(stopped.data, { stopped: true, reason: '' });
+  nextResult = { ok: false, reason: 'no-stop-button' };
+  const none = await invoke('muse:stop', 'acct-stop');
+  assert.equal(none.data.stopped, false);
+  assert.equal(none.data.reason, 'no-stop-button');
+  assert.deepEqual(calls, ['acct-stop', 'acct-stop']);
+  const ghost = await invoke('muse:stop', 'ghost');
+  assert.equal(ghost.ok, false);
+  assert.match(ghost.error, /账号不存在/);
 });
 
 test('所有 IPC 通道都有参数契约，且契约拒绝缺失、多余与错误类型参数', () => {

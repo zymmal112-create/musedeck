@@ -4,6 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const {
+  createGroupManager,
+  buildAttachStateScript,
+  buildStopScript,
+  attachFilesViaCdp,
+  describeAttachFailure,
   planTyping,
   buildFocusComposerScript,
   buildComposerValueScript,
@@ -1153,4 +1158,231 @@ test('真实 Muse 视频卡文件缺失且无封面时保留时长/文件名条�
   assert.deepEqual(warned[1].candidates, ['sandbox://workspace/original_showcase/deleted.mp4']);
   assert.deepEqual(fs.readdirSync(mediaDir), []);
   fs.rmSync(mediaDir, { recursive: true, force: true });
+});
+
+function attachFakeNode(extra = {}) {
+  return {
+    nodeType: 1,
+    isConnected: true,
+    style: {},
+    parentElement: null,
+    querySelector: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 20, height: 20 }),
+    ...extra,
+  };
+}
+
+function makeAttachButton({ name = '', kind = 'image', x = 100, y = 600, hidden = '' } = {}) {
+  const visibleRect = { left: x - 10, top: y - 10, width: 20, height: 20 };
+  const zeroRect = { left: 0, top: 0, width: 0, height: 0 };
+  const btn = attachFakeNode({
+    disabled: false,
+    scrollIntoView() {},
+    getBoundingClientRect: () => (hidden === 'rect' ? zeroRect : visibleRect),
+  });
+  const img = kind === 'image' ? { getAttribute: (attr) => (attr === 'alt' ? name : null) } : null;
+  const parent = attachFakeNode({
+    innerText: kind === 'video' ? `${name}` : '',
+    querySelector: (selector) => {
+      if (selector === 'img[alt]') return img;
+      if (selector === 'video') return kind === 'video' ? {} : null;
+      return null;
+    },
+    getBoundingClientRect: () => (hidden === 'ancestor-rect' ? zeroRect : visibleRect),
+  });
+  if (hidden === 'height') parent.style.height = '0px';
+  if (hidden === 'opacity') parent.__opacity = '0';
+  if (hidden === 'clip') {
+    parent.__overflow = 'hidden';
+    parent.getBoundingClientRect = () => ({ left: 0, top: 0, width: 120, height: 0 });
+  }
+  btn.parentElement = parent;
+  return btn;
+}
+
+test('附件状态脚本只统计可见附件并忽略退出动画残留节点', () => {
+  const script = buildAttachStateScript();
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.ok(script.includes('移除附件'));
+  const buttons = [
+    makeAttachButton({ name: 'poster.webp', kind: 'image', x: 100, y: 700 }),
+    makeAttachButton({ name: 'clip.mp4', kind: 'video', x: 180, y: 700 }),
+    makeAttachButton({ name: 'stale-height.png', hidden: 'height' }),
+    makeAttachButton({ name: 'stale-opacity.png', hidden: 'opacity' }),
+    makeAttachButton({ name: 'stale-clip.png', hidden: 'clip' }),
+    makeAttachButton({ name: 'stale-rect.png', hidden: 'rect' }),
+  ];
+  const inputs = [{ disabled: false }];
+  const document = {
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel.includes('input')) return inputs;
+      return buttons;
+    },
+    documentElement: {},
+  };
+  const result = vm.runInNewContext(script, {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: (node) => ({
+      display: 'block',
+      visibility: 'visible',
+      opacity: node.__opacity || '1',
+      overflow: node.__overflow || 'visible',
+      overflowY: node.__overflow || 'visible',
+    }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.count, 2);
+  assert.deepEqual(Array.from(result.names), ['poster.webp', 'clip.mp4']);
+  assert.deepEqual(Array.from(result.items, (item) => item.kind), ['image', 'video']);
+  assert.deepEqual([result.items[0].x, result.items[0].y], [100, 700]);
+  assert.equal(result.hasInput, true);
+
+  const blocked = vm.runInNewContext(script, {
+    document,
+    location: { href: 'https://example.com/' },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, 'not-muse');
+});
+
+test('停止脚本只点击可见且未禁用的停止按钮', () => {
+  const script = buildStopScript();
+  assert.doesNotThrow(() => new vm.Script(script));
+  let clicked = 0;
+  const hiddenStop = {
+    isConnected: true,
+    disabled: false,
+    click() { clicked += 1; },
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+  };
+  const visibleStop = {
+    isConnected: true,
+    disabled: false,
+    click() { clicked += 1; },
+    getBoundingClientRect: () => ({ width: 24, height: 24 }),
+  };
+  const result = vm.runInNewContext(script, {
+    document: { querySelectorAll: () => [hiddenStop, visibleStop] },
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.clicked, true);
+  assert.equal(result.reason, undefined);
+  assert.equal(clicked, 1);
+  const blocked = vm.runInNewContext(script, {
+    document: { querySelectorAll: () => [visibleStop] },
+    location: { href: 'https://example.com/' },
+    getComputedStyle: () => ({}),
+  });
+  assert.equal(blocked.clicked, false);
+  assert.equal(blocked.reason, 'not-muse');
+  assert.equal(clicked, 1);
+});
+
+function fakeAttachWc(initialCount, opts = {}) {
+  const state = {
+    count: initialCount,
+    items: initialCount
+      ? [{ x: 10, y: 20, name: 'old.png', kind: 'image' }]
+      : [],
+  };
+  const commands = [];
+  const wc = {
+    isDestroyed: () => false,
+    getURL: () => 'https://muse.ai/chat',
+    debugger: {
+      isAttached: () => true,
+      attach() {},
+      sendCommand: async (method, params) => {
+        commands.push({ method, params });
+        if (method === 'Runtime.evaluate') {
+          return opts.noInput ? { result: {} } : { result: { objectId: 'file-input-obj' } };
+        }
+        if (method === 'DOM.setFileInputFiles') {
+          state.count = params.files.length;
+          state.items = params.files.map((file, index) => ({
+            x: 30 + index * 40,
+            y: 700,
+            name: require('node:path').basename(file),
+            kind: /\.(mp4|mov)$/i.test(file) ? 'video' : 'image',
+          }));
+        }
+        if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased') {
+          state.count = Math.max(0, state.count - 1);
+          state.items = state.items.slice(1);
+        }
+        return {};
+      },
+    },
+    executeJavaScript: async (script) => {
+      if (script.includes('hasInput')) {
+        return {
+          ok: true,
+          url: 'https://muse.ai/chat',
+          count: state.count,
+          items: state.items.map((item) => ({ ...item })),
+          names: state.items.map((item) => item.name),
+          hasInput: opts.noInput ? false : true,
+        };
+      }
+      return null;
+    },
+  };
+  return { wc, commands, state };
+}
+
+test('attachFilesViaCdp 先清理旧附件再通过隐藏 file input 注入并确认可见数量', async () => {
+  const { wc, commands, state } = fakeAttachWc(1);
+  const result = await attachFilesViaCdp(wc, ['C:/refs/poster.webp', 'C:/refs/clip.mp4']);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.count, 2);
+  assert.deepEqual(result.names, ['poster.webp', 'clip.mp4']);
+  assert.equal(state.count, 2);
+  const setCmd = commands.find((cmd) => cmd.method === 'DOM.setFileInputFiles');
+  assert.ok(setCmd, '应调用 DOM.setFileInputFiles');
+  assert.equal(setCmd.params.objectId, 'file-input-obj');
+  assert.deepEqual(setCmd.params.files, ['C:/refs/poster.webp', 'C:/refs/clip.mp4']);
+  const clickIndex = commands.findIndex((cmd) => cmd.method === 'Input.dispatchMouseEvent' && cmd.params.type === 'mouseReleased');
+  const setIndex = commands.indexOf(setCmd);
+  assert.ok(clickIndex >= 0, '应先点击旧附件的移除按钮');
+  assert.ok(clickIndex < setIndex, '清理旧附件必须发生在注入新附件之前');
+});
+
+test('attachFilesViaCdp 缺少上传入口或窗口已关闭时拒绝发送', async () => {
+  const { wc, commands } = fakeAttachWc(0, { noInput: true });
+  const missing = await attachFilesViaCdp(wc, ['C:/refs/a.png']);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'file-input-missing');
+  assert.equal(commands.some((cmd) => cmd.method === 'DOM.setFileInputFiles'), false);
+  assert.match(describeAttachFailure(missing), /没有找到附件上传入口/);
+  assert.match(describeAttachFailure({ reason: 'attachments-stuck' }), /旧附件未清理/);
+  assert.match(describeAttachFailure({ reason: 'attach-mismatch', count: 1, expected: 2 }), /1\/2/);
+  const closed = await attachFilesViaCdp({ isDestroyed: () => true }, ['C:/refs/a.png']);
+  assert.equal(closed.ok, false);
+  assert.equal(closed.reason, 'window-closed');
+  assert.equal((await attachFilesViaCdp(wc, [])).ok, true);
+});
+
+test('group.stop 点击停止按钮并在无窗口或无按钮时返回原因', async () => {
+  const wc = {
+    isDestroyed: () => false,
+    executeJavaScript: async () => ({ clicked: true }),
+  };
+  const manager = createGroupManager({
+    windows: {
+      getWebContents: (id) => (id === 'acct-a' ? wc : null),
+      beginAutomation() {},
+      endAutomation() {},
+      restoreAfterAutomation() {},
+    },
+    getAccount: () => ({ id: 'acct-a', name: '甲' }),
+    ensureOpen: async () => {},
+  });
+  assert.deepEqual(await manager.stop('acct-a'), { ok: true });
+  assert.deepEqual(await manager.stop('acct-b'), { ok: false, reason: 'window-closed' });
+  wc.executeJavaScript = async () => ({ clicked: false });
+  assert.deepEqual(await manager.stop('acct-a'), { ok: false, reason: 'no-stop-button' });
 });

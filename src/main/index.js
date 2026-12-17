@@ -273,15 +273,9 @@ async function start() {
   createDashboard();
   updater.start();
 
-  // Toonflow runs as a hidden background host so Muse agents can drive it
-  // without the user opening another app; its web workbench is embedded in
-  // the MuseDeck window on demand.
-  if (!isSmoke && ipcApi && typeof ipcApi.toonflowAutoStart === 'function') {
-    const timer = setTimeout(() => {
-      ipcApi.toonflowAutoStart().catch((err) => logger.warn('Toonflow 后台启动失败', { error: err.message }));
-    }, 1500);
-    timer.unref?.();
-  }
+  // Muse-only generation: no external Toonflow host or paid model is started
+  // in the background. Everything is generated through the logged-in Muse
+  // pages themselves (see the Muse 创作 page and group chat).
 
   if (!isSmoke && state.settings.restoreOpenAccounts && state.settings.singleWindow !== false
     && Array.isArray(state.settings.lastOpenAccountIds) && state.settings.lastOpenAccountIds.length) {
@@ -957,32 +951,31 @@ async function runSmoke() {
   }
 
   try {
-    await win.webContents.executeJavaScript(`document.getElementById('nav-toonflow').click()`, true);
-    await delay(700);
-    result.toonflowUi = await win.webContents.executeJavaScript(`(async () => {
-      const pane = document.getElementById('pane-toonflow');
-      const root = document.getElementById('toonflow-root');
-      const status = await window.musedeck.toonflowStatus();
-      const text = root ? root.textContent : '';
+    await win.webContents.executeJavaScript(`document.getElementById('nav-muse').click()`, true);
+    await delay(500);
+    result.museUi = await win.webContents.executeJavaScript(`(() => {
+      const pane = document.getElementById('pane-muse');
       return {
         open: Boolean(pane && pane.offsetParent),
         bodyClass: document.body.className,
-        navActive: Boolean(document.getElementById('nav-toonflow') && document.getElementById('nav-toonflow').classList.contains('active')),
-        hasRetryButton: Boolean(root && Array.from(root.querySelectorAll('button')).some((b) => b.textContent.includes('Toonflow'))),
-        hasStatusCard: Boolean(root && root.querySelector('.tf-card')),
-        embeddedHint: text.includes('内嵌'),
-        smokeHint: text.includes('冒烟'),
-        statusShapeOk: Boolean(status && typeof status.running === 'boolean' && typeof status.connected === 'boolean' && Array.isArray(status.projects)),
+        navActive: Boolean(document.getElementById('nav-muse') && document.getElementById('nav-muse').classList.contains('active')),
+        hasPrompt: Boolean(document.getElementById('muse-prompt')),
+        hasAccountSelect: Boolean(document.getElementById('muse-account')),
+        hasPickButton: Boolean(document.getElementById('btn-muse-pick')),
+        hasSendButton: Boolean(document.getElementById('btn-muse-send')),
+        hasStopButton: Boolean(document.getElementById('btn-muse-stop')),
+        hasResultArea: Boolean(document.getElementById('muse-result-body')),
+        toonflowNavGone: !document.getElementById('nav-toonflow'),
         seriesNavGone: !document.getElementById('nav-series'),
       };
     })()`, true);
-    const toonflowImage = await win.webContents.capturePage();
-    const toonflowFile = path.join(outDir, 'smoke-toonflow.png');
-    fs.writeFileSync(toonflowFile, toonflowImage.toPNG());
-    result.toonflowScreenshot = toonflowFile;
+    const museImage = await win.webContents.capturePage();
+    const museFile = path.join(outDir, 'smoke-muse.png');
+    fs.writeFileSync(museFile, museImage.toPNG());
+    result.museScreenshot = museFile;
     await delay(240);
   } catch (err) {
-    result.consoleErrors.push(`toonflow UI check failed: ${err.message}`);
+    result.consoleErrors.push(`muse UI check failed: ${err.message}`);
   }
 
   try {
