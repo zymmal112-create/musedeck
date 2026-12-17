@@ -1859,7 +1859,9 @@ function registerIpc(ctx) {
     try {
       const client = toonflowClientFor(config);
       await client.initialize();
-      status = await buildToonflowStatus({ client, config });
+      const state = await client.getAppState();
+      const viewId = toonflowViewConnection(state);
+      status = await buildToonflowStatus({ client, config, state, preferConnectionId: viewId || '' });
     } catch (err) {
       status = {
         dataDir: config.dataDir,
@@ -1881,7 +1883,9 @@ function registerIpc(ctx) {
     const { config, started } = await toonflowEnsureRunning();
     const client = toonflowClientFor(config);
     await client.initialize();
-    const status = await buildToonflowStatus({ client, config });
+    const state = await client.getAppState();
+    const viewId = toonflowViewConnection(state);
+    const status = await buildToonflowStatus({ client, config, state, preferConnectionId: viewId || '' });
     return { ...summarizeToonflowStatus(status), running: true, started };
   });
 

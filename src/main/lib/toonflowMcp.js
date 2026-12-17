@@ -356,7 +356,7 @@ class ToonflowMcpClient {
 /**
  * Best-effort status snapshot. Never throws.
  */
-async function buildStatus({ client, config, pageConnected } = {}) {
+async function buildStatus({ client, config, pageConnected, state, preferConnectionId } = {}) {
   const out = {
     dataDir: config.dataDir,
     url: config.url,
@@ -369,13 +369,19 @@ async function buildStatus({ client, config, pageConnected } = {}) {
     projects: [],
     error: '',
   };
-  if (!client) return out;
+  if (!client && !state) return out;
   try {
-    const state = await client.getAppState();
-    const conn = (state.connections || [])[0];
+    const appState = state || await client.getAppState();
+    const connections = ((appState && appState.connections) || []).filter((c) => c && c.state);
+    // Prefer the embedded workbench connection; the host's hidden page often
+    // sits on "home" and used to make status report pageConnected:false.
+    const conn = (preferConnectionId && connections.find((c) => c.id === preferConnectionId))
+      || pickConnection(appState, '', preferConnectionId)
+      || (appState.connections || [])[0];
     out.connected = true;
     out.pageConnected = Boolean(conn && conn.state && conn.state.panel !== 'home' && conn.state.panel !== 'settings') || out.pageConnected;
     if (conn && conn.state) {
+      out.connectionId = conn.id || '';
       out.panel = conn.state.panel || '';
       out.directory = conn.state.directory || '';
       out.canvasId = conn.state.canvasId || '';

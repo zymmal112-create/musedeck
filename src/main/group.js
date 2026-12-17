@@ -501,6 +501,83 @@ function buildCollectScript() {
     const rootList = (Array.isArray(roots) ? roots : [roots]).filter((r) => r && typeof r.querySelectorAll === 'function');
     if (!rootList.length) return out;
     const push = (item) => { if (out.length < 3) out.push(item); };
+    const readDuration = (text) => {
+      const m = String(text || '').match(/(?:视频时长|Video duration|时长)[：:]\\s*(\\d{1,2}):(\\d{2})/);
+      if (m) {
+        const d = Number(m[1]) * 60 + Number(m[2]);
+        if (d > 0 && d <= 600) return d;
+      }
+      return 0;
+    };
+    // Real Muse video cards render as [data-hatch-video-wrapper] (role=button)
+    // with aria-label filename, a sr-only/badge duration and, once the
+    // gateway resolves the file, data-hatch-video-src (blob: or https:) and
+    // data-hatch-video-poster. When the file is still loading or missing the
+    // src attribute is absent, so the wrapper itself must produce the item.
+    const reactVideoSources = (el) => {
+      const found = [];
+      const seen = new Set();
+      let visited = 0;
+      const add = (value, key) => {
+        if (typeof value !== 'string' || !value || value.length > 4096) return;
+        if (/^data:|^javascript:/i.test(value)) return;
+        if (key && /poster|thumb|image|avatar|icon|preview/i.test(key)) return;
+        // Skip aria labels, bare filenames and prose: every real candidate is
+        // a URL/path (contains "/") without whitespace.
+        if (/\\s/.test(value) || value.indexOf('/') === -1) return;
+        const isVideoExt = /\\.(mp4|webm|mov|m4v)(\\?|#|$)/i.test(value);
+        const isVideoApi = /\\/api\\/(video-proxy|session\\/fileserver-read|videos?\\/)/i.test(value);
+        const isPath = /^sandbox:\\/\\//i.test(value) || /^\\/?workspace\\//i.test(value);
+        const isBlob = /^blob:/i.test(value);
+        const isHttp = /^https?:\\/\\//i.test(value);
+        if (!(isVideoExt || isVideoApi || isPath || isBlob || (isHttp && isVideoApi))) return;
+        if (isHttp && !isVideoExt && !isVideoApi) return;
+        if (found.indexOf(value) === -1) found.push(value);
+      };
+      const visit = (value, depth, keyHint) => {
+        if (value === null || value === undefined || depth > 5 || visited > 400 || found.length >= 8) return;
+        if (typeof value === 'string') { add(value, keyHint); return; }
+        if (typeof value !== 'object') return;
+        if (seen.has(value)) return;
+        seen.add(value);
+        visited += 1;
+        let keys = [];
+        try { keys = Object.keys(value); } catch { return; }
+        for (const key of keys) {
+          if (key === 'return' || key === 'alternate' || key === 'stateNode' || key === '_owner'
+            || key === 'ownerDocument' || key === 'owner' || key === 'children'
+            || key === 'child' || key === 'sibling') continue;
+          let child;
+          try { child = value[key]; } catch { continue; }
+          if (typeof child === 'string') add(child, key);
+          else if (child && typeof child === 'object') visit(child, depth + 1, key);
+          if (found.length >= 8) return;
+        }
+      };
+      let node = el;
+      for (let up = 0; node && up < 6 && found.length < 8; up += 1) {
+        let keys = [];
+        try { keys = Object.keys(node); } catch { break; }
+        for (const key of keys) {
+          if (!/^__react(Fiber|Props|InternalInstance)\\$/.test(key)) continue;
+          let value = null;
+          try { value = node[key]; } catch { continue; }
+          if (key.indexOf('__reactProps') === 0) {
+            visit(value, 0, 'props');
+          } else {
+            let fiber = value;
+            for (let hops = 0; fiber && hops < 25 && found.length < 8; hops += 1) {
+              try {
+                visit(fiber.memoizedProps, 0, 'fiber');
+                fiber = fiber.return;
+              } catch { break; }
+            }
+          }
+        }
+        node = node.parentElement || null;
+      }
+      return found;
+    };
     const canvasThumb = (sourceEl, sw, sh) => {
       try {
         if (!sw || !sh || typeof document.createElement !== 'function') return '';
@@ -517,6 +594,81 @@ function buildCollectScript() {
     };
     for (const root of rootList) {
       try {
+        let wrappers = [];
+        try { wrappers = Array.from(root.querySelectorAll('[data-hatch-video-wrapper]')); } catch {}
+        try {
+          if (root && typeof root.matches === 'function' && root.matches('[data-hatch-video-wrapper]')) {
+            wrappers.unshift(root);
+          }
+        } catch {}
+        for (const wrapper of wrappers.slice(0, 3)) {
+          if (out.length >= 3) break;
+          const attr = (name) => {
+            try { return wrapper.getAttribute ? (wrapper.getAttribute(name) || '') : ''; } catch { return ''; }
+          };
+          const attrSrc = attr('data-hatch-video-src');
+          const attrPoster = attr('data-hatch-video-poster');
+          const ready = attr('data-hatch-video-ready') === 'true';
+          const aria = attr('aria-label');
+          const wrapperText = (wrapper.innerText || '') + ' ' + (wrapper.textContent || '');
+          let duration = readDuration(wrapperText) || readDuration(lastText);
+          if (!duration) {
+            const badge = wrapperText.match(/(?:^|\\s)(\\d{1,2}):(\\d{2})(?:\\s|$)/);
+            if (badge) {
+              const d = Number(badge[1]) * 60 + Number(badge[2]);
+              if (d > 0 && d <= 600) duration = d;
+            }
+          }
+          const nameMatch = aria.replace(/^(?:打开动画视频|查看|Open video|Video player|视频播放器)\\s*/i, '').trim()
+            .match(/([^\\s"'\\\\/]+\\.(?:mp4|webm|mov|m4v))(?=$|[?#\\s"'])/i);
+          const filename = nameMatch ? nameMatch[1] : '';
+          const candidates = reactVideoSources(wrapper);
+          let poster = /^(https?:|data:image\\/)/i.test(attrPoster) ? attrPoster : '';
+          let posterBlob = /^blob:/i.test(attrPoster) ? attrPoster : '';
+          if (!poster && !posterBlob) {
+            try {
+              const img = wrapper.querySelector('img');
+              if (img) {
+                const isrc = img.currentSrc || img.src || '';
+                if (/^https?:|^data:image\\//i.test(isrc)) poster = isrc;
+                else if (/^blob:/i.test(isrc)) {
+                  const thumb = canvasThumb(img, img.naturalWidth, img.naturalHeight);
+                  if (thumb) poster = thumb;
+                  posterBlob = isrc;
+                }
+              }
+            } catch {}
+          }
+          const directBlob = /^blob:/i.test(attrSrc) ? attrSrc : '';
+          const directSrc = /^https?:/i.test(attrSrc) ? attrSrc : '';
+          const token = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          let tagged = false;
+          try {
+            if (typeof wrapper.setAttribute === 'function') {
+              wrapper.setAttribute('data-musedeck-video-cover', token);
+              tagged = true;
+            }
+          } catch {}
+          const item = {
+            kind: 'video',
+            duration: duration || 0,
+            width: 0,
+            height: 0,
+            src: directSrc,
+            blob: directBlob,
+            poster: poster || posterBlob || '',
+            filename: filename || '',
+            sources: candidates.slice(0, 6),
+            ready: ready || Boolean(directBlob || directSrc),
+            coverToken: tagged ? token : '',
+            museVideo: true,
+          };
+          if (posterBlob) item.coverBlob = posterBlob;
+          if (!item.blob && !item.src) item.posterOnly = true;
+          push(item);
+        }
+      } catch {}
+      try {
         for (const video of Array.from(root.querySelectorAll('video'))) {
           let rawSrc = video.currentSrc || video.src || '';
           if (!rawSrc && typeof video.querySelector === 'function') {
@@ -530,6 +682,10 @@ function buildCollectScript() {
             const attr = video.poster || (typeof video.getAttribute === 'function' ? video.getAttribute('poster') : '') || '';
             if (/^(https?:|data:image\\/)/i.test(attr)) posterAttr = attr;
           } catch {}
+          const videoSrc = /^https?:/i.test(rawSrc) ? rawSrc : '';
+          const videoBlob = /^blob:/i.test(rawSrc) ? rawSrc : '';
+          const duplicate = out.some((o) => o && ((videoSrc && o.src === videoSrc) || (videoBlob && o.blob === videoBlob)));
+          if (duplicate) continue;
           const canvas = video.readyState >= 2 && video.videoWidth && video.videoHeight
             ? canvasThumb(video, video.videoWidth, video.videoHeight)
             : '';
@@ -538,8 +694,8 @@ function buildCollectScript() {
             duration: Number.isFinite(video.duration) ? Math.round(video.duration * 10) / 10 : 0,
             width: video.videoWidth || 0,
             height: video.videoHeight || 0,
-            src: /^https?:/i.test(rawSrc) ? rawSrc : '',
-            blob: /^blob:/i.test(rawSrc) ? rawSrc : '',
+            src: videoSrc,
+            blob: videoBlob,
             poster: canvas || posterAttr,
           });
         }
@@ -738,11 +894,15 @@ function buildBlobFetchScript(blobUrl, maxBytes = MAX_MEDIA_BYTES) {
 })()`;
 }
 
-// Muse renders generated videos as a poster thumbnail first; the actual
-// <video> (often backed by a blob: URL or /api/video-proxy) only mounts after
-// the thumbnail is clicked. This script clicks the tagged cover, waits for a
-// new video src / resource entry, and closes any player overlay. As a backup
-// it scans React props/fiber on the thumbnail for a video URL.
+// Muse renders generated videos as a [data-hatch-video-wrapper] card. Once
+// the page gateway resolves the file the wrapper carries data-hatch-video-src
+// (blob: or https:) and data-hatch-video-poster; while it is still loading or
+// the file is missing the attribute is absent. This script reads those
+// attributes directly, clicks the tagged card to open the lightbox (which
+// triggers another resolve attempt and mounts a <video>), waits for a new
+// fetchable video src / resource entry, scans React props as a backup, and
+// closes any player overlay. Path-only candidates (sandbox://, /workspace/…)
+// are returned for diagnostics but are not fetchable from the page.
 function buildRevealVideoScript(token, waitMs = 5000) {
   return `(async () => {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -753,10 +913,14 @@ function buildRevealVideoScript(token, waitMs = 5000) {
     if (/^(blob:|data:)/i.test(value)) return value;
     try { return new URL(value, location.href).href; } catch { return ''; }
   };
+  const isFetchable = (value) => /^(blob:|https?:)/i.test(String(value || ''));
   const looksLikeVideo = (value) => {
     if (typeof value !== 'string' || !value || value.length > 4096) return false;
     if (/^data:|^javascript:/i.test(value)) return false;
     return /\\.(mp4|webm|mov|m4v)(\\?|#|$)/i.test(value)
+      || /^sandbox:\\/\\//i.test(value)
+      || /^\\/?workspace\\//i.test(value)
+      || /^blob:/i.test(value)
       || /\\/api\\/(video-proxy|session\\/fileserver-read|videos?\\/)/i.test(value);
   };
   const readVideoSrcs = () => {
@@ -775,23 +939,45 @@ function buildRevealVideoScript(token, waitMs = 5000) {
     }
     return found;
   };
+  const readAttrValues = (name) => {
+    const found = [];
+    try {
+      const nodes = Array.from(document.querySelectorAll('[' + name + ']'));
+      for (const node of nodes) {
+        let value = '';
+        try { value = node.getAttribute ? (node.getAttribute(name) || '') : ''; } catch {}
+        if (value && found.indexOf(value) === -1) found.push(value);
+      }
+    } catch {}
+    return found;
+  };
   const resourceNames = () => {
     try {
       if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') return [];
       return performance.getEntriesByType('resource').map((entry) => entry && entry.name).filter(Boolean);
     } catch { return []; }
   };
-  const beforeVideos = new Set(readVideoSrcs().map(abs).filter(Boolean));
   const beforeResources = new Set(resourceNames());
   const el = token && document.querySelector
     ? document.querySelector('[data-musedeck-video-cover="' + token + '"]')
     : null;
+  const target = el || (document.querySelector ? document.querySelector('[data-hatch-video-wrapper]') : null);
   const fromReact = [];
   const seen = new Set();
   let visited = 0;
-  const visit = (value, depth) => {
-    if (value === null || value === undefined || depth > 5 || visited > 500 || fromReact.length >= 4) return;
-    if (typeof value === 'string') { if (looksLikeVideo(value)) fromReact.push(value); return; }
+  const reactAdd = (value, key) => {
+    if (typeof value !== 'string' || !value || value.length > 4096) return;
+    if (/^data:|^javascript:/i.test(value)) return;
+    if (key && /poster|thumb|image|avatar|icon|preview/i.test(key)) return;
+    if (/\\s/.test(value) || value.indexOf('/') === -1) return;
+    if (!looksLikeVideo(value)) return;
+    if (/^https?:\\/\\//i.test(value) && !/\\.(mp4|webm|mov|m4v)(\\?|#|$)/i.test(value)
+      && !/\\/api\\/(video-proxy|videos?\\/)/i.test(value)) return;
+    if (fromReact.indexOf(value) === -1) fromReact.push(value);
+  };
+  const visit = (value, depth, keyHint) => {
+    if (value === null || value === undefined || depth > 5 || visited > 500 || fromReact.length >= 6) return;
+    if (typeof value === 'string') { reactAdd(value, keyHint); return; }
     if (typeof value !== 'object') return;
     if (seen.has(value)) return;
     seen.add(value);
@@ -800,16 +986,17 @@ function buildRevealVideoScript(token, waitMs = 5000) {
     try { keys = Object.keys(value); } catch { return; }
     for (const key of keys) {
       if (key === 'return' || key === 'alternate' || key === 'stateNode' || key === '_owner'
-        || key === 'ownerDocument' || key === 'owner') continue;
+        || key === 'ownerDocument' || key === 'owner' || key === 'children'
+        || key === 'child' || key === 'sibling') continue;
       let child;
       try { child = value[key]; } catch { continue; }
-      if (typeof child === 'string') { if (looksLikeVideo(child)) fromReact.push(child); }
-      else if (child && typeof child === 'object') visit(child, depth + 1);
-      if (fromReact.length >= 4) return;
+      if (typeof child === 'string') reactAdd(child, key);
+      else if (child && typeof child === 'object') visit(child, depth + 1, key);
+      if (fromReact.length >= 6) return;
     }
   };
-  if (el) {
-    let node = el;
+  if (target) {
+    let node = target;
     for (let up = 0; node && up < 8; up += 1) {
       let keys = [];
       try { keys = Object.keys(node); } catch { break; }
@@ -819,46 +1006,51 @@ function buildRevealVideoScript(token, waitMs = 5000) {
         try { value = node[key]; } catch { continue; }
         if (key.indexOf('__reactProps') !== 0) {
           let fiber = value;
-          for (let hops = 0; fiber && hops < 30 && fromReact.length < 4; hops += 1) {
-            try { visit(fiber.memoizedProps, 0); fiber = fiber.return; } catch { break; }
+          for (let hops = 0; fiber && hops < 30 && fromReact.length < 6; hops += 1) {
+            try {
+              visit(fiber.memoizedProps, 0, 'fiber');
+              fiber = fiber.return;
+            } catch { break; }
           }
         } else {
-          visit(value, 0);
+          visit(value, 0, 'props');
         }
       }
       node = node.parentElement || null;
     }
   }
   const collect = () => {
-    const candidates = [];
-    for (const raw of readVideoSrcs()) {
+    const all = [];
+    const fetchable = [];
+    const add = (raw, canFetch) => {
+      if (!raw) return;
       const resolved = abs(raw);
-      if (resolved && !beforeVideos.has(resolved)) candidates.push(resolved);
-    }
+      if (!resolved) return;
+      if (all.indexOf(resolved) === -1) all.push(resolved);
+      if (canFetch && fetchable.indexOf(resolved) === -1) fetchable.push(resolved);
+    };
+    for (const raw of readAttrValues('data-hatch-video-src')) add(raw, isFetchable(raw));
+    for (const raw of readVideoSrcs()) add(raw, isFetchable(raw));
     for (const name of resourceNames()) {
-      if (!beforeResources.has(name) && looksLikeVideo(name)) {
-        const resolved = abs(name);
-        if (resolved && candidates.indexOf(resolved) === -1) candidates.push(resolved);
-      }
+      if (!beforeResources.has(name) && looksLikeVideo(name)) add(name, isFetchable(name));
     }
-    for (const raw of fromReact) {
-      const resolved = abs(raw);
-      if (resolved && candidates.indexOf(resolved) === -1) candidates.push(resolved);
-    }
-    return candidates;
+    for (const raw of fromReact) add(raw, isFetchable(raw));
+    return { all, fetchable };
   };
-  let src = collect()[0] || '';
-  if (!src && el) {
-    try { if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' }); } catch {}
-    let clickable = el;
-    try { if (typeof el.closest === 'function') clickable = el.closest('button, [role="button"], a') || el; } catch {}
+  let state = collect();
+  let src = state.fetchable[0] || '';
+  if (!src && target) {
+    try { if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center' }); } catch {}
+    let clickable = target;
+    try { if (typeof target.closest === 'function') clickable = target.closest('button, [role="button"], a') || target; } catch {}
     try {
       if (typeof clickable.click === 'function') clickable.click();
       else if (typeof clickable.dispatchEvent === 'function') clickable.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     } catch {}
     const deadline = Date.now() + waitMs;
     while (Date.now() < deadline) {
-      src = collect()[0] || '';
+      state = collect();
+      src = state.fetchable[0] || '';
       if (src) break;
       await sleep(150);
     }
@@ -880,7 +1072,23 @@ function buildRevealVideoScript(token, waitMs = 5000) {
       if (closer && typeof closer.click === 'function') { closer.click(); break; }
     }
   } catch {}
-  return { ok: Boolean(src), src, fromReact: fromReact.length > 0 };
+  state = collect();
+  src = state.fetchable[0] || '';
+  const posters = readAttrValues('data-hatch-video-poster');
+  const poster = posters.find((value) => /^(blob:|https?:|data:image)/i.test(value)) || '';
+  let ready = false;
+  try {
+    const wrappers = Array.from(document.querySelectorAll('[data-hatch-video-wrapper]'));
+    ready = wrappers.some((node) => node.getAttribute && node.getAttribute('data-hatch-video-ready') === 'true');
+  } catch {}
+  return {
+    ok: Boolean(src),
+    src,
+    poster,
+    ready,
+    fromReact: fromReact.length > 0,
+    candidates: state.all.slice(0, 8),
+  };
 })()`;
 }
 
@@ -898,6 +1106,11 @@ function extForMime(mime, kind = 'video') {
 function hasDisplayableMedia(item) {
   if (!item || typeof item !== 'object') return false;
   if (item.kind === 'file') return Boolean(item.src);
+  if (item.kind === 'video' && (item.posterOnly || item.museVideo)) {
+    // A real Muse video card is still useful evidence when its file is
+    // missing: keep duration/filename so the dashboard can say "未捕获".
+    return Boolean(item.src || item.thumb || item.poster || item.duration || item.filename);
+  }
   return Boolean(item.src || item.thumb || item.poster);
 }
 
@@ -908,6 +1121,8 @@ function stripBlobFields(media) {
     delete copy.blob;
     delete copy.coverBlob;
     delete copy.coverToken;
+    if (typeof copy.poster === 'string' && /^blob:/i.test(copy.poster)) delete copy.poster;
+    if (typeof copy.thumb === 'string' && /^blob:/i.test(copy.thumb)) delete copy.thumb;
     return copy;
   }).filter(hasDisplayableMedia);
 }
@@ -1076,7 +1291,7 @@ function buildMediaBaseName(accountId, index, stamp) {
   return `m-${safeAccount}-${stamp}-${index}-${randomUUID().slice(0, 6)}`;
 }
 
-async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logger, revealTimeoutMs = 5000 }) {
+async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logger, revealTimeoutMs = 8000 }) {
   const list = Array.isArray(media) ? media : [];
   if (!list.length) return media;
   if (!mediaDir) return stripBlobFields(list);
@@ -1101,18 +1316,60 @@ async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logg
     delete copy.coverToken;
     const stamp = Date.now().toString(36);
     const baseName = buildMediaBaseName(accountId, index, stamp);
-    // Muse mounts a generated video as a poster <img> with a duration
-    // caption; extractMedia keeps that image as the cover and marks
-    // posterOnly. Here the cover is saved as an image and the real <video>
+    const directBlob = typeof item.blob === 'string' && /^blob:/i.test(item.blob) ? item.blob : '';
+    const directSrc = typeof item.src === 'string' && /^https?:/i.test(item.src) ? item.src : '';
+    // A real Muse video card resolves its file before persistence: the wrapper
+    // carries data-hatch-video-src (blob:/https:) and extractMedia stores it in
+    // blob/src. Save that directly; only fall back to click-to-reveal when the
+    // source is still missing (loading, virtualized away, or deleted).
+    if (item.kind === 'video' && (directBlob || directSrc)) {
+      if (ensureDir() && wc && !wc.isDestroyed()) {
+        const saved = await saveUrlAsMedia(wc, directBlob || directSrc, mediaDir, baseName, 'video', logger, { allowDownload: true });
+        if (saved) {
+          copy.src = saved;
+          delete copy.posterOnly;
+          const coverBlob = typeof item.coverBlob === 'string' && /^blob:/i.test(item.coverBlob) ? item.coverBlob : '';
+          if (coverBlob) {
+            const coverUrl = await saveUrlAsMedia(wc, coverBlob, mediaDir, `${baseName}-cover`, 'image', logger);
+            if (coverUrl) copy.poster = coverUrl;
+          }
+        } else if (directSrc) {
+          // Keep the remote URL as a playable fallback when download fails.
+          copy.src = directSrc;
+          delete copy.posterOnly;
+        }
+      } else if (directSrc) {
+        copy.src = directSrc;
+        delete copy.posterOnly;
+      }
+      if (copy.src) {
+        clean.push(copy);
+        continue;
+      }
+    }
+    // Muse mounts a generated video as a poster <img> / wrapper card with a
+    // duration caption; extractMedia keeps that image as the cover and marks
+    // posterOnly. Here the cover is saved as an image and the real video
     // source is revealed (click) and saved as the playable video file.
-    const posterOnly = item.kind === 'video'
-      && (item.posterOnly === true || (Boolean(item.coverBlob) && !item.blob));
+    const posterOnly = item.kind === 'video' && !copy.src;
     if (posterOnly) {
       if (ensureDir() && wc && !wc.isDestroyed()) {
+        let coverSaved = false;
         const coverBlob = typeof item.coverBlob === 'string' && /^blob:/i.test(item.coverBlob) ? item.coverBlob : '';
         if (coverBlob) {
           const coverUrl = await saveUrlAsMedia(wc, coverBlob, mediaDir, `${baseName}-cover`, 'image', logger);
-          if (coverUrl) copy.poster = coverUrl;
+          if (coverUrl) {
+            copy.poster = coverUrl;
+            coverSaved = true;
+          }
+        }
+        const posterBlob = typeof item.poster === 'string' && /^blob:/i.test(item.poster) ? item.poster : '';
+        if (!coverSaved && posterBlob) {
+          const coverUrl = await saveUrlAsMedia(wc, posterBlob, mediaDir, `${baseName}-cover`, 'image', logger);
+          if (coverUrl) {
+            copy.poster = coverUrl;
+            coverSaved = true;
+          }
         }
         if (!copy.poster) copy.poster = item.poster || item.thumb || '';
         let revealed = null;
@@ -1120,7 +1377,7 @@ async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logg
           revealed = await execWithTimeout(
             wc,
             buildRevealVideoScript(typeof item.coverToken === 'string' ? item.coverToken : '', revealTimeoutMs),
-            Math.max(4000, Number(revealTimeoutMs || 5000) + 3000),
+            Math.max(4000, Number(revealTimeoutMs || 8000) + 3000),
           );
         } catch {
           revealed = null;
@@ -1129,6 +1386,10 @@ async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logg
         let savedVideo = '';
         if (revealedSrc) {
           savedVideo = await saveUrlAsMedia(wc, revealedSrc, mediaDir, baseName, 'video', logger, { allowDownload: true });
+        }
+        if (!coverSaved && revealed && typeof revealed.poster === 'string' && /^blob:/i.test(revealed.poster)) {
+          const coverUrl = await saveUrlAsMedia(wc, revealed.poster, mediaDir, `${baseName}-cover`, 'image', logger);
+          if (coverUrl) copy.poster = coverUrl;
         }
         if (savedVideo) {
           copy.src = savedVideo;
@@ -1139,7 +1400,8 @@ async function persistMediaItems({ wc, mediaDir, accountId = 'acct', media, logg
           copy.src = '';
           copy.posterOnly = true;
           if (logger && logger.warn) {
-            logger.warn('未能捕获 Muse 视频文件，保留封面', { index, revealed: Boolean(revealedSrc) });
+            const candidates = revealed && Array.isArray(revealed.candidates) ? revealed.candidates.slice(0, 4) : [];
+            logger.warn('未能捕获 Muse 视频文件，保留封面', { index, revealed: Boolean(revealedSrc), candidates });
           }
         }
       } else {

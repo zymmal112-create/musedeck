@@ -605,6 +605,268 @@ test('揭示脚本在点击无响应时从 React props 里兜底找视频地址'
   assert.equal(result.src, 'https://cdn.example/generated/clip.mp4?token=1');
 });
 
+test('真实 Muse 视频卡（data-hatch-video-wrapper）在文件缺失时也产出视频条目', () => {
+  const attrs = {
+    'data-hatch-video-ready': 'false',
+    'aria-label': '打开动画视频media-generation-tea-terrace-10s.mp4',
+  };
+  const wrapper = {
+    innerText: '视频时长：0:10 0:10',
+    textContent: '视频时长：0:10 0:10',
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+    setAttribute(name, value) { attrs[name] = value; },
+    querySelector() { return null; },
+    matches() { return false; },
+    parentElement: null,
+  };
+  wrapper['__reactProps$test'] = {
+    mediaItem: {
+      kind: 'video',
+      path: '/workspace/original_showcase/media-generation-tea-terrace-10s.mp4',
+      originalSource: 'sandbox://workspace/original_showcase/media-generation-tea-terrace-10s.mp4',
+      filename: 'media-generation-tea-terrace-10s.mp4',
+    },
+    posterSrc: 'blob:https://muse.ai/poster-hidden',
+    videoSources: ['sandbox://workspace/original_showcase/media-generation-tea-terrace-10s.mp4'],
+    videos: [{ path: 'sandbox://workspace/original_showcase/media-generation-tea-terrace-10s.mp4', mime: 'video/mp4' }],
+  };
+  const assistantChild = {
+    className: '',
+    innerText: '成片已生成',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === '[data-hatch-video-wrapper]') return [wrapper];
+      if (sel === 'video' || sel === 'img' || sel.startsWith('a[')) return [];
+      return [];
+    },
+  };
+  const userChild = {
+    className: '',
+    innerText: 'You:',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: 'You:' }] : [];
+    },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"') ? { children: [userChild, assistantChild] } : null;
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.media.length, 1);
+  const item = result.media[0];
+  assert.equal(item.kind, 'video');
+  assert.equal(item.duration, 10);
+  assert.equal(item.filename, 'media-generation-tea-terrace-10s.mp4');
+  assert.equal(item.posterOnly, true);
+  assert.equal(item.src, '');
+  assert.equal(item.blob, '');
+  assert.ok(item.coverToken, '应给真实视频卡打揭示 token');
+  assert.equal(attrs['data-musedeck-video-cover'], item.coverToken);
+  assert.ok(item.sources.includes('/workspace/original_showcase/media-generation-tea-terrace-10s.mp4'));
+  assert.ok(item.sources.includes('sandbox://workspace/original_showcase/media-generation-tea-terrace-10s.mp4'));
+  assert.ok(!item.sources.includes('blob:https://muse.ai/poster-hidden'), 'posterSrc 不应被当成视频源');
+});
+
+test('真实 Muse 视频卡已解析出 data-hatch-video-src 时直接保留 blob 视频源', () => {
+  const attrs = {
+    'data-hatch-video-ready': 'true',
+    'data-hatch-video-src': 'blob:https://muse.ai/video-ready-1',
+    'data-hatch-video-poster': 'blob:https://muse.ai/poster-ready-1',
+    'aria-label': 'Open video clip.mp4',
+  };
+  const wrapper = {
+    innerText: 'Video duration: 0:10 0:10',
+    textContent: 'Video duration: 0:10 0:10',
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+    setAttribute(name, value) { attrs[name] = value; },
+    querySelector() { return null; },
+    matches() { return false; },
+    parentElement: null,
+  };
+  const assistantChild = {
+    className: '',
+    innerText: 'Video ready',
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === '[data-hatch-video-wrapper]') return [wrapper];
+      if (sel === 'video' || sel === 'img' || sel.startsWith('a[')) return [];
+      return [];
+    },
+  };
+  const userChild = {
+    className: '',
+    innerText: 'You:',
+    querySelectorAll(selector) {
+      return String(selector).includes('sr-only') ? [{ textContent: 'You:' }] : [];
+    },
+  };
+  const document = {
+    title: 'Muse',
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      return String(selector).includes('role="log"') ? { children: [userChild, assistantChild] } : null;
+    },
+  };
+  const result = vm.runInNewContext(buildCollectScript(), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  });
+  assert.equal(result.media.length, 1);
+  const item = result.media[0];
+  assert.equal(item.kind, 'video');
+  assert.equal(item.blob, 'blob:https://muse.ai/video-ready-1');
+  assert.equal(item.src, '');
+  assert.equal(item.coverBlob, 'blob:https://muse.ai/poster-ready-1');
+  assert.equal(item.duration, 10);
+  assert.equal(item.filename, 'clip.mp4');
+  assert.equal(item.posterOnly, undefined);
+  assert.equal(item.ready, true);
+});
+
+test('揭示脚本优先读取真实 Muse 卡的 data-hatch-video-src，不点击也已就绪的视频', async () => {
+  const attrs = {
+    'data-hatch-video-src': 'blob:https://muse.ai/video-direct',
+    'data-hatch-video-poster': 'blob:https://muse.ai/poster-direct',
+    'data-hatch-video-ready': 'true',
+  };
+  const wrapper = {
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+    closest() { return null; },
+    scrollIntoView() {},
+    click() { clicked += 1; },
+    parentElement: null,
+  };
+  let clicked = 0;
+  const document = {
+    querySelector(selector) {
+      return String(selector).includes('data-musedeck-video-cover="tok-direct"') ? wrapper : null;
+    },
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel.includes('data-hatch-video-src')) return [wrapper];
+      if (sel.includes('data-hatch-video-poster')) return [wrapper];
+      if (sel.includes('data-hatch-video-wrapper')) return [wrapper];
+      return [];
+    },
+    dispatchEvent() { return true; },
+  };
+  const result = await vm.runInNewContext(buildRevealVideoScript('tok-direct', 600), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    URL,
+    performance: { getEntriesByType: () => [] },
+    KeyboardEvent: function KeyboardEvent() {},
+    MouseEvent: function MouseEvent() {},
+  });
+  assert.equal(clicked, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.src, 'blob:https://muse.ai/video-direct');
+  assert.equal(result.poster, 'blob:https://muse.ai/poster-direct');
+  assert.equal(result.ready, true);
+});
+
+test('揭示脚本点击后读取 lightbox 新挂载的 data-hatch-video-src 并保留路径候选', async () => {
+  const inlineAttrs = {
+    'data-hatch-video-ready': 'false',
+    'aria-label': '打开动画视频clip.mp4',
+  };
+  const lightboxAttrs = {};
+  const inline = {
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(inlineAttrs, name) ? inlineAttrs[name] : null; },
+    closest() { return null; },
+    scrollIntoView() {},
+    click() {
+      clicked += 1;
+      lightboxAttrs['data-hatch-video-src'] = 'blob:https://muse.ai/video-after-click';
+      lightboxAttrs['data-hatch-video-ready'] = 'true';
+    },
+    parentElement: null,
+  };
+  const lightbox = {
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(lightboxAttrs, name) ? lightboxAttrs[name] : null; },
+    closest() { return null; },
+    scrollIntoView() {},
+    click() {},
+    parentElement: null,
+  };
+  let clicked = 0;
+  const document = {
+    querySelector(selector) {
+      return String(selector).includes('data-musedeck-video-cover="tok-click"') ? inline : null;
+    },
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel.includes('data-hatch-video-src')) {
+        return lightboxAttrs['data-hatch-video-src'] ? [lightbox] : [];
+      }
+      if (sel.includes('data-hatch-video-wrapper')) return lightboxAttrs['data-hatch-video-src'] ? [lightbox] : [inline];
+      if (sel.includes('data-hatch-video-poster') || sel === 'video' || sel.includes('role="dialog"')) return [];
+      return [];
+    },
+    dispatchEvent() { return true; },
+  };
+  const result = await vm.runInNewContext(buildRevealVideoScript('tok-click', 800), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    URL,
+    performance: { getEntriesByType: () => [] },
+    KeyboardEvent: function KeyboardEvent() {},
+    MouseEvent: function MouseEvent() {},
+  });
+  assert.equal(clicked, 1);
+  assert.equal(result.ok, true);
+  assert.equal(result.src, 'blob:https://muse.ai/video-after-click');
+  assert.equal(result.ready, true);
+});
+
+test('揭示脚本把 sandbox/workspace 路径作为候选返回但不误判为可下载视频', async () => {
+  const attrs = { 'data-hatch-video-ready': 'false' };
+  const wrapper = {
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+    closest() { return null; },
+    scrollIntoView() {},
+    click() {},
+    parentElement: null,
+  };
+  wrapper['__reactProps$test'] = {
+    mediaItem: { path: '/workspace/original_showcase/deleted.mp4', originalSource: 'sandbox://workspace/original_showcase/deleted.mp4' },
+  };
+  const document = {
+    querySelector(selector) {
+      return String(selector).includes('data-musedeck-video-cover="tok-path"') ? wrapper : null;
+    },
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel.includes('data-hatch-video-wrapper')) return [wrapper];
+      return [];
+    },
+    dispatchEvent() { return true; },
+  };
+  const result = await vm.runInNewContext(buildRevealVideoScript('tok-path', 500), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    URL,
+    performance: { getEntriesByType: () => [] },
+    KeyboardEvent: function KeyboardEvent() {},
+    MouseEvent: function MouseEvent() {},
+    setTimeout,
+    clearTimeout,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.src, '');
+  assert.equal(result.fromReact, true);
+  assert.ok(result.candidates.includes('sandbox://workspace/original_showcase/deleted.mp4'));
+  assert.ok(result.candidates.includes('https://muse.ai/workspace/original_showcase/deleted.mp4'));
+});
+
 function makeTempMediaDir() {
   const fs = require('node:fs');
   const os = require('node:os');
@@ -755,5 +1017,100 @@ test('真实 <video> blob 视频仍保存为 mp4，图片 blob 仍保存为图�
   assert.equal(out[1].blob, undefined);
   assert.deepEqual(fs.readFileSync(path.join(mediaDir, out[0].src.replace('musedeck-media://media/', ''))), mp4);
   assert.deepEqual(fs.readFileSync(path.join(mediaDir, out[1].src.replace('musedeck-media://media/', ''))), webp);
+  fs.rmSync(mediaDir, { recursive: true, force: true });
+});
+
+test('真实 Muse 视频卡已解析 blob 源时直接保存，不再点击揭示', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const mediaDir = makeTempMediaDir();
+  const mp4 = Buffer.from('muse-wrapper-mp4');
+  const calls = [];
+  const wc = {
+    isDestroyed: () => false,
+    executeJavaScript: async (script) => {
+      if (script.includes('data-musedeck-video-cover')) {
+        calls.push('reveal');
+        return { ok: false, src: '', candidates: [] };
+      }
+      const url = decodePayload(script);
+      calls.push(url);
+      if (url === 'blob:https://muse.ai/wrapper-video') {
+        return { ok: true, mime: 'video/mp4', base64: mp4.toString('base64') };
+      }
+      return { ok: false, reason: 'unexpected-url' };
+    },
+  };
+  const out = await persistMediaItems({
+    wc,
+    mediaDir,
+    accountId: 'acct-4',
+    media: [{
+      kind: 'video',
+      duration: 10,
+      blob: 'blob:https://muse.ai/wrapper-video',
+      poster: 'data:image/jpeg;base64,WRAPPER',
+      filename: 'media-generation-tea-terrace-10s.mp4',
+      museVideo: true,
+      ready: true,
+      coverToken: 'tok-wrapper',
+    }],
+  });
+  assert.deepEqual(calls, ['blob:https://muse.ai/wrapper-video']);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, 'video');
+  assert.match(out[0].src, /\.mp4$/);
+  assert.equal(out[0].posterOnly, undefined);
+  assert.equal(out[0].filename, 'media-generation-tea-terrace-10s.mp4');
+  assert.deepEqual(fs.readFileSync(path.join(mediaDir, out[0].src.replace('musedeck-media://media/', ''))), mp4);
+  fs.rmSync(mediaDir, { recursive: true, force: true });
+});
+
+test('真实 Muse 视频卡文件缺失且无封面时保留时长/文件名条目并记录候选路径', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const warnings = [];
+  const mediaDir = makeTempMediaDir();
+  const wc = {
+    isDestroyed: () => false,
+    executeJavaScript: async (script) => {
+      if (script.includes('data-musedeck-video-cover')) {
+        return {
+          ok: false,
+          src: '',
+          candidates: ['sandbox://workspace/original_showcase/deleted.mp4'],
+        };
+      }
+      return { ok: false, reason: 'unexpected-fetch' };
+    },
+  };
+  const out = await persistMediaItems({
+    wc,
+    mediaDir,
+    accountId: 'acct-5',
+    revealTimeoutMs: 500,
+    logger: { warn: (...args) => warnings.push(args) },
+    media: [{
+      kind: 'video',
+      duration: 10,
+      posterOnly: true,
+      poster: '',
+      thumb: '',
+      filename: 'media-generation-tea-terrace-10s.mp4',
+      sources: ['sandbox://workspace/original_showcase/deleted.mp4'],
+      coverToken: 'tok-missing',
+      museVideo: true,
+    }],
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, 'video');
+  assert.equal(out[0].posterOnly, true);
+  assert.equal(out[0].src, '');
+  assert.equal(out[0].duration, 10);
+  assert.equal(out[0].filename, 'media-generation-tea-terrace-10s.mp4');
+  const warned = warnings.find((entry) => String(entry[0]).includes('未能捕获 Muse 视频文件'));
+  assert.ok(warned, '应记录未捕获视频');
+  assert.deepEqual(warned[1].candidates, ['sandbox://workspace/original_showcase/deleted.mp4']);
+  assert.deepEqual(fs.readdirSync(mediaDir), []);
   fs.rmSync(mediaDir, { recursive: true, force: true });
 });

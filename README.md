@@ -38,7 +38,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.4.2-x64.exe`（安装版）或 `MuseDeck-2.4.2-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.4.3-x64.exe`（安装版）或 `MuseDeck-2.4.3-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -148,7 +148,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 219 个单元测试
+npm test          # 227 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -159,6 +159,14 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.4.3
+
+- **按真实 Muse 视频卡结构直读并转存**：Muse 实际把生成视频渲染为 `[data-hatch-video-wrapper]`（带 `data-hatch-video-ready`、`data-hatch-video-src`、`data-hatch-video-poster`、`aria-label` 文件名与「视频时长」）。采集脚本现在直接识别该卡片：就绪时把 `blob:`/`https:` 源存入 `blob`/`src` 并另存 `coverBlob`，转存阶段直接通过页面 `fetch(blob:)` 落盘 mp4 + webp 封面，不再依赖点击；未就绪或源文件已删除时保留时长、文件名与 React props 里的 `sandbox://`、`/workspace/...` 候选作诊断，并标记 `posterOnly` 与 `data-musedeck-video-cover` 供揭示兜底，不再把封面图误写成视频。
+- **揭示脚本适配 lightbox**：优先读取卡片及页面中所有 `data-hatch-video-src`/`data-hatch-video-poster`；需要点击时同时观察 lightbox 中新挂载的 wrapper 与 `<video>`，从 React props 兜底收集视频候选并过滤 aria 标签与裸文件名噪音，结束后关闭播放层。`persistMediaItems` 优先保存已解析的 blob/http 源，失败再走揭示兜底，继续保留 MIME 校验（图片字节绝不会被写成视频）。
+- **Toonflow 状态修正**：`toonflow:status` / `toonflow:connect` 优先采用内嵌工作台连接，避免宿主隐藏页停留在 `home` 时把状态误报为 `pageConnected:false`；本机实测返回 `pageConnected:true`、`panel:"canvas"`、项目 `tech-test-15s`。
+- **真实页面验证（账号 aa）**：在 aa 的 Muse 页面实测真实 wrapper 的采集、揭示（含已删除文件返回路径候选并关闭播放层）与 `persistMediaItems` 经页面 blob fetch 落盘 mp4/webp（字节与源文件一致）。
+- 新增真实 wrapper 采集、揭示脚本直读/lightbox/路径候选、直接转存与 Toonflow 连接选择单测；`npm test` 共 227 项，无失败。
 
 ### 2.4.2
 

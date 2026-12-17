@@ -237,6 +237,38 @@ test('buildStatus 汇总连接、页面与项目列表', async () => {
   assert.equal(failed.error, 'boom');
 });
 
+test('buildStatus 优先内嵌视图连接，避免宿主 home 连接误报', async () => {
+  const state = {
+    connections: [
+      { id: 'host', state: { panel: 'home', projectList: [] } },
+      { id: 'view', state: { panel: 'canvas', directory: 'E:\\ws\\demo', canvasId: '画布1.json', projectList: [] } },
+    ],
+  };
+  const status = await buildStatus({
+    client: { getAppState: async () => state },
+    config: { dataDir: 'd', url: DEFAULT_URL, token: TOKEN, enabled: true, launcherPath: '', mobileLink: null },
+    preferConnectionId: 'view',
+  });
+  assert.equal(status.connected, true);
+  assert.equal(status.pageConnected, true);
+  assert.equal(status.connectionId, 'view');
+  assert.equal(status.panel, 'canvas');
+  assert.equal(status.directory, 'E:\\ws\\demo');
+  assert.equal(status.canvasId, '画布1.json');
+
+  // Passing an already-fetched state avoids a second getAppState round-trip.
+  let calls = 0;
+  const viaState = await buildStatus({
+    client: { getAppState: async () => { calls += 1; return state; } },
+    config: { dataDir: 'd', url: DEFAULT_URL, token: TOKEN, enabled: true, launcherPath: '', mobileLink: null },
+    state,
+    preferConnectionId: 'view',
+  });
+  assert.equal(calls, 0);
+  assert.equal(viaState.connectionId, 'view');
+  assert.equal(viaState.pageConnected, true);
+});
+
 test('toonflow IPC 契约校验参数类型', () => {
   assert.deepEqual(validateIpcArgs('toonflow:status', []), []);
   assert.deepEqual(validateIpcArgs('toonflow:connect', []), []);
