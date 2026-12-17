@@ -1782,7 +1782,7 @@ function registerIpc(ctx) {
     return data !== null ? data : text;
   }
 
-  async function toonflowExecuteOne(client, config, action) {
+  async function toonflowExecuteOne(client, config, action, context = {}) {
     const tool = String((action && action.tool) || '').trim();
     if (!tool) throw new Error('缺少工具名');
     const rawArgs = action && action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
@@ -1791,20 +1791,26 @@ function registerIpc(ctx) {
     if (tool === 'createProject') return toonflowCreateProject(client, rawArgs);
     // Composite bridge tools save the agent several round trips: one call
     // returns the project/canvas/node digest, creates a media node with prompt
-    // and config, or submits and polls a generation.
+    // and config, imports Muse-generated media, or submits and polls a generation.
     const bridge = createToonflowBridge({
       call: (name, args) => toonflowInvoke(client, config, name, args),
       preferConnectionId: toonflowViewConnectionId,
+      mediaDir: ctx.paths && ctx.paths.mediaDir,
+      turnMedia: context.turnMedia,
     });
     if (tool === 'museStatus') return bridge.museStatus(rawArgs);
     if (tool === 'addMediaNode') return bridge.addMediaNode(rawArgs);
+    if (tool === 'importMuseMedia') return bridge.importMuseMedia(rawArgs);
     if (tool === 'generateNode') return bridge.generateNode(rawArgs);
     return toonflowInvoke(client, config, tool, rawArgs);
   }
 
-  async function toonflowRunActions(actions) {
+  async function toonflowRunActions(actions, context = {}) {
     const list = Array.isArray(actions) ? actions.slice(0, 24) : [];
     if (!list.length) throw new Error('没有可执行的 Toonflow 工具调用');
+    const turnMedia = Array.isArray(context && context.turnMedia)
+      ? context.turnMedia.filter((item) => item && typeof item.src === 'string' && item.src).slice(0, 24)
+      : [];
     const { client, config } = await toonflowClientReady();
     const opensProject = list.some((action) => action && (action.tool === 'createProject' || action.tool === 'openProject'));
     await toonflowEnsurePage(config, client, { activate: opensProject });
@@ -1812,7 +1818,7 @@ function registerIpc(ctx) {
     for (const action of list) {
       const tool = String((action && action.tool) || '').trim();
       try {
-        const value = await toonflowExecuteOne(client, config, action);
+        const value = await toonflowExecuteOne(client, config, action, { turnMedia });
         const text = typeof value === 'string' ? value : JSON.stringify(value);
         results.push({ tool, ok: true, result: value, text: String(text || '').slice(0, 12000) });
       } catch (err) {
@@ -1947,8 +1953,8 @@ function registerIpc(ctx) {
     return { available: true, url: webUrl, started, reused: Boolean(opened.reused), directory, pageConnected };
   });
 
-  handle('toonflow:tools', (actions) => {
-    const run = toonflowQueue.then(() => toonflowRunActions(actions));
+  handle('toonflow:tools', (actions, context) => {
+    const run = toonflowQueue.then(() => toonflowRunActions(actions, context || {}));
     toonflowQueue = run.catch(() => {});
     return run;
   });

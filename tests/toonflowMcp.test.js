@@ -242,6 +242,11 @@ test('toonflow IPC 契约校验参数类型', () => {
   assert.deepEqual(validateIpcArgs('toonflow:connect', []), []);
   assert.deepEqual(validateIpcArgs('toonflow:workspace-open', []), []);
   assert.deepEqual(validateIpcArgs('toonflow:tools', [[{ tool: 'getAppState', arguments: {} }]]), [[{ tool: 'getAppState', arguments: {} }]]);
+  assert.deepEqual(
+    validateIpcArgs('toonflow:tools', [[{ tool: 'importMuseMedia', arguments: {} }], { turnMedia: [{ src: 'musedeck-media://media/a.webp' }] }]),
+    [[{ tool: 'importMuseMedia', arguments: {} }], { turnMedia: [{ src: 'musedeck-media://media/a.webp' }] }],
+  );
+  assert.throws(() => validateIpcArgs('toonflow:tools', [[], 'bad-context']), /第 2 个参数应为 object/);
   assert.deepEqual(validateIpcArgs('toonflow:open-project', ['E:\\ws\\demo']), ['E:\\ws\\demo']);
   assert.deepEqual(validateIpcArgs('toonflow:canvas', ['E:\\ws\\demo', '']), ['E:\\ws\\demo', '']);
   assert.deepEqual(validateIpcArgs('toonflow:canvas', ['E:\\ws\\demo', null]), ['E:\\ws\\demo', null]);

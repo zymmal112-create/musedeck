@@ -38,7 +38,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.4.0-x64.exe`（安装版）或 `MuseDeck-2.4.0-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.4.1-x64.exe`（安装版）或 `MuseDeck-2.4.1-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -159,6 +159,13 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.4.1
+
+- **Muse 原生出图/出片直通 Toonflow 画布**：新增桥接工具 `importMuseMedia`——Muse 账号在对话里用自身生成能力出图/出片后，直接把媒体文件写入 Toonflow 工作区 `assets/muse/`，自动创建素材节点（`remote-imageNode` / `remote-videoNode` / `remote-audioNode`）并调用 `node:setImage` / `node:setVideo` / `node:setAudio` 写入输出，支持 `connectTo` 一步连到下游节点输入端口。不需要配置 Toonflow 媒体供应商，也不再以「未配置媒体供应商」为阻塞理由。
+- **本轮媒体上下文**：渲染层把本轮回复与最近聊天里的媒体（`musedeck-media://` 地址）随 `toonflow:tools` 透传给主进程；`importMuseMedia` 默认导入本轮最新媒体，也可用 `kind`（按类型筛选最新）、`mediaIndex`（对应 `museStatus.museMedia.recent` 下标，0 为最新）、`src`/`file` 指定；`museStatus` 新增 `museMedia`（最近 8 条）与 `media.museImport`（恒为可用）。
+- **指南与提示词口径更新**：完整/精简指南改为「先用 Muse 出图/出片，再 `importMuseMedia` 导入画布」为主路径；`generateNode` 仅用于 Toonflow 生成节点在 `museStatus.media.ready=true`（有 Toonflow 账号或第三方供应商）时直连生成。`mediaProtocol` 补齐 gif/mp3/wav/m4a/ogg/aac/flac 的 MIME 映射。
+- 新增 `importMuseMedia`、媒体类型筛选与错误路径单测；`npm test` 共 211 项，无失败。
 
 ### 2.4.0
 

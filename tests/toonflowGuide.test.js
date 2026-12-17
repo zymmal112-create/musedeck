@@ -13,9 +13,9 @@ const { MAX_PROMPT } = require('../src/main/group');
 
 test('完整指南覆盖组合工具、人物一致性与长视频规则', () => {
   for (const marker of [
-    'museStatus', 'addMediaNode', 'generateNode', 'approved:true',
+    'museStatus', 'addMediaNode', 'importMuseMedia', 'generateNode', 'approved:true',
     '```toonflow', '12 轮', '24 个', '{{ref N}}', '三视图', '#B8232E',
-    '五要素', 'J-Cut', 'arrangeCanvas', 'node:setPrompt', '未配置媒体供应商',
+    '五要素', 'J-Cut', 'arrangeCanvas', 'node:setPrompt', 'museImport',
   ]) {
     assert.ok(TOONFLOW_GUIDE_FULL.includes(marker), `完整指南缺少：${marker}`);
   }
@@ -24,8 +24,8 @@ test('完整指南覆盖组合工具、人物一致性与长视频规则', () =>
 test('精简指南保持短小且覆盖浏览器账号必须知道的规则', () => {
   assert.ok(TOONFLOW_GUIDE_COMPACT.length <= 2200, `精简指南过长：${TOONFLOW_GUIDE_COMPACT.length}`);
   for (const marker of [
-    'museStatus', 'addMediaNode', 'connectNodes', 'generateNode', 'approved',
-    '{{ref N}}', '三视图', '未配置媒体供应商', 'arrangeCanvas',
+    'museStatus', 'addMediaNode', 'importMuseMedia', 'connectNodes', 'generateNode', 'approved',
+    '{{ref N}}', '三视图', 'arrangeCanvas',
   ]) {
     assert.ok(TOONFLOW_GUIDE_COMPACT.includes(marker), `精简指南缺少：${marker}`);
   }
@@ -56,16 +56,19 @@ test('没有工具结果时保留完整任务卡，短任务卡不与指南互�
   assert.equal(composeAccountDrivePrompt(basePrompt, {}), basePrompt);
 });
 
-test('媒体供应商就绪判断：未配置、Toonflow 账号、第三方供应商', () => {
+test('媒体供应商就绪判断：未配置时走 Muse 出图+导入，Toonflow 账号/第三方供应商直连生成', () => {
   const empty = summarizeMediaReadiness({ toonflowProvider: null }, { result: [] });
   assert.equal(empty.ready, false);
   assert.equal(empty.source, 'none');
-  assert.match(empty.hint, /未配置媒体供应商/);
-  assert.match(empty.hint, /设置 → 媒体模型/);
+  assert.match(empty.hint, /Toonflow 侧未配置媒体供应商/);
+  assert.match(empty.hint, /importMuseMedia/);
+  assert.equal(empty.museImport.ready, true);
+  assert.equal(empty.museImport.tool, 'importMuseMedia');
 
   const account = summarizeMediaReadiness({ toonflowProvider: { id: 'u1' } }, { result: [] });
   assert.equal(account.ready, true);
   assert.equal(account.source, 'toonflow');
+  assert.equal(account.museImport.ready, true);
 
   const custom = summarizeMediaReadiness({ toonflowProvider: null }, {
     result: [{ id: 'acme', label: 'Acme', models: [{ modelId: 'img-1' }] }],
@@ -79,4 +82,6 @@ test('媒体供应商就绪判断：未配置、Toonflow 账号、第三方供�
   });
   assert.equal(broken.ready, false);
   assert.match(broken.hint, /已安装但没有可用模型/);
+  assert.match(broken.hint, /importMuseMedia/);
+  assert.equal(broken.museImport.ready, true);
 });

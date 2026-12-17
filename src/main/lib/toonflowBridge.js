@@ -1,6 +1,9 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { summarizeMediaReadiness } = require('./toonflowGuide');
+const { contentTypeFor, mediaFilenameFromUrl, mediaUrlFor } = require('./mediaProtocol');
 
 // Built-in node kinds. Type IDs carry Toonflow's runtime prefix; available
 // types are read from the live canvas before creating a node, so a renamed or
@@ -11,6 +14,118 @@ const MEDIA_KINDS = {
   audio: { type: 'remote-audioGenerationNode', label: '音频生成', generateTool: 'node:generateAudio', media: true },
   text: { type: 'remote-textNode', label: '文本', generateTool: '', media: false },
 };
+
+// Asset nodes hold existing media files (Muse-generated images/videos/audio)
+// inside the Toonflow workspace; their outputs feed generation nodes as
+// {{ref N}} references without needing any Toonflow media provider.
+const ASSET_KINDS = {
+  image: { type: 'remote-imageNode', label: '图片素材', setTool: 'node:setImage', outputHandle: 'image' },
+  video: { type: 'remote-videoNode', label: '视频素材', setTool: 'node:setVideo', outputHandle: 'video' },
+  audio: { type: 'remote-audioNode', label: '音频素材', setTool: 'node:setAudio', outputHandle: 'audio' },
+};
+
+const KIND_BY_EXT = {
+  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image',
+  '.mp4': 'video', '.webm': 'video', '.mov': 'video',
+  '.mp3': 'audio', '.wav': 'audio', '.m4a': 'audio', '.ogg': 'audio', '.aac': 'audio', '.flac': 'audio',
+};
+
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+const SAFE_FILE_RE = /^[A-Za-z0-9._-]{1,160}$/;
+
+function kindForFile(name) {
+  return KIND_BY_EXT[path.extname(String(name || '')).toLowerCase()] || '';
+}
+
+function sanitizeFileName(value) {
+  const base = path.basename(String(value || '').replace(/\\/g, '/')).replace(/[^A-Za-z0-9._\-\u4e00-\u9fff]/g, '_').replace(/^\.+/, '');
+  return base.slice(0, 120);
+}
+
+// Recent media saved from Muse replies (newest first). Only files that the
+// media protocol can serve are listed, so `src` can be passed straight back.
+function listMuseMedia(mediaDir, limit = 8) {
+  const dir = String(mediaDir || '').trim();
+  if (!dir) return [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const items = [];
+  for (const entry of entries) {
+    if (!entry || !entry.isFile()) continue;
+    const name = String(entry.name || '');
+    if (!SAFE_FILE_RE.test(name) || name.includes('..')) continue;
+    const kind = kindForFile(name);
+    if (!kind) continue;
+    let stat = null;
+    try { stat = fs.statSync(path.join(dir, name)); } catch { continue; }
+    items.push({
+      file: name,
+      src: mediaUrlFor(name),
+      kind,
+      mimeType: contentTypeFor(name),
+      size: stat.size,
+      mtime: Math.round(stat.mtimeMs),
+    });
+  }
+  items.sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file));
+  const max = Math.max(1, Math.min(50, Math.floor(Number(limit)) || 8));
+  return items.slice(0, max);
+}
+
+function resolveMuseMedia(args, { mediaDir = '', turnMedia = [] } = {}) {
+  const dir = String(mediaDir || '').trim();
+  if (!dir) throw new Error('Muse 媒体目录不可用，无法导入 Muse 生成的媒体');
+  const recent = listMuseMedia(dir, 200);
+  const byFile = new Map(recent.map((item) => [item.file, item]));
+  const requested = typeof args.src === 'string' && args.src.trim()
+    ? args.src.trim()
+    : (typeof args.file === 'string' && args.file.trim()
+      ? args.file.trim()
+      : (typeof args.media === 'string' && args.media.trim() ? args.media.trim() : ''));
+  if (requested) {
+    let name = mediaFilenameFromUrl(requested);
+    if (!name && SAFE_FILE_RE.test(requested) && !requested.includes('..')) name = requested;
+    const hit = name ? byFile.get(name) : null;
+    if (!hit) {
+      const names = recent.slice(0, 8).map((item) => item.file).join('、') || '无';
+      throw new Error(`找不到 Muse 媒体：${requested.slice(0, 120)}；最近可用：${names}`);
+    }
+    return hit;
+  }
+  const rawIndex = args.mediaIndex === undefined || args.mediaIndex === null || args.mediaIndex === ''
+    ? NaN
+    : Number(args.mediaIndex);
+  if (Number.isFinite(rawIndex)) {
+    const index = Math.floor(rawIndex);
+    if (index < 0 || index >= recent.length) {
+      throw new Error(`mediaIndex 超出范围：最近 Muse 媒体共 ${recent.length} 个（0 为最新）`);
+    }
+    return recent[index];
+  }
+  const kindFilter = ['image', 'video', 'audio'].includes(String(args.kind || '').trim().toLowerCase())
+    ? String(args.kind).trim().toLowerCase()
+    : '';
+  const matchesKind = (item) => !kindFilter || item.kind === kindFilter;
+  const turnItems = (Array.isArray(turnMedia) ? turnMedia : [])
+    .map((item) => {
+      const src = item && typeof item.src === 'string' ? item.src : '';
+      const name = mediaFilenameFromUrl(src);
+      return name ? byFile.get(name) || null : null;
+    })
+    .filter((item) => item && matchesKind(item));
+  if (turnItems.length) return turnItems[0];
+  const recentMatch = recent.find(matchesKind);
+  if (recentMatch) return recentMatch;
+  if (kindFilter) {
+    const count = recent.filter(matchesKind).length;
+    throw new Error(`Muse 媒体目录里还没有 ${kindFilter} 类型的媒体（共 ${recent.length} 个，${kindFilter} 0 个）：请先在对话中让 Muse 生成${kindFilter === 'image' ? '图片' : kindFilter === 'video' ? '视频' : '音频'}`);
+  }
+  throw new Error('Muse 媒体目录里还没有图片/视频/音频：请先在对话中让 Muse 生成媒体');
+}
 
 function messageOf(err) {
   return String((err && err.message) || err || '未知错误').slice(0, 400);
@@ -96,17 +211,24 @@ async function readMediaReadiness(call) {
       ready: false,
       source: 'unknown',
       providers: [],
-      hint: `无法读取媒体供应商配置（${errors.join('；')}）；仍可建节点、连线、写提示词。`,
+      hint: `无法读取 Toonflow 媒体供应商配置（${errors.join('；')}）；仍可用 Muse 出图/出片 + importMuseMedia 导入画布。`,
+      museImport: {
+        ready: true,
+        tool: 'importMuseMedia',
+        hint: 'Muse 在对话里出图/出片后，用 importMuseMedia 导入工作区并创建素材节点（不依赖 Toonflow 媒体供应商）。',
+      },
     };
   }
   return summarizeMediaReadiness(settings, providers);
 }
 
-function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}) {
+function createToonflowBridge({ call, sleep, now, preferConnectionId = '', mediaDir = '', turnMedia = [] } = {}) {
   if (typeof call !== 'function') throw new Error('createToonflowBridge 需要 call');
   const wait = typeof sleep === 'function' ? sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const clock = typeof now === 'function' ? now : () => Date.now();
   const preferred = String(preferConnectionId || '');
+  const museMediaDir = String(mediaDir || '');
+  const currentTurnMedia = Array.isArray(turnMedia) ? turnMedia : [];
 
   async function museStatus(rawArgs = {}) {
     const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
@@ -132,6 +254,7 @@ function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}
       canvas: null,
       nodes: [],
       media: null,
+      museMedia: { total: 0, recent: [] },
     };
     if (directory) {
       try {
@@ -172,17 +295,57 @@ function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}
         }
       }
     }
+    const allMuseMedia = listMuseMedia(museMediaDir, 500);
+    out.museMedia = {
+      total: allMuseMedia.length,
+      recent: allMuseMedia.slice(0, 8).map(({ file, src, kind, mimeType, size, mtime }) => ({
+        file, src, kind, mimeType, size, mtime,
+      })),
+    };
     out.media = await readMediaReadiness(call);
     return out;
   }
 
-  async function addMediaNode(rawArgs = {}) {
-    const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
-    const kindKey = normalizeKind(args.kind);
-    const kind = kindKey ? MEDIA_KINDS[kindKey] : null;
-    const requestedType = String(args.type || (kind && kind.type) || '').trim();
-    if (!requestedType) throw new Error('addMediaNode 需要 kind（text/image/video/audio）或 type');
-    const canvasId = typeof args.canvasId === 'string' && args.canvasId.trim() ? args.canvasId.trim() : '';
+  async function resolvePosition(args, canvasId) {
+    if (args.position && typeof args.position === 'object'
+      && Number.isFinite(Number(args.position.x)) && Number.isFinite(Number(args.position.y))) {
+      return { x: Number(args.position.x), y: Number(args.position.y) };
+    }
+    let nodes = [];
+    try {
+      const found = await call('findCanvasNodes', { limit: 100, ...(canvasId ? { canvasId } : {}) });
+      nodes = Array.isArray(found && found.nodes) ? found.nodes : [];
+    } catch {
+      // fall back to the default slot
+    }
+    // findCanvasNodes omits positions; read them via getCanvasNodes so new
+    // nodes are laid out next to existing ones instead of stacking at 120,120.
+    const hasPosition = (node) => Boolean(node && node.position
+      && Number.isFinite(Number(node.position.x)) && Number.isFinite(Number(node.position.y)));
+    if (nodes.length && nodes.some((node) => !hasPosition(node))) {
+      const ids = nodes.map((node) => node && node.id).filter(Boolean).slice(0, 20);
+      if (ids.length) {
+        try {
+          const detailed = await call('getCanvasNodes', {
+            nodeIds: ids,
+            fields: ['position'],
+            ...(canvasId ? { canvasId } : {}),
+          });
+          const byId = new Map((Array.isArray(detailed && detailed.nodes) ? detailed.nodes : [])
+            .map((node) => [node.id, node]));
+          nodes = nodes.map((node) => {
+            const hit = byId.get(node.id);
+            return hit && hit.position ? { ...node, position: hit.position } : node;
+          });
+        } catch {
+          // keep whatever positions findCanvasNodes returned
+        }
+      }
+    }
+    return nextPosition(nodes);
+  }
+
+  async function readCanvasOverview(canvasId) {
     let overview = null;
     try {
       overview = await call('getCanvas', {
@@ -193,6 +356,17 @@ function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}
     } catch {
       // Node type validation and auto-positioning are best-effort.
     }
+    return overview;
+  }
+
+  async function addMediaNode(rawArgs = {}) {
+    const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+    const kindKey = normalizeKind(args.kind);
+    const kind = kindKey ? MEDIA_KINDS[kindKey] : null;
+    const requestedType = String(args.type || (kind && kind.type) || '').trim();
+    if (!requestedType) throw new Error('addMediaNode 需要 kind（text/image/video/audio）或 type');
+    const canvasId = typeof args.canvasId === 'string' && args.canvasId.trim() ? args.canvasId.trim() : '';
+    const overview = await readCanvasOverview(canvasId);
     const available = Array.isArray(overview && overview.availableNodeTypes) ? overview.availableNodeTypes : [];
     const type = resolveNodeType(requestedType, available);
     if (!type) {
@@ -201,44 +375,7 @@ function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}
     }
     const resolvedKindKey = normalizeKind(args.kind) || inferKindFromType(type);
     const resolvedKind = resolvedKindKey ? MEDIA_KINDS[resolvedKindKey] : null;
-    let position = null;
-    if (args.position && typeof args.position === 'object'
-      && Number.isFinite(Number(args.position.x)) && Number.isFinite(Number(args.position.y))) {
-      position = { x: Number(args.position.x), y: Number(args.position.y) };
-    } else {
-      let nodes = [];
-      try {
-        const found = await call('findCanvasNodes', { limit: 100, ...(canvasId ? { canvasId } : {}) });
-        nodes = Array.isArray(found && found.nodes) ? found.nodes : [];
-      } catch {
-        // fall back to the default slot
-      }
-      // findCanvasNodes omits positions; read them via getCanvasNodes so new
-      // nodes are laid out next to existing ones instead of stacking at 120,120.
-      const hasPosition = (node) => Boolean(node && node.position
-        && Number.isFinite(Number(node.position.x)) && Number.isFinite(Number(node.position.y)));
-      if (nodes.length && nodes.some((node) => !hasPosition(node))) {
-        const ids = nodes.map((node) => node && node.id).filter(Boolean).slice(0, 20);
-        if (ids.length) {
-          try {
-            const detailed = await call('getCanvasNodes', {
-              nodeIds: ids,
-              fields: ['position'],
-              ...(canvasId ? { canvasId } : {}),
-            });
-            const byId = new Map((Array.isArray(detailed && detailed.nodes) ? detailed.nodes : [])
-              .map((node) => [node.id, node]));
-            nodes = nodes.map((node) => {
-              const hit = byId.get(node.id);
-              return hit && hit.position ? { ...node, position: hit.position } : node;
-            });
-          } catch {
-            // keep whatever positions findCanvasNodes returned
-          }
-        }
-      }
-      position = nextPosition(nodes);
-    }
+    const position = await resolvePosition(args, canvasId);
     const label = String(args.label || (resolvedKind && resolvedKind.label) || '').trim()
       || typeLabel(available.find((entry) => typeName(entry) === type), '节点');
     const added = await call('addNode', {
@@ -300,6 +437,121 @@ function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}
       result.config = config;
       if (!config || !Array.isArray(config.models) || !config.models.length) {
         result.media = await readMediaReadiness(call);
+      }
+    }
+    return result;
+  }
+
+  // Bring a Muse-generated image/video/audio into the Toonflow workspace as an
+  // asset node (remote-imageNode etc.) so it sits on the canvas and can be
+  // wired into generation nodes as {{ref N}} input, no media provider needed.
+  async function importMuseMedia(rawArgs = {}) {
+    const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+    const media = resolveMuseMedia(args, { mediaDir: museMediaDir, turnMedia: currentTurnMedia });
+    const actualKind = kindForFile(media.file) || media.kind;
+    const requestedKind = String(args.kind || '').trim().toLowerCase();
+    if (requestedKind && !ASSET_KINDS[requestedKind]) {
+      throw new Error('importMuseMedia 的 kind 只能是 image / video / audio');
+    }
+    if (requestedKind && requestedKind !== actualKind) {
+      throw new Error(`媒体 ${media.file} 实际是 ${actualKind}（${media.mimeType}），与 kind=${requestedKind} 不一致；请改用 kind:"${actualKind}"`);
+    }
+    const kindKey = actualKind;
+    const asset = ASSET_KINDS[kindKey];
+    if (!asset) throw new Error(`不支持的媒体类型：${media.file}`);
+    let bytes;
+    try {
+      bytes = fs.readFileSync(path.join(museMediaDir, media.file));
+    } catch (err) {
+      throw new Error(`读取 Muse 媒体失败：${messageOf(err)}`);
+    }
+    if (!bytes.length) throw new Error(`Muse 媒体文件为空：${media.file}`);
+    if (bytes.length > MAX_IMPORT_BYTES) {
+      throw new Error(`媒体文件超过 20MB 上限（${bytes.length} 字节）：${media.file}`);
+    }
+    const ext = path.extname(media.file).toLowerCase() || '.bin';
+    let fileName = sanitizeFileName(args.name || args.fileName || '');
+    if (!fileName) fileName = sanitizeFileName(media.file) || `muse-${Date.now()}${ext}`;
+    if (!path.extname(fileName)) fileName += ext;
+    let targetPath = String(args.path || '').trim().replace(/\\/g, '/').replace(/^\.?\//, '');
+    if (targetPath) {
+      if (targetPath.endsWith('/')) targetPath += fileName;
+      else if (!path.extname(targetPath)) targetPath = `${targetPath.replace(/\/+$/, '')}/${fileName}`;
+    } else {
+      targetPath = `assets/muse/${fileName}`;
+    }
+    const segments = targetPath.split('/');
+    if (targetPath.length > 300 || segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+      throw new Error('path 必须是工作区内的相对文件路径（不能包含 .. 或空段）');
+    }
+    const canvasId = typeof args.canvasId === 'string' && args.canvasId.trim() ? args.canvasId.trim() : '';
+    const overview = await readCanvasOverview(canvasId);
+    const available = Array.isArray(overview && overview.availableNodeTypes) ? overview.availableNodeTypes : [];
+    const type = resolveNodeType(asset.type, available);
+    if (!type) {
+      const names = available.map(typeName).filter(Boolean);
+      throw new Error(`未知节点类型：${asset.type}${names.length ? `；可用类型：${names.join('、')}` : ''}`);
+    }
+    const position = await resolvePosition(args, canvasId);
+    const parentDir = path.posix.dirname(targetPath);
+    if (parentDir && parentDir !== '.') {
+      try {
+        await call('workspaceFiles', { action: 'mkdir', path: parentDir, recursive: true });
+      } catch {
+        // The folder may already exist; writeBinary below is the real check.
+      }
+    }
+    await call('workspaceFiles', {
+      action: 'writeBinary',
+      path: targetPath,
+      base64: bytes.toString('base64'),
+      exclusive: false,
+    });
+    const baseLabel = path.basename(targetPath, path.extname(targetPath));
+    const label = String(args.label || '').trim() || `${asset.label}：${baseLabel}`;
+    const added = await call('addNode', {
+      type,
+      position,
+      label,
+      ...(canvasId ? { canvasId } : {}),
+    });
+    const node = (added && added.node) || added || {};
+    const nodeId = String(node.id || '').trim();
+    if (!nodeId) throw new Error('addNode 没有返回节点 ID');
+    const output = await call('nodeTools', {
+      nodeId,
+      name: asset.setTool,
+      args: { path: targetPath, mimeType: media.mimeType },
+      ...(canvasId ? { canvasId } : {}),
+    });
+    const result = {
+      node: { id: nodeId, type: node.type || type, label: node.label || label, position: node.position || position },
+      kind: kindKey,
+      media: {
+        file: media.file,
+        src: media.src,
+        mimeType: media.mimeType,
+        bytes: bytes.length,
+        workspacePath: targetPath,
+      },
+      output,
+    };
+    const connectTargets = (Array.isArray(args.connectTo) ? args.connectTo : [args.connectTo])
+      .map((value) => String(value || '').trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    if (connectTargets.length) {
+      const targetHandle = String(args.targetHandle || 'in').trim() || 'in';
+      const connections = connectTargets.map((target) => ({
+        source: nodeId,
+        sourceHandle: asset.outputHandle,
+        target,
+        targetHandle,
+      }));
+      try {
+        result.connected = await call('connectNodes', { connections, ...(canvasId ? { canvasId } : {}) });
+      } catch (err) {
+        result.connectError = messageOf(err);
       }
     }
     return result;
@@ -439,13 +691,17 @@ function createToonflowBridge({ call, sleep, now, preferConnectionId = '' } = {}
     }
   }
 
-  return { museStatus, addMediaNode, generateNode };
+  return { museStatus, addMediaNode, importMuseMedia, generateNode };
 }
 
 module.exports = {
+  ASSET_KINDS,
   MEDIA_KINDS,
   createToonflowBridge,
   inferKindFromType,
+  kindForFile,
+  listMuseMedia,
   nextPosition,
+  resolveMuseMedia,
   resolveNodeType,
 };

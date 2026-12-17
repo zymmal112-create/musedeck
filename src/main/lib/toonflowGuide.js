@@ -18,34 +18,36 @@ const TOONFLOW_GUIDE_FULL = [
   '```',
   'MuseDeck 会自动执行并把完整结果返回给你继续，最多 12 轮、每轮最多 24 个调用；同一轮里互不依赖的调用可以放在同一个数组里。',
   '2. target / connectionId / directory / canvasId 由 MuseDeck 自动补全，不要自己填写。',
-  '3. 全部完成后不要再输出 ```toonflow 代码块，直接用中文向用户汇报：建了什么（项目/画布/节点名称与 ID）、写入了哪些提示词、连线与引用关系、还缺什么（如未配置媒体供应商、等待用户确认）。',
+  '3. 全部完成后不要再输出 ```toonflow 代码块，直接用中文向用户汇报：建了什么（项目/画布/节点名称与 ID）、写入了哪些提示词、连线与引用关系、还缺什么（如等待用户确认）。',
   '4. 工具失败先读错误再修正，不要盲目重复同一调用；写操作后不确定结果时，用 museStatus 或 getCanvasNodes 核对，不要把旧快照当当前状态。',
-  '5. 媒体供应商未配置（museStatus.media.ready=false）时，仍可完成建项目/画布/节点/连线/提示词/排版；但要明确告诉用户：需要到 Toonflow 工作台「设置 → 媒体模型」登录 Toonflow 账号或添加第三方媒体供应商后才能出图/出片，不要谎称已生成。',
+  '5. 出图/出片用 Muse 自己的生成能力（始终可用，不需要 Toonflow 媒体供应商）：需要图片/视频/音频时，先在对话里直接生成（调用你的出图/出片能力，按分镜/资产提示词生成）；生成完成后在同一个 ```toonflow 代码块里调用 importMuseMedia {kind?, label, connectTo?} 把刚生成的媒体导入画布（默认取本轮最新媒体，也可用 mediaIndex/src 指定 museStatus.museMedia.recent 里的条目）。MuseDeck 会把文件写入工作区 assets/muse/ 并创建素材节点（remote-imageNode/remote-videoNode/remote-audioNode）；connectTo 可直接连到下游节点（默认目标端口 in）。不要因为没有 Toonflow 媒体供应商就停下来，也不要谎称已生成。',
   '',
   '二、工具（优先用组合工具，一步到位）',
-  '- museStatus {canvasId?, includeNodes?}：开工先调。一次拿到当前连接/项目目录/画布列表/节点概览/可用节点类型/媒体供应商是否就绪。',
+  '- museStatus {canvasId?, includeNodes?}：开工先调。一次拿到当前连接/项目目录/画布列表/节点概览/可用节点类型/媒体供应商是否就绪/museMedia 最近 Muse 生成媒体。',
   '- createProject {name}：新建并打开项目（自动建首个画布）；openProject {directory}：打开已有项目。',
   '- getCanvas {include:["canvases","nodeTypes"]}：看画布列表、可用节点类型、当前画布概览；addCanvas {name} 新建画布并切换；switchCanvas {canvasId} 切换；renameCanvas {name} 重命名。',
   '- addMediaNode {kind:"text"|"image"|"video"|"audio", label, prompt?, position?, config?, canvasId?}：新建节点并自动写提示词（文本节点写正文）、读取当前模型配置，有 config 时尝试 setConfig；配置不合法不会破坏节点，会返回当前配置与可用 models。也可用 type 显式指定 availableNodeTypes 里的类型。',
+  '- importMuseMedia {kind?:"image"|"video"|"audio", src?|file?|mediaIndex?, name?, path?, label?, position?, connectTo?, targetHandle?, canvasId?}：把 Muse 在对话里生成的媒体导入工作区 assets/muse/ 并创建素材节点（自动 node:setImage / node:setVideo / node:setAudio）；默认导入本轮刚生成的媒体，mediaIndex 对应 museStatus.museMedia.recent 下标（0 最新）；connectTo 传下游节点 ID 可直接连线（默认源端口 image/video/audio → 目标端口 in）。',
   '- connectNodes {connections:[{source,sourceHandle,target,targetHandle}]}：先 getCanvasNodes {nodeIds, fields:["ports"]} 看两端真实端口。sourceHandle 是源输出端口 id，targetHandle 是目标输入端口 id（内置生成节点：输入通常为 in；图片生成输出 image、视频生成输出 video、音频生成输出 audio、文本输出 text）。只能 source→target，不要反向，不要猜端口。',
   '- getNodeTools {nodeIds}：查节点实际注册的 node:xxx 函数与参数 schema；nodeTools {nodeId, name, args} 执行节点函数（node:setPrompt / node:setText / node:getConfig / node:setConfig / node:getGenerationStatus / node:cancelGeneration 等，以实际返回为准）。',
-  '- generateNode {nodeId, prompt?, config?, approved?:true, timeoutSec?}：生成节点统一入口。不带 approved:true 时只返回生成计划（提示词/配置/模型/规格/是否就绪），不扣费；用户明确同意后才带 approved:true 真正提交，并在服务端等待结果（succeeded / failed / running 及 outputs）。',
+  '- generateNode {nodeId, prompt?, config?, approved?:true, timeoutSec?}：Toonflow 生成节点统一入口（仅在 museStatus.media.ready=true 时可用）。不带 approved:true 时只返回生成计划（提示词/配置/模型/规格/是否就绪），不扣费；用户明确同意后才带 approved:true 真正提交，并在服务端等待结果（succeeded / failed / running 及 outputs）。',
   '- getCanvasNodes {nodeIds, fields:["label","type","position","ports","data","outputs"]}、getCanvasEdges {nodeIds, direction:"incoming"}、findCanvasNodes {query?}、renameNodes {renames:[{nodeId,label}]}、moveNodes {moves:[{nodeId,position}]}、deleteNodes、fitCanvas {nodeIds?}、arrangeCanvas {}（仅用户要求整理整幅画布时）。',
   '- workspaceFiles / read / write / edit：读写项目内文本文件（如 剧集/EP001/剧本.md）；listAppOperations / appOperation：插件、媒体供应商等管理操作（先查 schema 再调用）。',
   '',
   '三、创作流程（逐阶段确认，不要一口气全做完）',
   '1) 需求与完整剧本：先明确受众/时长/画幅/风格/声音。把完整剧本（逐场正文、动作、对白）写入文本节点（addMediaNode kind:"text" + node:setText）或工作区文档。剧本/分镜文本节点只用于规划，不要连到图片/视频生成节点（连接后会被整段塞进生成提示词）。',
-  '2) 资产设计（人物一致性核心）：先列资产清单（角色/场景/道具），每个资产生成一个图片生成节点。',
+  '2) 资产设计（人物一致性核心）：先列资产清单（角色/场景/道具），每个资产用 Muse 出图：按下面的提示词在对话中生成图片，然后在同一个 ```toonflow 代码块调用 importMuseMedia {kind:"image", label} 导入为素材节点（remote-imageNode，输出 image）。',
   '   - 角色三视图（16:9 纯色背景）：左侧大头特写，右侧全身正面/侧面/背面三视图。写死外观常量：年龄、发型发色、瞳色、肤色、五官、服装、配饰、体态；颜色尽量给精确色值（如 雾粉眼影 #F5C3B5、深正红针织围巾 #B8232E、深海蓝渐变长发 #3A5A92）。',
   '   - 同一角色跨镜头复用同一段完整外观描述，逐字一致，不改同义词；文字软参考权重高于单张参考图，用「固定文字锁定 + 资产图参考」双保险。',
   '   - 场景/道具提示词只写环境、形制、材质、画风，不写剧情动作、对白、运镜；风格图只约束配色/笔触/材质。',
   '3) 片段与视频提示词：',
   '   - 一个片段对应一个视频生成节点，可包含多个内部镜头，写一份完整多参提示词；不要把每个内部镜头拆成单独视频节点。',
-  '   - 把资产图连到视频节点的输入端口 in。先连线，再用 getCanvasEdges {nodeIds:[视频节点], direction:"incoming"} 和 getCanvasNodes {nodeIds:[视频节点], fields:["data"], dataKeys:["referenceOrder"]} 核对引用顺序：第 N 个入边参考就是 {{ref N}}。每个实际用到的参考都要在提示词里写 {{ref N}} + 素材名称 + 具体用途（例如 {{ref 1}} 林宁：固定角色外观，只提供身份不提供机位）。编号无法确认时不要生成。',
+  '   - 把资产图（素材节点的 image 输出）连到视频节点的输入端口 in。先连线，再用 getCanvasEdges {nodeIds:[视频节点], direction:"incoming"} 和 getCanvasNodes {nodeIds:[视频节点], fields:["data"], dataKeys:["referenceOrder"]} 核对引用顺序：第 N 个入边参考就是 {{ref N}}。每个实际用到的参考都要在提示词里写 {{ref N}} + 素材名称 + 具体用途（例如 {{ref 1}} 林宁：固定角色外观，只提供身份不提供机位）。编号无法确认时不要生成。',
+  '   - 视频/音频片段同样用 Muse 在对话中生成，再调用 importMuseMedia {kind:"video"|"audio", label, connectTo?} 导入为素材节点；要接到视频生成节点时把 connectTo 设为该视频节点 ID（或导入后用 connectNodes）。',
   '   - 提示词结构：开头用真实 {{ref N}} 定义主体/场景/道具与稳定特征 → 按镜号逐镜写：景别与运镜（一个镜头只写一个主运镜）、主体动作（一句一个可见动作，具体到身体部位/方向/幅度）、场景环境、光影色调、风格质感 → 必要约束。',
   '   - 禁用「电影感/氛围感/高级感/大片质感」等空话，用具体光位、材质、颗粒、颜色代替；禁用「之前/再次/同上/接上一镜/和刚才一样」等指代上文的词，每条提示词都是密封文件，要接续就把所需状态完整写一遍。',
   '   - 五要素检查：镜头与运镜 / 主体与动作 / 场景与环境 / 光影与色调 / 风格与质感，缺项补齐。',
-  '4) 生成前必须确认：',
+  '4) 生成前必须确认（适用于 Toonflow 生成节点，即 museStatus.media.ready=true）：',
   '   - 先调 generateNode（不带 approved）拿 plan，把生成对象与数量、模型、画幅/分辨率/时长、完整提示词、参考列表、会产生费用（费用未知时说明未知）展示给用户；等用户明确同意后，才带 approved:true 调用。',
   '   - 用户只要求搭建/修改提示词时不自动生成；确认设计≠确认扣费；追加、重生成或可能收费的重试都要重新确认。',
   '   - 模型/比例/分辨率/时长/声音以 node:getConfig 实际返回为准；提示词里写「9:16」不会把 16:9 节点变竖屏，写「6秒」也不能覆盖实际时长。需要调整时用 node:setConfig（providerId 与 modelId 从 models 里选），参数不合法就如实告诉用户缺什么。',
@@ -65,21 +67,22 @@ const TOONFLOW_GUIDE_FULL = [
   '- 图片生成 remote-imageGenerationNode：输入 in，输出 image；node:setPrompt / node:getConfig → {config, models} / node:setConfig {providerId, modelId, size?, ratio?, other?} / node:generateImage。',
   '- 视频生成 remote-videoGenerationNode：输入 in，输出 video；node:setConfig {providerId, modelId, duration?, resolution?, ratio?, mode?, generateAudio?, other?} / node:generateVideo；getConfig 返回 ratios 与 matchingModes。',
   '- 音频生成 remote-audioGenerationNode：输入 in，输出 audio；node:setConfig {providerId, modelId, language?, sampleRate?, format?, other?} / node:generateAudio。',
-  '- 素材节点 remote-imageNode / remote-videoNode / remote-audioNode：用 node:setImage / node:setVideo / node:setAudio 导入已有文件；已有媒体直接复用。',
-  '- 媒体生成节点的 models 为空表示没有可用模型：不要反复 setConfig/generate，如实告诉用户未配置媒体供应商及解决路径。',
+  '- 素材节点 remote-imageNode / remote-videoNode / remote-audioNode：importMuseMedia 自动创建并写入输出（node:setImage / node:setVideo / node:setAudio），输出端口 image / video / audio，可直接连到生成节点的 in 或其它节点；工作区已有媒体文件也可用 nodeTools 调 setImage/setVideo/setAudio 复用。',
+  '- 媒体生成节点（remote-imageGenerationNode / remote-videoGenerationNode / remote-audioGenerationNode）的 models 为空表示 Toonflow 侧没有可用供应商模型：不要反复 setConfig/generate；改用 Muse 出图/出片 + importMuseMedia 导入画布素材节点（museStatus.media.museImport.ready 恒为 true，不需要配置 Toonflow 供应商）。',
 ].join('\n');
 
 const TOONFLOW_GUIDE_COMPACT = [
   '【Toonflow 画布操控】',
   '需要操作时在回复末尾输出 ```toonflow 代码块（JSON 数组，如 [{"tool":"museStatus","arguments":{}}]）。MuseDeck 自动执行并返回结果，最多 12 轮、每轮 24 个调用；target/directory/canvasId 自动补全，不要自己填。完成后不再输出代码块，直接中文汇报建了什么、节点 ID、还缺什么。',
   '优先组合工具：',
-  '- museStatus{}：开工先调，看项目/画布/节点/可用节点类型/媒体供应商是否就绪。',
+  '- museStatus{}：开工先调，看项目/画布/节点/可用节点类型/Toonflow 供应商是否就绪/museMedia 最近 Muse 生成媒体。',
   '- createProject{name} / openProject{directory} / addCanvas{name} / switchCanvas{canvasId}。',
   '- addMediaNode{kind:"text"|"image"|"video"|"audio", label, prompt?, config?, position?}：建节点+写提示词/正文+读配置。',
+  '- importMuseMedia{kind?:"image"|"video"|"audio", src?|mediaIndex?, label, connectTo?}：把 Muse 在对话里刚生成的图片/视频/音频（或 museMedia.recent 指定项）导入工作区 assets/muse/ 并建素材节点（自动 setImage/setVideo/setAudio）；默认取本轮最新媒体，connectTo 传下游节点 ID 直接连线。',
   '- connectNodes{connections:[{source,sourceHandle,target,targetHandle}]}：先 getCanvasNodes{nodeIds,fields:["ports"]} 看端口（输入通常 in；输出 image/video/audio/text），只能源→目标。',
-  '- generateNode{nodeId, prompt?, config?, approved?}：不带 approved 只返回生成计划；把计划（对象/模型/规格/完整提示词/参考/费用未知）给用户并获明确同意后，才带 approved:true 提交并等待结果。',
+  '- generateNode{nodeId, prompt?, config?, approved?}：仅 museStatus.media.ready=true 的生成节点可用；不带 approved 只返回生成计划，把计划（对象/模型/规格/完整提示词/参考/费用未知）给用户并获明确同意后，才带 approved:true 提交并等待结果。',
   '- getCanvasNodes / getCanvasEdges / getNodeTools / nodeTools{nodeId,name,args} / renameNodes / moveNodes / fitCanvas{nodeIds?}；仅用户要求整理整幅画布才用 arrangeCanvas{}。',
-  '流程：①完整剧本写入文本节点（node:setText）；剧本/分镜文本不要连到生成节点。②资产图：角色用 16:9 纯色背景三视图（左大头特写+右正面/侧面/背面全身），写死外观常量（发型发色/瞳色/服装/配饰/精确色值如 #B8232E），同一角色跨镜头逐字复用同一段外观描述；场景/道具只写形制材质画风。③片段视频：一个片段一个视频节点（可含多镜头），资产图连到 in，核对入边顺序后提示词逐个写 {{ref N}}+素材名+用途（第 N 个入边=ref N，不确定不生成）；五要素：镜头运镜/主体动作/场景环境/光影色调/风格质感，一句一个可见动作，禁用「电影感/氛围感/高级感」和「之前/同上/接上一镜」等空话指代。④长视频每段≤10秒、一批≤6段；续接段先核对上段尾帧状态，重写必延续的角色道具常量，只写本段新变化。⑤生成前必须展示计划并等用户明确同意；只搭建/改提示词时不生成；models 为空=未配置媒体供应商，如实让用户去 Toonflow 工作台「设置→媒体模型」登录或添加供应商，仍可建节点/连线/写提示词。写操作不确定时用 museStatus 或 getCanvasNodes 核对；失败先读错误再修正。',
+  '流程：①完整剧本写入文本节点（node:setText）；剧本/分镜文本不要连到生成节点。②资产图：Muse 直接在对话里出图（角色 16:9 纯色背景三视图：左大头特写+右正面/侧面/背面全身，写死外观常量与精确色值如 #B8232E，同一角色跨镜头逐字复用；场景/道具只写形制材质画风），生成后在同一代码块调用 importMuseMedia 导入为素材节点并连到下游。③片段视频：一个片段一个视频节点（可含多镜头），资产图（素材节点 image 输出）连到 in，核对入边顺序后提示词逐个写 {{ref N}}+素材名+用途（第 N 个入边=ref N，不确定不生成）；五要素：镜头运镜/主体动作/场景环境/光影色调/风格质感，一句一个可见动作，禁用「电影感/氛围感/高级感」和「之前/同上/接上一镜」等空话指代；视频/音频片段同样用 Muse 生成后 importMuseMedia 导入。④长视频每段≤10秒、一批≤6段；续接段先核对上段尾帧状态，重写必延续的角色道具常量，只写本段新变化。⑤生成前必须展示计划并等用户明确同意；只搭建/改提示词时不生成；museStatus.media.ready=false 表示 Toonflow 生成节点未配置媒体供应商，不要反复 setConfig/generate，改用 Muse 出图/出片 + importMuseMedia 导入画布（museImport 始终可用，无需配置供应商）。写操作不确定时用 museStatus 或 getCanvasNodes 核对；失败先读错误再修正。',
 ].join('\n');
 
 function clipMiddle(value, max) {
@@ -129,9 +132,19 @@ function providerList(raw) {
   return [];
 }
 
-// Decide whether Toonflow can actually generate media right now. Built-in
-// vendors need a logged-in Toonflow account (`toonflowProvider`); custom
-// providers need at least one installed provider file with models.
+// Muse accounts generate images/videos inside their chat; importMuseMedia then
+// copies those files into the Toonflow workspace as asset nodes, so the Muse
+// path never depends on a Toonflow media provider. `ready` below still means
+// Toonflow generation nodes can call a provider model directly.
+const MUSE_IMPORT_INFO = {
+  ready: true,
+  tool: 'importMuseMedia',
+  hint: 'Muse 在对话里出图/出片后，用 importMuseMedia 导入工作区并创建素材节点（不依赖 Toonflow 媒体供应商）。',
+};
+
+// Decide whether Toonflow generation nodes can generate media directly.
+// Built-in vendors need a logged-in Toonflow account (`toonflowProvider`);
+// custom providers need at least one installed provider file with models.
 function summarizeMediaReadiness(settings, providers) {
   const source = settings && typeof settings === 'object' ? settings : {};
   const list = providerList(providers).filter((item) => item && typeof item === 'object');
@@ -144,6 +157,7 @@ function summarizeMediaReadiness(settings, providers) {
     return models.length > 0;
   });
   const names = usable.map((item) => String(item.label || item.id || '第三方供应商'));
+  const museImport = { ...MUSE_IMPORT_INFO };
   if (account || usable.length) {
     const parts = [];
     if (account) parts.push('Toonflow 账号');
@@ -153,6 +167,7 @@ function summarizeMediaReadiness(settings, providers) {
       source: account ? 'toonflow' : 'custom',
       providers: parts,
       hint: '',
+      museImport,
     };
   }
   const hasInstalled = list.some((item) => item && String(item.id || '').toLowerCase() !== 'toonflow');
@@ -161,8 +176,9 @@ function summarizeMediaReadiness(settings, providers) {
     source: 'none',
     providers: [],
     hint: hasInstalled
-      ? '媒体供应商已安装但没有可用模型：请到 Toonflow 工作台「设置 → 媒体模型」刷新模型或登录 Toonflow 账号；仍可继续建节点、连线、写提示词。'
-      : '未配置媒体供应商：请到 Toonflow 工作台「设置 → 媒体模型」登录 Toonflow 账号或添加第三方媒体供应商；仍可继续建节点、连线、写提示词。',
+      ? 'Toonflow 媒体供应商已安装但没有可用模型：生成节点不能直连生成；改用 Muse 出图/出片 + importMuseMedia 导入画布即可（也可到 Toonflow 工作台「设置 → 媒体模型」刷新模型或登录 Toonflow 账号）。'
+      : 'Toonflow 侧未配置媒体供应商（生成节点不能直连出图/出片）；直接用 Muse 出图/出片 + importMuseMedia 导入画布即可，无需到「设置 → 媒体模型」配置。',
+    museImport,
   };
 }
 

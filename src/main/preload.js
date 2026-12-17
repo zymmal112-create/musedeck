@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld('musedeck', {
   toonflowStatus: () => call('toonflow:status'),
   toonflowConnect: () => call('toonflow:connect'),
   toonflowOpenWorkspace: () => call('toonflow:workspace-open'),
-  toonflowTools: (actions) => call('toonflow:tools', actions),
+  toonflowTools: (actions, context) => call('toonflow:tools', actions, context),
   toonflowOpenProject: (directory) => call('toonflow:open-project', directory),
   toonflowCanvas: (directory, canvasId) => call('toonflow:canvas', directory, canvasId || ''),
 

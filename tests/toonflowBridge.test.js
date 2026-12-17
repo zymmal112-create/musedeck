@@ -82,6 +82,8 @@ test('museStatus 一次汇总项目、画布、节点与媒体供应商就绪状
   assert.deepEqual(out.nodes, [{ id: 'n1', label: '剧本', type: 'remote-textNode', position: { x: 1, y: 2 } }]);
   assert.equal(out.media.ready, false);
   assert.match(out.media.hint, /未配置媒体供应商/);
+  assert.equal(out.media.museImport.ready, true);
+  assert.deepEqual(out.museMedia, { total: 0, recent: [] });
   const findCall = calls.find((entry) => entry.tool === 'findCanvasNodes');
   assert.equal(findCall.args.canvasId, '画布1.json');
   const providerCall = calls.find((entry) => entry.tool === 'appOperation');
@@ -308,4 +310,139 @@ test('generateNode 拒绝非生成节点与失败的 setConfig', async () => {
     () => bridge2.generateNode({ nodeId: 'i1', approved: true, config: { providerId: 'p', modelId: 'bad' } }),
     /setConfig 失败：请选择 getConfig 返回的有效图片模型/,
   );
+});
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+function makeMediaDir(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-media-'));
+  files.forEach((file, index) => {
+    const filePath = path.join(dir, file.name);
+    fs.writeFileSync(filePath, file.content);
+    const time = new Date(Date.now() - (files.length - index) * 60000);
+    fs.utimesSync(filePath, time, time);
+  });
+  return dir;
+}
+
+function importHandlers(calls, extra = {}) {
+  return {
+    getCanvas: {
+      availableNodeTypes: [
+        { type: 'remote-imageNode', label: '图片素材' },
+        { type: 'remote-videoNode', label: '视频素材' },
+        { type: 'remote-audioNode', label: '音频素材' },
+        { type: 'remote-videoGenerationNode', label: '视频生成' },
+      ],
+    },
+    findCanvasNodes: { nodes: [{ id: 'n1', position: { x: 100, y: 120 } }] },
+    workspaceFiles: (args) => ({ success: true, action: args.action, path: args.path }),
+    addNode: (args) => ({ node: { id: 'asset-1', type: args.type, label: args.label, position: args.position } }),
+    nodeTools: (args) => ({ dataType: 'MEDIA', value: { url: args.args.path, mimeType: args.args.mimeType } }),
+    connectNodes: (args) => ({ connected: args.connections.length }),
+    ...extra,
+  };
+}
+
+test('importMuseMedia 把本轮 Muse 图片写入工作区、创建素材节点并自动连线', async () => {
+  const mediaDir = makeMediaDir([
+    { name: 'm-aa-first.webp', content: Buffer.from('first-frame-webp') },
+    { name: 'm-aa-second.webp', content: Buffer.from('second-frame-webp') },
+  ]);
+  try {
+    const calls = [];
+    const call = fakeCall(importHandlers(calls), calls);
+    const bridge = createToonflowBridge({
+      call,
+      mediaDir,
+      turnMedia: [{ src: 'musedeck-media://media/m-aa-first.webp', kind: 'image' }],
+    });
+    const out = await bridge.importMuseMedia({ label: '首帧_水洼', connectTo: 'v1' });
+    assert.equal(out.kind, 'image');
+    assert.equal(out.node.id, 'asset-1');
+    assert.equal(out.node.type, 'remote-imageNode');
+    assert.equal(out.node.label, '首帧_水洼');
+    assert.deepEqual(out.node.position, { x: 480, y: 120 });
+    assert.equal(out.media.file, 'm-aa-first.webp');
+    assert.equal(out.media.mimeType, 'image/webp');
+    assert.equal(out.media.workspacePath, 'assets/muse/m-aa-first.webp');
+    assert.equal(out.media.bytes, Buffer.byteLength('first-frame-webp'));
+    assert.equal(out.output.value.url, 'assets/muse/m-aa-first.webp');
+
+    const mkdirCall = calls.find((entry) => entry.tool === 'workspaceFiles' && entry.args.action === 'mkdir');
+    assert.equal(mkdirCall.args.path, 'assets/muse');
+    assert.equal(mkdirCall.args.recursive, true);
+    const writeCall = calls.find((entry) => entry.tool === 'workspaceFiles' && entry.args.action === 'writeBinary');
+    assert.equal(writeCall.args.path, 'assets/muse/m-aa-first.webp');
+    assert.equal(writeCall.args.exclusive, false);
+    assert.equal(Buffer.from(writeCall.args.base64, 'base64').toString(), 'first-frame-webp');
+    const addCall = calls.find((entry) => entry.tool === 'addNode');
+    assert.equal(addCall.args.type, 'remote-imageNode');
+    const setCall = calls.find((entry) => entry.tool === 'nodeTools');
+    assert.equal(setCall.args.name, 'node:setImage');
+    assert.deepEqual(setCall.args.args, { path: 'assets/muse/m-aa-first.webp', mimeType: 'image/webp' });
+    const connectCall = calls.find((entry) => entry.tool === 'connectNodes');
+    assert.deepEqual(connectCall.args.connections, [
+      { source: 'asset-1', sourceHandle: 'image', target: 'v1', targetHandle: 'in' },
+    ]);
+    assert.equal(out.connected.connected, 1);
+  } finally {
+    fs.rmSync(mediaDir, { recursive: true, force: true });
+  }
+});
+
+test('importMuseMedia 按 kind/mediaIndex 选择媒体、支持自定义路径并拒绝类型不符或缺失', async () => {
+  const mediaDir = makeMediaDir([
+    { name: 'm-aa-clip.mp4', content: Buffer.from('fake-mp4') },
+    { name: 'm-aa-still.webp', content: Buffer.from('fake-webp') },
+  ]);
+  try {
+    const calls = [];
+    const call = fakeCall(importHandlers(calls), calls);
+    const bridge = createToonflowBridge({ call, mediaDir });
+
+    const video = await bridge.importMuseMedia({ kind: 'video', label: '片段01' });
+    assert.equal(video.kind, 'video');
+    assert.equal(video.node.type, 'remote-videoNode');
+    assert.equal(video.media.file, 'm-aa-clip.mp4');
+    assert.equal(video.media.mimeType, 'video/mp4');
+    assert.equal(video.media.workspacePath, 'assets/muse/m-aa-clip.mp4');
+    const videoSet = calls.find((entry) => entry.tool === 'nodeTools' && entry.args.name === 'node:setVideo');
+    assert.deepEqual(videoSet.args.args, { path: 'assets/muse/m-aa-clip.mp4', mimeType: 'video/mp4' });
+
+    // mediaIndex 0 = 最新（webp 图片），自定义目录与名称自动补扩展名
+    const image = await bridge.importMuseMedia({ mediaIndex: 0, path: 'assets/muse/ep01/', name: '首帧' });
+    assert.equal(image.kind, 'image');
+    assert.equal(image.node.type, 'remote-imageNode');
+    assert.equal(image.media.file, 'm-aa-still.webp');
+    assert.equal(image.media.workspacePath, 'assets/muse/ep01/首帧.webp');
+    const nestedMkdir = calls.filter((entry) => entry.tool === 'workspaceFiles' && entry.args.action === 'mkdir')
+      .some((entry) => entry.args.path === 'assets/muse/ep01');
+    assert.equal(nestedMkdir, true);
+
+    await assert.rejects(
+      () => bridge.importMuseMedia({ src: 'musedeck-media://media/m-aa-clip.mp4', kind: 'image' }),
+      /实际是 video/,
+    );
+    await assert.rejects(
+      () => bridge.importMuseMedia({ src: 'musedeck-media://media/missing.webp' }),
+      /找不到 Muse 媒体/,
+    );
+    await assert.rejects(
+      () => bridge.importMuseMedia({ mediaIndex: 9 }),
+      /mediaIndex 超出范围/,
+    );
+  } finally {
+    fs.rmSync(mediaDir, { recursive: true, force: true });
+  }
+
+  const emptyDir = makeMediaDir([]);
+  try {
+    const bridge = createToonflowBridge({ call: fakeCall(importHandlers([])), mediaDir: emptyDir });
+    await assert.rejects(() => bridge.importMuseMedia({}), /还没有图片\/视频\/音频/);
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
 });

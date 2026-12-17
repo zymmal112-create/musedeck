@@ -2614,9 +2614,27 @@ async function chatTurnResult(runId, account, options) {
     };
     if (!actions.length || typeof api.toonflowTools !== 'function') return last;
     setChatStatus(`「${account.name}」正在操作 Toonflow…`);
+    // Hand the bridge the media Muse just produced (this reply first, then
+    // earlier chat replies) so importMuseMedia can pick "本轮生成的图".
+    const turnMedia = [];
+    const seenMedia = new Set();
+    const pushMedia = (items) => {
+      for (const item of items || []) {
+        const src = item && typeof item.src === 'string' ? item.src : '';
+        if (!src || seenMedia.has(src)) continue;
+        seenMedia.add(src);
+        turnMedia.push({ src, kind: item.kind || '' });
+        if (turnMedia.length >= 12) return;
+      }
+    };
+    pushMedia(resultMedia);
+    for (let i = state.chat.messages.length - 1; i >= 0 && turnMedia.length < 12; i -= 1) {
+      const message = state.chat.messages[i];
+      if (message && Array.isArray(message.media)) pushMedia(message.media);
+    }
     let toolResults;
     try {
-      toolResults = await api.toonflowTools(actions);
+      toolResults = await api.toonflowTools(actions, { turnMedia });
     } catch (err) {
       toolResults = actions.map((action) => ({ tool: action.tool, ok: false, error: err.message || String(err) }));
     }
