@@ -2470,7 +2470,9 @@ function renderChatMessages() {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
-const TOONFLOW_MAX_STEPS = 6;
+const TOONFLOW_MAX_STEPS = 12;
+const TOONFLOW_MAX_ACTIONS = 24;
+const TOONFLOW_TOOL_RESULT_MAX = 12000;
 
 function extractToonflowActions(text) {
   const actions = [];
@@ -2504,6 +2506,24 @@ function formatToonflowToolResults(results) {
     return `- ${name} 成功：${text.slice(0, 180)}${text.length > 180 ? '…' : ''}`;
   });
   return `Toonflow 工具执行结果：\n${lines.join('\n')}`;
+}
+
+// Full results are what the agent needs (node IDs, configs, errors, outputs).
+// Chat only shows a short receipt; the model receives this text verbatim.
+function formatToonflowToolResultText(results) {
+  const list = Array.isArray(results) ? results : [];
+  const lines = list.map((item) => {
+    const name = item && item.tool ? item.tool : '工具';
+    if (!item || !item.ok) return `- ${name} 失败：${String((item && item.error) || '未知错误').slice(0, 800)}`;
+    const raw = item.text || (typeof item.result === 'string' ? item.result : JSON.stringify(item.result));
+    const text = String(raw || '成功').replace(/\s+/g, ' ').trim();
+    return `- ${name} 成功：${text.slice(0, 3000)}${text.length > 3000 ? '…（已截断，可缩小查询范围或分页读取）' : ''}`;
+  });
+  let out = `Toonflow 工具执行结果：\n${lines.join('\n')}`;
+  if (out.length > TOONFLOW_TOOL_RESULT_MAX) {
+    out = `${out.slice(0, TOONFLOW_TOOL_RESULT_MAX - 24)}\n…（结果过长已截断）`;
+  }
+  return out;
 }
 
 async function chatTurnResult(runId, account, options) {
@@ -2544,6 +2564,7 @@ async function chatTurnResult(runId, account, options) {
         taskStart: Boolean(current.taskStart),
         handoff: Boolean(current.handoff),
         toonflowDrive: true,
+        toolResult: current.toolResult || '',
         // Video generation is a long tool call. Text stations still get the
         // short budget; aa gets up to 30 minutes before the turn is abandoned.
         timeoutMs: stageName === '剪辑' ? 30 * 60 * 1000 : 180000,
@@ -2570,7 +2591,7 @@ async function chatTurnResult(runId, account, options) {
       return { ok: false, error: (result && result.error) || '没有收到回复', text: '', incomplete: false };
     }
     const rawText = result.text || '';
-    const actions = extractToonflowActions(rawText);
+    const actions = extractToonflowActions(rawText).slice(0, TOONFLOW_MAX_ACTIONS);
     const displayText = actions.length ? stripToonflowBlocks(rawText) : rawText;
     const roleLabel = skillNameById(account.skillId) || '';
     state.chat.messages.push({
@@ -2601,10 +2622,10 @@ async function chatTurnResult(runId, account, options) {
     }
     if (runId !== state.chat.runId || state.chat.stopped) return { ok: false, error: '' };
     const summary = formatToonflowToolResults(toolResults);
+    const fullResult = formatToonflowToolResultText(toolResults);
     state.chat.messages.push({ role: 'system', text: summary, tool: true, ts: Date.now() });
     renderChatMessages();
     persistChatHistorySoon();
-    const compactSummary = summary.length > 520 ? `${summary.slice(0, 519)}…` : summary;
     current = {
       ...baseOptions,
       mode: 'chat',
@@ -2612,7 +2633,10 @@ async function chatTurnResult(runId, account, options) {
       rounds: undefined,
       taskStart: false,
       handoff: false,
-      userMessage: `系统已执行你在 Toonflow 发起的工具调用，结果如下：\n${compactSummary}\n请根据结果继续；需要继续操作就再输出 \`\`\`toonflow 代码块，全部完成后不要再输出该代码块，直接给出最终答复。`,
+      // Full results travel in toolResult; the short instruction stays in the
+      // user message so browser accounts do not lose it to the prompt clamp.
+      userMessage: '系统已执行你在 Toonflow 发起的工具调用，结果见下。请根据结果继续；需要继续操作就再输出 ```toonflow 代码块，全部完成后不要再输出该代码块，直接给出最终答复。',
+      toolResult: fullResult,
     };
   }
   return last;

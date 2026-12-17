@@ -274,6 +274,112 @@ test('chat:turn 首次安装技能，之后只发精简接力卡，技能或公�
   assert.equal(prompts.length, 5);
 });
 
+test('chat:turn toonflowDrive 在 6000 字内附带精简指南并透传完整工具结果', async () => {
+  const state = normalizeState({
+    skills: [{ id: 'skill-edit', name: '剪辑', content: '剪辑技能正文：生成 10 秒竖屏成片。' }],
+    accounts: [{ id: 'acct-edit', name: 'aa', skillId: 'skill-edit' }],
+  });
+  const prompts = [];
+  const { invoke } = createHarness(state, {
+    windows: { getUrl: () => 'https://muse.ai/chat/abc' },
+    ctx: {
+      group: {
+        turn: async ({ prompt, onSent }) => {
+          prompts.push(prompt);
+          if (onSent) await onSent();
+          return { ok: true, text: '完成' };
+        },
+      },
+    },
+  });
+  // First drive turn installs the skill and still carries the compact guide.
+  await invoke('chat:turn', {
+    id: 'acct-edit',
+    mode: 'chat',
+    single: true,
+    userMessage: '开始做短片',
+    messages: [],
+    toonflowDrive: true,
+    toolResult: '',
+  });
+  assert.ok(prompts[0].includes('【Toonflow 画布操控】'));
+  assert.ok(prompts[0].length <= 6000);
+
+  const toolResult = `- museStatus 成功：${JSON.stringify({
+    canvasId: '画布1.json',
+    nodes: [{ id: 'n1', label: '剧本', type: 'remote-textNode' }],
+  })}`;
+  const payload = {
+    id: 'acct-edit',
+    mode: 'chat',
+    single: true,
+    userMessage: '系统已执行你在 Toonflow 发起的工具调用，结果见下。',
+    messages: [{ role: 'member', name: 'aa', text: '（正在操作 Toonflow…）' }],
+    toonflowDrive: true,
+    toolResult,
+  };
+  const driven = await invoke('chat:turn', payload);
+  assert.equal(driven.ok, true);
+  const prompt = prompts[prompts.length - 1];
+  assert.ok(prompt.length <= 6000, `超长：${prompt.length}`);
+  assert.ok(prompt.includes('【Toonflow 画布操控】'));
+  assert.ok(prompt.includes('museStatus'));
+  assert.ok(prompt.includes('【Toonflow 工具执行结果】'));
+  assert.ok(prompt.includes('"id":"n1"'));
+  assert.ok(prompt.includes('系统已执行你在 Toonflow 发起的工具调用'));
+
+  await invoke('chat:turn', { ...payload, toonflowDrive: false, toolResult: '' });
+  const plain = prompts[prompts.length - 1];
+  assert.equal(plain.includes('【Toonflow 画布操控】'), false);
+  assert.equal(plain.includes('【Toonflow 工具执行结果】'), false);
+});
+
+test('chat:turn Agent 路径附带完整指南并把工具结果交给模型', async () => {
+  const state = normalizeState({
+    agents: [{
+      id: 'agent-1',
+      name: 'Muse',
+      kind: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'model-1',
+      apiKey: 'sk-saved',
+    }],
+  });
+  const { invoke } = createHarness(state);
+  const originalFetch = global.fetch;
+  const requests = [];
+  try {
+    global.fetch = async (url, init) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '继续搭建' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const res = await invoke('chat:turn', {
+      id: 'agent-1',
+      memberKind: 'agent',
+      mode: 'chat',
+      single: true,
+      userMessage: '系统已执行你在 Toonflow 发起的工具调用，结果见下。',
+      messages: [],
+      toonflowDrive: true,
+      toolResult: '- addMediaNode 成功：{"node":{"id":"n1"}}',
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.data.result.ok, true);
+    assert.ok(res.data.prompt.includes('museStatus'));
+    const body = requests[0].body;
+    assert.ok(body.messages[0].content.includes('museStatus'));
+    assert.ok(body.messages[0].content.includes('generateNode'));
+    const last = body.messages[body.messages.length - 1];
+    assert.ok(last.content.includes('【Toonflow 工具执行结果】'));
+    assert.ok(last.content.includes('"id":"n1"'));
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test('skill:media-pack 会把旧版自编技能原地升级，并清除账号安装指纹', async () => {
   const state = normalizeState({
     skills: [{

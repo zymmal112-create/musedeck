@@ -41,30 +41,12 @@ const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, publicAccount, publicSettings, publicAgent, appInfo } = require('./view');
 const { validateIpcArgs } = require('./lib/ipcContract');
 const { discoverConfig: discoverToonflowConfig, ToonflowMcpClient, buildStatus: buildToonflowStatus, webUrlFor: toonflowWebUrl, readDesktopRuntime: readToonflowDesktopRuntime, pickConnection: pickToonflowConnection, buildToolCall: buildToonflowToolCall } = require('./lib/toonflowMcp');
+const { TOONFLOW_GUIDE_FULL, TOONFLOW_GUIDE_COMPACT, composeAccountDrivePrompt } = require('./lib/toonflowGuide');
+const { createToonflowBridge } = require('./lib/toonflowBridge');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
 
 const TOONFLOW_VIEW_ID = 'toonflow-workspace';
-const TOONFLOW_TOOL_GUIDE = [
-  '【Toonflow 操控】你可以直接操作本机 Toonflow（它已在后台运行并嵌入 MuseDeck，无需用户手动点击）。',
-  '需要调用工具时，在回复末尾输出一个代码块（JSON 数组）：',
-  '```toonflow',
-  '[{"tool":"工具名","arguments":{}}]',
-  '```',
-  'MuseDeck 会自动执行并把结果返回给你继续（最多 6 轮）。全部完成后不要再输出该代码块，直接给最终答复。',
-  '常用工具与参数：',
-  '- getAppState{}（查看当前连接/项目/面板）',
-  '- createProject{"name":"项目名"}（新建并打开项目，自动创建首个画布）',
-  '- openProject{"directory":"已存在的项目目录"}',
-  '- getCanvas{"include":["canvases","nodeTypes"]}（查看画布列表、节点类型与当前节点）',
-  '- addCanvas{"name":"画布名"}',
-  '- addNode{"type":"节点类型","position":{"x":0,"y":0},"label":"显示名"}',
-  '- getNodeTools{"nodeIds":["节点id"]}（查该节点可用操作 node:xxx 及参数）',
-  '- nodeTools{"nodeId":"节点id","name":"node:xxx","args":{}}（执行节点操作，如设置提示词、生成）',
-  '- connectNodes{"connections":[{"source":"源id","sourceHandle":"源输出","target":"目标id","targetHandle":"目标输入"}]}',
-  '- moveNodes / renameNodes / deleteNodes / switchCanvas / workspaceFiles / read / write / edit',
-  'target（connectionId/directory/canvasId）由 MuseDeck 自动补全，不要自己填写。生成图片/视频前先用 getNodeTools 查清参数。',
-].join('\n');
 const TOONFLOW_BLOCK_RE = /```toonflow[\s\S]*?```/gi;
 
 function stripToonflowBlocks(text) {
@@ -587,11 +569,11 @@ function registerIpc(ctx) {
   });
 
   handle('chat:turn', async (payload) => {
-    if (!ctx.group) throw new Error('群聊模块尚未就绪');
     const agent = payload && payload.memberKind === 'agent'
       ? (ctx.state.agents || []).find((entry) => entry.id === payload.id) || null
       : null;
     if (payload && payload.memberKind === 'agent' && !agent) throw new Error('Agent 不存在或已被删除');
+    if (!agent && !ctx.group) throw new Error('群聊模块尚未就绪');
     const account = agent ? null : requireAccount(payload && payload.id);
     const memberName = agent ? agent.name : account.name;
     const boundSkillId = agent ? agent.skillId : account.skillId;
@@ -608,6 +590,13 @@ function registerIpc(ctx) {
       }),
     } : null;
     const messages = Array.isArray(payload.messages) ? payload.messages.slice(-80) : [];
+    const drive = Boolean(payload && payload.toonflowDrive === true);
+    // Full tool results come back through a dedicated field instead of being
+    // squeezed into the 1500-char user message, so the agent can read node
+    // IDs, configs and errors and decide the next call.
+    const toolResult = drive && typeof (payload && payload.toolResult) === 'string'
+      ? payload.toolResult.slice(0, 16000)
+      : '';
     if (agent) {
       let prompt = buildTurnPrompt({
         mode: payload.mode,
@@ -621,7 +610,7 @@ function registerIpc(ctx) {
         rounds: payload.rounds,
         single: Boolean(payload && payload.single),
       });
-      if (payload && payload.toonflowDrive === true) prompt = `${prompt}\n\n${TOONFLOW_TOOL_GUIDE}`;
+      if (drive) prompt = `${prompt}\n\n${TOONFLOW_GUIDE_FULL}`;
       const result = await executeAgentTurn({
         agent,
         skill,
@@ -634,7 +623,8 @@ function registerIpc(ctx) {
         rounds: payload.rounds,
         single: Boolean(payload && payload.single),
         timeoutMs: payload.timeoutMs,
-        toolGuide: payload && payload.toonflowDrive === true ? TOONFLOW_TOOL_GUIDE : '',
+        toolResult,
+        toolGuide: drive ? TOONFLOW_GUIDE_FULL : '',
       });
       return { prompt, result };
     }
@@ -684,14 +674,20 @@ function registerIpc(ctx) {
       handoff: Boolean(payload && payload.handoff),
       taskStart,
     });
-    const prompt = installNeeded
+    const basePrompt = installNeeded
       ? `${buildSkillInstallPrompt({
         member: { name: memberName },
         skill: installSkill,
         notice: noticeText,
         single,
-      })}\n\n${taskPrompt}${payload && payload.toonflowDrive === true ? `\n\n${TOONFLOW_TOOL_GUIDE}` : ''}`
-      : (payload && payload.toonflowDrive === true ? `${taskPrompt}\n\n${TOONFLOW_TOOL_GUIDE}` : taskPrompt);
+      })}\n\n${taskPrompt}`
+      : taskPrompt;
+    // Browser accounts go through group.turn, which clamps prompts to 6000
+    // chars. Compose the compact guide and full tool results under that
+    // ceiling instead of letting the tail (the guide) be cut off.
+    const prompt = drive
+      ? composeAccountDrivePrompt(basePrompt, { guide: TOONFLOW_GUIDE_COMPACT, toolResult })
+      : basePrompt;
     const onSent = installNeeded ? () => {
       const page = conversationKey(typeof windows.getUrl === 'function' ? windows.getUrl(account.id) : '') || pageBefore;
       account.skillSync = {
@@ -1766,17 +1762,13 @@ function registerIpc(ctx) {
     return { directory, name, canvasId: (cur && cur.state && cur.state.directory === directory && cur.state.canvasId) || '', connectionId: conn.id };
   }
 
-  async function toonflowExecuteOne(client, config, action) {
-    const tool = String((action && action.tool) || '').trim();
-    if (!tool) throw new Error('缺少工具名');
-    const rawArgs = action && action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
-      ? action.arguments
-      : {};
+  // Schema-aware single tool call with the embedded workbench's connection
+  // injected. Used by the composite bridge tools and by generic calls.
+  async function toonflowInvoke(client, config, tool, rawArgs) {
     if (tool === 'getAppState') {
       const { data, text } = await client.callTool('getAppState', {});
       return data !== null ? data : text;
     }
-    if (tool === 'createProject') return toonflowCreateProject(client, rawArgs);
     let schemas = await toonflowSchemas(client, config);
     if (!schemas.some((entry) => entry && entry.name === tool)) {
       schemas = await toonflowSchemas(client, config, { refresh: true });
@@ -1790,8 +1782,28 @@ function registerIpc(ctx) {
     return data !== null ? data : text;
   }
 
+  async function toonflowExecuteOne(client, config, action) {
+    const tool = String((action && action.tool) || '').trim();
+    if (!tool) throw new Error('缺少工具名');
+    const rawArgs = action && action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
+      ? action.arguments
+      : {};
+    if (tool === 'createProject') return toonflowCreateProject(client, rawArgs);
+    // Composite bridge tools save the agent several round trips: one call
+    // returns the project/canvas/node digest, creates a media node with prompt
+    // and config, or submits and polls a generation.
+    const bridge = createToonflowBridge({
+      call: (name, args) => toonflowInvoke(client, config, name, args),
+      preferConnectionId: toonflowViewConnectionId,
+    });
+    if (tool === 'museStatus') return bridge.museStatus(rawArgs);
+    if (tool === 'addMediaNode') return bridge.addMediaNode(rawArgs);
+    if (tool === 'generateNode') return bridge.generateNode(rawArgs);
+    return toonflowInvoke(client, config, tool, rawArgs);
+  }
+
   async function toonflowRunActions(actions) {
-    const list = Array.isArray(actions) ? actions.slice(0, 12) : [];
+    const list = Array.isArray(actions) ? actions.slice(0, 24) : [];
     if (!list.length) throw new Error('没有可执行的 Toonflow 工具调用');
     const { client, config } = await toonflowClientReady();
     const opensProject = list.some((action) => action && (action.tool === 'createProject' || action.tool === 'openProject'));
@@ -1802,7 +1814,7 @@ function registerIpc(ctx) {
       try {
         const value = await toonflowExecuteOne(client, config, action);
         const text = typeof value === 'string' ? value : JSON.stringify(value);
-        results.push({ tool, ok: true, result: value, text: String(text || '').slice(0, 6000) });
+        results.push({ tool, ok: true, result: value, text: String(text || '').slice(0, 12000) });
       } catch (err) {
         results.push({ tool, ok: false, error: err.message || String(err) });
       }

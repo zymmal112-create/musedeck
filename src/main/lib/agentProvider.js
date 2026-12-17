@@ -241,6 +241,7 @@ async function executeAgentTurn({
   single = false,
   timeoutMs = 180000,
   toolGuide = '',
+  toolResult = '',
 } = {}) {
   if (!agent) return { ok: false, error: 'Agent 不存在或已被删除' };
   if (!String(agent.baseUrl || '').trim()) return { ok: false, error: 'Agent 未配置连接地址' };
@@ -248,7 +249,9 @@ async function executeAgentTurn({
   const basePrompt = buildTurnPrompt({
     mode, topic, notice, userMessage, member, skill, transcript, round, rounds, single,
   });
-  const bundledPrompt = toolGuide ? `${basePrompt}\n\n${toolGuide}` : basePrompt;
+  const resultText = typeof toolResult === 'string' ? toolResult.trim() : '';
+  const resultBlock = resultText ? `【Toonflow 工具执行结果】\n${resultText}` : '';
+  const bundledPrompt = [basePrompt, resultBlock, toolGuide].filter(Boolean).join('\n\n');
   try {
     let text = '';
     if (agent.kind === 'opencode') {
@@ -261,6 +264,7 @@ async function executeAgentTurn({
         topic,
         userMessage,
         messages: transcript,
+        toolResult: resultText,
         skill: skill ? { name: skill.name, content: skill.content } : null,
         member: agent.name,
       }, wait);
@@ -275,7 +279,10 @@ async function executeAgentTurn({
         if (item.role === 'user') messages.push({ role: 'user', content: String(item.text) });
         else if (item.role === 'member') messages.push({ role: 'assistant', content: `【${item.name || '成员'}】${item.text}` });
       }
-      messages.push({ role: 'user', content: userMessage || '请基于上面的讨论继续你的发言。' });
+      const latest = [userMessage || '请基于上面的讨论继续你的发言。', resultBlock]
+        .filter(Boolean)
+        .join('\n\n');
+      messages.push({ role: 'user', content: latest });
       const wait = Math.min(300000, Math.max(30000, Number(timeoutMs) || 180000));
       text = await executeOpenAi(agent, messages, wait);
     }

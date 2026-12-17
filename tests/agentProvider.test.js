@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { openAiEndpoint, extractOpenAiText, friendlyError, statusError, opencodeApiBase, extractAssistantText } = require('../src/main/lib/agentProvider');
+const { openAiEndpoint, extractOpenAiText, friendlyError, statusError, opencodeApiBase, extractAssistantText, executeAgentTurn } = require('../src/main/lib/agentProvider');
 
 test('OpenAI兼容地址补全 completions 路径且不重复拼接', () => {
   assert.equal(openAiEndpoint('https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1/chat/completions');
@@ -39,4 +39,52 @@ test('OpenCode v2 地址规范化与助手文本提取', () => {
     { type: 'assistant', time: { created: 1 }, finish: 'stop', content: [{ type: 'text', text: '旧回复' }] },
   ]);
   assert.equal(text, '第一段第二段');
+});
+
+test('executeAgentTurn 把完整工具结果与指南送进 OpenAI 与 Webhook 请求', async () => {
+  const originalFetch = global.fetch;
+  const requests = [];
+  try {
+    global.fetch = async (url, init) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '好的' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const out = await executeAgentTurn({
+      agent: { id: 'a1', name: 'Muse', kind: 'openai', baseUrl: 'http://127.0.0.1:1/v1', model: 'm' },
+      userMessage: '请根据结果继续',
+      toolGuide: 'GUIDE-MARKER',
+      toolResult: 'RESULT-MARKER 节点 n1 已创建',
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.text, '好的');
+    const body = requests[0].body;
+    assert.ok(body.messages[0].content.includes('GUIDE-MARKER'));
+    const last = body.messages[body.messages.length - 1];
+    assert.equal(last.role, 'user');
+    assert.ok(last.content.includes('请根据结果继续'));
+    assert.ok(last.content.includes('【Toonflow 工具执行结果】'));
+    assert.ok(last.content.includes('RESULT-MARKER 节点 n1 已创建'));
+
+    requests.length = 0;
+    global.fetch = async (url, init) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ text: '收到' }), { status: 200 });
+    };
+    const hook = await executeAgentTurn({
+      agent: { id: 'a2', name: 'Hook', kind: 'webhook', baseUrl: 'http://127.0.0.1:1/hook' },
+      userMessage: '请根据结果继续',
+      toolGuide: 'GUIDE-MARKER',
+      toolResult: 'RESULT-MARKER',
+    });
+    assert.equal(hook.ok, true);
+    assert.equal(hook.text, '收到');
+    assert.ok(requests[0].body.prompt.includes('GUIDE-MARKER'));
+    assert.ok(requests[0].body.prompt.includes('RESULT-MARKER'));
+    assert.equal(requests[0].body.toolResult, 'RESULT-MARKER');
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

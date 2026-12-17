@@ -1,0 +1,82 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  ACCOUNT_PROMPT_MAX,
+  TOONFLOW_GUIDE_FULL,
+  TOONFLOW_GUIDE_COMPACT,
+  composeAccountDrivePrompt,
+  summarizeMediaReadiness,
+} = require('../src/main/lib/toonflowGuide');
+const { MAX_PROMPT } = require('../src/main/group');
+
+test('完整指南覆盖组合工具、人物一致性与长视频规则', () => {
+  for (const marker of [
+    'museStatus', 'addMediaNode', 'generateNode', 'approved:true',
+    '```toonflow', '12 轮', '24 个', '{{ref N}}', '三视图', '#B8232E',
+    '五要素', 'J-Cut', 'arrangeCanvas', 'node:setPrompt', '未配置媒体供应商',
+  ]) {
+    assert.ok(TOONFLOW_GUIDE_FULL.includes(marker), `完整指南缺少：${marker}`);
+  }
+});
+
+test('精简指南保持短小且覆盖浏览器账号必须知道的规则', () => {
+  assert.ok(TOONFLOW_GUIDE_COMPACT.length <= 2200, `精简指南过长：${TOONFLOW_GUIDE_COMPACT.length}`);
+  for (const marker of [
+    'museStatus', 'addMediaNode', 'connectNodes', 'generateNode', 'approved',
+    '{{ref N}}', '三视图', '未配置媒体供应商', 'arrangeCanvas',
+  ]) {
+    assert.ok(TOONFLOW_GUIDE_COMPACT.includes(marker), `精简指南缺少：${marker}`);
+  }
+  assert.equal(ACCOUNT_PROMPT_MAX, MAX_PROMPT);
+});
+
+test('账号提示词在 6000 字内同时保留任务卡首尾、完整工具结果与指南', () => {
+  const basePrompt = `【任务卡头部】\n${'背景资料。'.repeat(900)}\n【必须执行的收尾指令】`;
+  const toolResult = `- museStatus 成功：${'{"nodes":[]}'.repeat(400)}`;
+  const out = composeAccountDrivePrompt(basePrompt, {
+    guide: TOONFLOW_GUIDE_COMPACT,
+    toolResult,
+  });
+  assert.ok(out.length <= ACCOUNT_PROMPT_MAX, `超长：${out.length}`);
+  assert.ok(out.includes(TOONFLOW_GUIDE_COMPACT), '指南必须完整保留');
+  assert.ok(out.includes('【Toonflow 工具执行结果】'));
+  assert.ok(out.includes('【任务卡头部】'));
+  assert.ok(out.includes('【必须执行的收尾指令】'));
+  assert.ok(out.includes('- museStatus 成功：'));
+});
+
+test('没有工具结果时保留完整任务卡，短任务卡不与指南互相截断', () => {
+  const basePrompt = '【任务卡】请按技能完成本棒。';
+  const out = composeAccountDrivePrompt(basePrompt, { guide: TOONFLOW_GUIDE_COMPACT });
+  assert.ok(out.includes(basePrompt));
+  assert.ok(out.includes(TOONFLOW_GUIDE_COMPACT));
+  assert.ok(out.length <= ACCOUNT_PROMPT_MAX);
+  assert.equal(composeAccountDrivePrompt(basePrompt, {}), basePrompt);
+});
+
+test('媒体供应商就绪判断：未配置、Toonflow 账号、第三方供应商', () => {
+  const empty = summarizeMediaReadiness({ toonflowProvider: null }, { result: [] });
+  assert.equal(empty.ready, false);
+  assert.equal(empty.source, 'none');
+  assert.match(empty.hint, /未配置媒体供应商/);
+  assert.match(empty.hint, /设置 → 媒体模型/);
+
+  const account = summarizeMediaReadiness({ toonflowProvider: { id: 'u1' } }, { result: [] });
+  assert.equal(account.ready, true);
+  assert.equal(account.source, 'toonflow');
+
+  const custom = summarizeMediaReadiness({ toonflowProvider: null }, {
+    result: [{ id: 'acme', label: 'Acme', models: [{ modelId: 'img-1' }] }],
+  });
+  assert.equal(custom.ready, true);
+  assert.equal(custom.source, 'custom');
+  assert.ok(custom.providers[0].includes('Acme'));
+
+  const broken = summarizeMediaReadiness({ toonflowProvider: null }, {
+    result: [{ id: 'acme', label: 'Acme', models: [], loadError: '坏文件' }],
+  });
+  assert.equal(broken.ready, false);
+  assert.match(broken.hint, /已安装但没有可用模型/);
+});
