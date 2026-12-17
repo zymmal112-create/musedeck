@@ -1,5 +1,7 @@
 # MuseDeck 全系列模式集成设计（v0.4：验证结论 + P1 薄封装落地 + pilot 清单）
 
+> **历史归档（v2.3.33）**：全系列工作台（`series:*` IPC、岗位卡/任务卡、sidecar `.musedeck/state.json`、`exchange/toonflow` 文件桥）已在 v2.3.33 整体移除；Toonflow 侧改为官方本地 MCP 直连（`src/main/lib/toonflowMcp.js` + 左侧「Toonflow 直连」页）。本文档仅保留作设计过程与实测记录，不再代表当前功能。
+
 > 版本：v0.4（2026-12-16）｜v0.2 收敛架构 + P0 直接验证结论 + P1 实现状态；本轮复核：P1 已提交推送（v2.3.30）、#5/#8 代码层验证完成、新增 pilot 执行清单（第 10 节）
 > 目标：不重复造轮子，用最小改动让 MuseDeck 覆盖全品类/全连载内容，并接上现成的无限画布与 3D 白模预演能力。
 

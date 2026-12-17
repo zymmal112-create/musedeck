@@ -5,7 +5,6 @@ const { normalizeQuota } = require('./quota');
 const { normalizeSkills } = require('./skills');
 const { sanitizeTimezone, sanitizeLocale } = require('./fingerprint');
 const { MAX_NOTICE, normalizeSharedBrief } = require('./chatroom');
-const { normalizeTrackId } = require('./series');
 
 const PROXY_MODES = ['system', 'direct', 'http', 'https', 'socks5'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -304,7 +303,6 @@ function normalizeState(raw) {
     groups.push(group);
     if (groups.length >= 24) break;
   }
-  const series = normalizeSeriesRegistry(input.series, groupIds);
   return {
     version: 1,
     settings: normalizeSettings(input.settings),
@@ -312,39 +310,7 @@ function normalizeState(raw) {
     skills,
     agents,
     groups,
-    series,
   };
-}
-
-// Thin series registry: only routing/index fields; project directories stay
-// the single source of truth and are scanned on demand.
-function normalizeSeriesRegistry(input, validGroupIds = new Set()) {
-  const series = [];
-  const seriesIds = new Set();
-  const projectDirs = new Set();
-  for (const item of Array.isArray(input) ? input : []) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const projectDir = text(item.projectDir, 1000);
-    if (!projectDir) continue;
-    const dirKey = projectDir.toLowerCase();
-    if (projectDirs.has(dirKey)) continue;
-    let id = text(item.id, 60);
-    if (!id || seriesIds.has(id)) id = randomUUID();
-    seriesIds.add(id);
-    projectDirs.add(dirKey);
-    const groupId = text(item.groupId, 64);
-    series.push({
-      id,
-      title: text(item.title, 80) || '未命名系列',
-      projectDir,
-      trackId: normalizeTrackId(item.trackId) || 'short_video',
-      groupId: validGroupIds.has(groupId) ? groupId : '',
-      activeEpisode: text(item.activeEpisode, 24).toUpperCase(),
-      createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt.slice(0, 40) : new Date().toISOString(),
-    });
-    if (series.length >= 50) break;
-  }
-  return series;
 }
 
 module.exports = {
@@ -363,5 +329,4 @@ module.exports = {
   normalizeProxyPool,
   normalizeSettings,
   normalizeState,
-  normalizeSeriesRegistry,
 };

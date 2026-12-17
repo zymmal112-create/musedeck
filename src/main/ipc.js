@@ -40,19 +40,8 @@ const { isMuseUrl } = require('./windows');
 const { chooseBestAccount, isExhausted } = require('./lib/quota');
 const { publicState, publicAccount, publicSettings, publicAgent, appInfo } = require('./view');
 const { validateIpcArgs } = require('./lib/ipcContract');
-const {
-  TRACK_CARDS,
-  ROLE_CARDS,
-  ROLE_BY_KEY,
-  GATE_LABELS,
-  normalizeRoleKey,
-  normalizeTrackId,
-  resolveRoleKey,
-  buildRoleTaskCard,
-  MAX_TASK_CARD,
-  COMPACT_TASK_CARD,
-} = require('./lib/series');
-const seriesProject = require('./lib/seriesProject');
+const { discoverConfig: discoverToonflowConfig, ToonflowMcpClient, buildStatus: buildToonflowStatus } = require('./lib/toonflowMcp');
+const net = require('node:net');
 
 async function fetchGeoForIp(ip) {
   try {
@@ -1267,351 +1256,156 @@ function registerIpc(ctx) {
     return publicSettings(next);
   });
 
-  // ---------------------------------------------------------------------------
-  // Full-series (全系列) thin control plane. Project files stay authoritative;
-  // only the schema-validated sidecar inside each project is written.
-  // ---------------------------------------------------------------------------
-  function seriesList() {
-    if (!Array.isArray(ctx.state.series)) ctx.state.series = [];
-    return ctx.state.series;
-  }
+  // ---- Toonflow 直连（官方本地 MCP，Streamable HTTP） ----
+  // No manual folder bridge: MuseDeck talks to the running Toonflow MCP endpoint
+  // directly. If Toonflow is not running, connect() launches it via the official
+  // launcher first. Canvas/node tools still need a connected Toonflow page (an
+  // official limitation); workspace file tools work without one.
 
-  function requireSeries(id) {
-    const entry = seriesList().find((item) => item.id === id);
-    if (!entry) throw new Error('系列不存在或尚未登记');
-    return entry;
-  }
+  let toonflowClient = null;
+  let toonflowClientKey = '';
 
-  function inspectSeries(entry) {
-    try {
-      return { entry, project: seriesProject.inspectProject(entry.projectDir), error: '' };
-    } catch (err) {
-      return { entry, project: null, error: err.message };
-    }
-  }
-
-  handle('series:catalog', () => ({
-    tracks: TRACK_CARDS,
-    roles: ROLE_CARDS,
-    gates: GATE_LABELS,
-    limits: { max: MAX_TASK_CARD, compact: COMPACT_TASK_CARD },
-  }));
-
-  handle('series:add', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const projectDir = typeof raw.projectDir === 'string' ? raw.projectDir.trim() : '';
-    if (!projectDir) throw new Error('请选择 short-drama 项目目录');
-    const inspected = seriesProject.inspectProject(projectDir);
-    if (inspected.sidecarError) {
-      throw new Error(`${inspected.sidecarError}；为避免覆盖人工数据，请先手动处理 .musedeck/state.json`);
-    }
-    const trackId = normalizeTrackId(raw.trackId);
-    if (!trackId) throw new Error('请选择有效的片型');
-    const list = seriesList();
-    const dirKey = inspected.projectDir.toLowerCase();
-    let entry = list.find((item) => item.projectDir.toLowerCase() === dirKey);
-    const groupId = typeof raw.groupId === 'string' && (ctx.state.groups || []).some((g) => g.id === raw.groupId)
-      ? raw.groupId
-      : '';
-    const requestedEpisode = typeof raw.activeEpisode === 'string' ? raw.activeEpisode.trim().toUpperCase() : '';
-    const episodes = inspected.episodes.map((ep) => ep.episode);
-    const activeEpisode = episodes.includes(requestedEpisode)
-      ? requestedEpisode
-      : (episodes.includes(entry && entry.activeEpisode) ? entry.activeEpisode : (episodes[0] || ''));
-    seriesProject.configureProject(inspected.projectDir, {
-      seriesId: inspected.seriesId,
-      trackId,
-      activeEpisode,
+  function isPortListening(url) {
+    if (!url) return Promise.resolve(false);
+    let parsed;
+    try { parsed = new URL(url); } catch { return Promise.resolve(false); }
+    const port = Number(parsed.port) || 80;
+    return new Promise((resolve) => {
+      const socket = net.connect({ host: parsed.hostname, port });
+      const done = (value) => { socket.destroy(); resolve(value); };
+      socket.setTimeout(900);
+      socket.once('connect', () => done(true));
+      socket.once('timeout', () => done(false));
+      socket.once('error', () => done(false));
     });
-    if (entry) {
-      entry.title = inspected.title;
-      entry.trackId = trackId;
-      entry.activeEpisode = activeEpisode;
-      if (raw.groupId !== undefined) entry.groupId = groupId;
-    } else {
-      let id = inspected.seriesId;
-      if (list.some((item) => item.id === id)) id = `${id}-${list.length + 1}`;
-      entry = {
-        id,
-        title: inspected.title,
-        projectDir: inspected.projectDir,
-        trackId,
-        groupId,
-        activeEpisode,
-        createdAt: new Date().toISOString(),
+  }
+
+  function toonflowClientFor(config) {
+    const key = `${config.url}|${config.token}`;
+    if (!toonflowClient || toonflowClientKey !== key) {
+      toonflowClient = new ToonflowMcpClient({ url: config.url, token: config.token, timeoutMs: 8000 });
+      toonflowClientKey = key;
+    }
+    return toonflowClient;
+  }
+
+  function summarizeToonflowStatus(status) {
+    return {
+      dataDir: status.dataDir,
+      url: status.url,
+      enabled: status.enabled,
+      tokenPresent: status.tokenPresent,
+      launcherPath: status.launcherPath,
+      mobileLink: status.mobileLink,
+      connected: status.connected,
+      pageConnected: status.pageConnected,
+      panel: status.panel || '',
+      directory: status.directory || '',
+      canvasId: status.canvasId || '',
+      projects: status.projects || [],
+      error: status.error || '',
+    };
+  }
+
+  async function toonflowEnsureRunning() {
+    let config = discoverToonflowConfig();
+    if (await isPortListening(config.url)) return { config, started: false };
+    if (!config.launcherPath) {
+      throw new Error('未找到 Toonflow 启动程序（startupLauncher.exe），请确认 Toonflow 已正确安装');
+    }
+    const err = await shell.openPath(config.launcherPath);
+    if (err) throw new Error(`启动 Toonflow 失败：${err}`);
+    for (let i = 0; i < 30; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      config = discoverToonflowConfig();
+      if (await isPortListening(config.url)) return { config, started: true };
+    }
+    throw new Error('已尝试启动 Toonflow，但 30 秒内未检测到 MCP 端口（请确认 Toonflow 设置→MCP 已开启）');
+  }
+
+  handle('toonflow:status', async () => {
+    const config = discoverToonflowConfig();
+    const running = await isPortListening(config.url);
+    if (!running) {
+      return {
+        ...summarizeToonflowStatus({
+          dataDir: config.dataDir,
+          url: config.url,
+          enabled: config.enabled,
+          tokenPresent: Boolean(config.token),
+          launcherPath: config.launcherPath,
+          mobileLink: config.mobileLink,
+          connected: false,
+          pageConnected: false,
+          projects: [],
+          error: config.token ? '' : '未找到 MCP 访问凭证（请在 Toonflow 设置→MCP 打开开关）',
+        }),
+        running: false,
       };
-      list.push(entry);
     }
-    persist('series-added');
-    return inspectSeries(entry);
-  });
-
-  handle('series:list', () => seriesList().map(inspectSeries));
-
-  handle('series:update', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const patch = raw.patch && typeof raw.patch === 'object' && !Array.isArray(raw.patch) ? raw.patch : {};
-    let inspected = null;
+    let status;
     try {
-      inspected = seriesProject.inspectProject(entry.projectDir);
+      const client = toonflowClientFor(config);
+      await client.initialize();
+      status = await buildToonflowStatus({ client, config });
     } catch (err) {
-      if (patch.trackId !== undefined || patch.activeEpisode !== undefined) {
-        throw new Error(`项目目录不可用：${err.message}`);
-      }
+      status = {
+        dataDir: config.dataDir,
+        url: config.url,
+        enabled: config.enabled,
+        tokenPresent: Boolean(config.token),
+        launcherPath: config.launcherPath,
+        mobileLink: config.mobileLink,
+        connected: false,
+        pageConnected: false,
+        projects: [],
+        error: err.message || String(err),
+      };
     }
-    const episodes = inspected ? inspected.episodes.map((ep) => ep.episode) : [];
-    let nextTrack = entry.trackId;
-    if (patch.trackId !== undefined) {
-      nextTrack = normalizeTrackId(patch.trackId);
-      if (!nextTrack) throw new Error('片型无效');
-    }
-    let nextEpisode = entry.activeEpisode;
-    if (patch.activeEpisode !== undefined) {
-      const ep = typeof patch.activeEpisode === 'string' ? patch.activeEpisode.trim().toUpperCase() : '';
-      if (ep && !episodes.includes(ep)) throw new Error(`分集不存在：${ep}`);
-      nextEpisode = ep;
-    }
-    if (inspected) {
-      // Write the sidecar first: a corrupt sidecar throws here and must leave
-      // the in-memory registry untouched.
-      seriesProject.configureProject(entry.projectDir, {
-        seriesId: inspected.seriesId,
-        trackId: nextTrack,
-        activeEpisode: nextEpisode,
-      });
-    }
-    entry.trackId = nextTrack;
-    entry.activeEpisode = nextEpisode;
-    if (patch.groupId !== undefined) {
-      const groupId = typeof patch.groupId === 'string' ? patch.groupId : '';
-      entry.groupId = (ctx.state.groups || []).some((g) => g.id === groupId) ? groupId : '';
-    }
-    persist('series-updated');
-    return inspectSeries(entry);
+    return { ...summarizeToonflowStatus(status), running: true };
   });
 
-  handle('series:remove', (id) => {
-    const list = seriesList();
-    const index = list.findIndex((item) => item.id === id);
-    if (index < 0) throw new Error('系列不存在或尚未登记');
-    const [removed] = list.splice(index, 1);
-    persist('series-removed');
-    return { id: removed.id, title: removed.title, projectDir: removed.projectDir };
+  handle('toonflow:connect', async () => {
+    const { config, started } = await toonflowEnsureRunning();
+    const client = toonflowClientFor(config);
+    await client.initialize();
+    const status = await buildToonflowStatus({ client, config });
+    return { ...summarizeToonflowStatus(status), running: true, started };
   });
 
-  handle('series:task-card', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const roleKey = normalizeRoleKey(raw.roleKey);
-    if (!roleKey) throw new Error('请选择有效的岗位 roleKey');
-    const inspected = seriesProject.inspectProject(entry.projectDir);
-    const episodes = inspected.episodes.map((ep) => ep.episode);
-    const episode = (typeof raw.episode === 'string' && raw.episode.trim().toUpperCase()) || entry.activeEpisode || episodes[0] || 'EP001';
-    const epInfo = inspected.episodes.find((ep) => ep.episode === episode) || null;
-    const toLines = (value) => (Array.isArray(value) ? value : String(value || '').split(/\r?\n/))
-      .map((item) => (typeof item === 'string' ? item.trim() : item))
-      .filter(Boolean);
-    const shotIds = toLines(raw.shotIds).map((item) => String(item).toUpperCase());
-    if (epInfo) {
-      for (const shotId of shotIds) {
-        if (!epInfo.shots.some((shot) => shot.id === shotId)) {
-          throw new Error(`镜头 ${shotId} 不在 ${episode} 的分镜.md 中`);
-        }
-      }
-    } else if (shotIds.length) {
-      throw new Error(`分集不存在：${episode}`);
-    }
-    const episodeShotLines = epInfo ? epInfo.shots.map((shot) => `${shot.id}${shot.title ? `：${shot.title}` : ''}`) : [];
-    const autoLocked = shotIds.length
-      ? shotIds.map((shotId) => ({ id: shotId, text: '本镜已选入任务卡，镜号原文锁定' }))
-      : [];
-    const lockedAnchors = raw.lockedAnchors !== undefined && String(raw.lockedAnchors || '').trim()
-      ? toLines(raw.lockedAnchors)
-      : autoLocked;
-    const secondaryAnchors = raw.secondaryAnchors !== undefined && String(raw.secondaryAnchors || '').trim()
-      ? toLines(raw.secondaryAnchors)
-      : (epInfo && !shotIds.length ? epInfo.anchors.slice(0, 8).map((id) => ({ id })) : []);
-    const result = buildRoleTaskCard({
-      trackId: entry.trackId,
-      roleKey,
-      seriesTitle: entry.title,
-      seriesId: entry.id,
-      episode,
-      memberName: raw.memberName,
-      task: raw.task,
-      extra: raw.extra,
-      handoff: raw.handoff,
-      lockedAnchors,
-      secondaryAnchors,
-      nextRole: raw.nextRole,
-      budgetNote: raw.budgetNote,
-      compact: Boolean(raw.compact),
-      storyBible: raw.storyBible,
-    });
-    return { ...result, episode, episodeShotLines, roleName: ROLE_BY_KEY[roleKey].name };
-  });
-
-  handle('series:inbox-write', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const written = seriesProject.writeInboxFile(entry.projectDir, { name: raw.name, content: raw.content });
-    return { file: written.file, path: written.path };
-  });
-
-  handle('series:inbox-task-card', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const text = typeof raw.text === 'string' ? raw.text : '';
-    if (!text.trim()) throw new Error('任务卡内容不能为空');
-    if (text.length > MAX_TASK_CARD) throw new Error(`任务卡超过 ${MAX_TASK_CARD} 字上限`);
-    const role = normalizeRoleKey(raw.roleKey) || 'task';
-    const episode = (typeof raw.episode === 'string' && raw.episode.trim().toUpperCase()) || entry.activeEpisode || 'EP001';
-    const name = raw.name || `task-${episode}-${role}.md`;
-    const written = seriesProject.writeInboxFile(entry.projectDir, { name, content: text });
-    return { file: written.file, path: written.path };
-  });
-
-  handle('series:attach', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const result = seriesProject.attachOutboxFile(entry.projectDir, {
-      file: raw.file,
-      targetType: raw.targetType,
-      targetId: raw.targetId,
-      note: raw.note,
-    });
-    return { attachment: result.attachment, duplicate: result.duplicate };
-  });
-
-  handle('series:detach', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const result = seriesProject.detachAttachment(entry.projectDir, raw.attachmentId);
-    return { removed: result.removed };
-  });
-
-  handle('series:set-gate', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const result = seriesProject.setGate(entry.projectDir, {
-      gate: raw.gate,
-      status: raw.status,
-      note: raw.note,
-      trackId: entry.trackId,
-    });
-    return { gate: result.gate, entry: result.entry };
-  });
-
-  handle('series:review-add', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const result = seriesProject.addReview(entry.projectDir, {
-      episode: raw.episode || entry.activeEpisode,
-      shotId: raw.shotId,
-      verdict: raw.verdict,
-      roleKey: raw.roleKey,
-      note: raw.note,
-    });
-    return { review: result.review };
-  });
-
-  handle('series:select-take', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const entry = requireSeries(raw.id);
-    const result = seriesProject.selectTake(entry.projectDir, {
-      episode: raw.episode || entry.activeEpisode,
-      shotId: raw.shotId,
-      file: raw.file,
-    });
-    return { selection: result.selection };
-  });
-
-  handle('series:install-roles', (payload) => {
-    const raw = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-    const requested = raw.all === true
-      ? ROLE_CARDS.map((role) => role.roleKey)
-      : (Array.isArray(raw.roleKeys) ? raw.roleKeys : [raw.roleKey]).map(normalizeRoleKey).filter(Boolean);
-    if (!requested.length) throw new Error('请指定要安装的岗位 roleKey');
-    const unique = [...new Set(requested)];
-    for (const key of unique) {
-      if (!ROLE_BY_KEY[key]) throw new Error(`未知 roleKey：${key}`);
-    }
-    const skillIdByRole = (list) => {
-      const map = new Map();
-      for (const skill of list) {
-        const key = resolveRoleKey(skill);
-        if (key && !map.has(key)) map.set(key, skill);
-      }
-      return map;
+  handle('toonflow:open-project', async (directory) => {
+    const dir = String(directory || '').trim();
+    if (!dir || !fs.existsSync(dir)) throw new Error('项目目录不存在');
+    const config = discoverToonflowConfig();
+    const client = toonflowClientFor(config);
+    await client.initialize();
+    const opened = await client.openProject(dir);
+    const status = await buildToonflowStatus({ client, config, pageConnected: true });
+    return {
+      ...summarizeToonflowStatus(status),
+      connectionId: opened.connectionId,
+      directory: (opened.state.connections[0] && opened.state.connections[0].state.directory) || dir,
+      running: true,
     };
-    const existing = skillIdByRole(ctx.state.skills);
-    const missing = unique.filter((key) => !existing.has(key));
-    if (ctx.state.skills.length + missing.length > MAX_SKILLS) {
-      throw new Error(`技能总数上限 ${MAX_SKILLS}，当前已安装 ${ctx.state.skills.length}，还需 ${missing.length} 个位置`);
-    }
-    const installed = [];
-    const skipped = [];
-    for (const key of unique) {
-      if (existing.has(key)) {
-        skipped.push({ roleKey: key, skillId: existing.get(key).id });
-        continue;
-      }
-      const role = ROLE_BY_KEY[key];
-      const skill = normalizeSkill({
-        name: `全系列·${role.name}`.slice(0, 40),
-        description: role.description,
-        group: '全系列',
-        content: role.content,
-        roleKey: key,
-      });
-      ctx.state.skills.push(skill);
-      installed.push(skill);
-    }
-    if (installed.length) persist('skill-created');
-    return { installed, skipped };
   });
 
-  handle('series:open-project', async (id) => {
-    const entry = requireSeries(id);
-    if (!fs.existsSync(entry.projectDir)) throw new Error('项目目录不存在');
-    const err = await shell.openPath(entry.projectDir);
-    if (err) throw new Error(err);
-    return true;
-  });
-
-  handle('series:pick-toonflow', async () => {
-    const current = ctx.state.settings && typeof ctx.state.settings.toonflowPath === 'string'
-      ? ctx.state.settings.toonflowPath
-      : '';
-    const options = {
-      title: '选择 Toonflow 启动程序（startupLauncher.exe / Toonflow.exe）',
-      properties: ['openFile'],
-      filters: [{ name: 'Toonflow 启动程序', extensions: ['exe'] }],
+  handle('toonflow:canvas', async (directory, canvasId) => {
+    const dir = String(directory || '').trim();
+    if (!dir) throw new Error('缺少项目目录');
+    const config = discoverToonflowConfig();
+    const client = toonflowClientFor(config);
+    await client.initialize();
+    const { canvas, nodes } = await client.readCanvas(dir, canvasId ? String(canvasId) : '');
+    return {
+      canvasId: canvas.canvasId || canvas.id || canvasId || '',
+      nodeCount: Number(canvas.nodeCount) || 0,
+      edgeCount: Number(canvas.edgeCount) || 0,
+      nodes: (Array.isArray(nodes) ? nodes : []).map((node) => ({
+        id: node.id || node.nodeId || '',
+        label: node.label || node.name || '',
+        type: node.type || '',
+      })),
     };
-    if (current && fs.existsSync(path.dirname(current))) options.defaultPath = path.dirname(current);
-    const win = ctx.dashboard();
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    return result.filePaths[0];
-  });
-
-  handle('series:open-toonflow', async () => {
-    const configured = ctx.state.settings && typeof ctx.state.settings.toonflowPath === 'string'
-      ? ctx.state.settings.toonflowPath.trim()
-      : '';
-    const localAppData = process.env.LOCALAPPDATA || '';
-    const candidates = [
-      configured,
-      localAppData ? path.join(localAppData, 'local.toonflow.desktop', 'stable', 'app', 'Resources', 'app', 'startupLauncher.exe') : '',
-    ].filter(Boolean);
-    const target = candidates.find((candidate) => fs.existsSync(candidate));
-    if (!target) {
-      throw new Error('未找到 Toonflow 启动程序，请先点击“设置 Toonflow 路径”选择 startupLauncher.exe');
-    }
-    const err = await shell.openPath(target);
-    if (err) throw new Error(err);
-    return { target };
   });
 
   handle('media:open', async (url) => {

@@ -26,7 +26,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 - **后台休眠**：闲置账号自动释放内存（默认 20 分钟，可调整或关闭），登录状态保留，点击即唤醒。
 - **额度识别与择优接力**：自动读取 muse.ai 的额度信息并显示进度；额度用尽时可一键接力到剩余额度最多的账号，也可开启自动接力（实验性）。
 - **技能库（整页）**：左侧栏切到技能页管理技能（分组筛选 + 搜索），技能在账号编辑里挂载给账号后，首次轮到时在该账号自己的 Muse 对话里安装一次，之后单聊/群聊都按该技能工作；支持变量 `{{topic}}`（本次提问）、`{{account}}`、`{{date}}`、Markdown 本地导入导出、一键创建自媒体技能包（8 个工位模板，可改可删），以及从 GitHub 搜仓库、逐层浏览目录、勾选批量导入、预览和同源更新。
-- **全系列工作台（薄控制层）**：左侧文件夹图标进入，登记已有 `short-drama` 项目目录（只读扫描，不建新数据库）。内置 3 张片型卡（短视频兼容 / 漫剧动态漫 / 口播知识）、11 个核心岗位卡 + 1 个可选岗位（稳定 `roleKey` 元数据，可一键安装到技能库「全系列」分组）；岗位任务卡生成器按 4000 字硬上限 / 3200 字紧凑上限自动组装并截断（锁定锚点与当前任务不截断）；人工闸门与审片记录、选定 take 落到项目内唯一 sidecar `.musedeck/state.json`（严格校验，损坏拒绝覆盖）；`exchange/toonflow/{inbox,outbox}` 文件桥做 Toonflow 交接与人工确认归档，并可一键打开 Toonflow。旧短视频 8 工位自动链保持不动。
+- **Toonflow 直连**：左侧链环图标进入，通过 Toonflow 官方本地 MCP（Streamable HTTP，自动读取本机 `settings.json` / `mcpRuntime*.json` 中的地址与凭证）直接操作 Toonflow：一键连接（未运行会自动调用 `startupLauncher.exe` 启动并等待端口就绪）、列出最近项目、在 Toonflow 中打开项目、读取画布与节点；画布/节点工具按官方要求需保持 Toonflow 窗口打开。不再使用 exchange 中转文件夹，也不再提供角色卡/任务卡式的「全系列工作台」。
 - **建号直达登录**：新增账号默认勾选「保存后直接打开登录」，保存即打开该账号到 muse.ai 登录页，登录一次后长期保持会话。
 - **启动恢复**：记住上次运行中的账号，重新启动时逐个在后台错峰打开（单窗口模式）；窗口尺寸与位置也会被记住，默认窗口为较小的 1180×760。
 - **群聊协作**：选 2–12 个账号建群。普通消息不 @ 时只发布到群里、不自动回复；@ 成员即指派其向你汇报（多人 @ 首波并行、错峰启动）；成员解决不了时可在回复末尾 @ 同伴自动接龙讨论（有上限防死循环）；全员自由讨论用信息面板的「让他们讨论」（1–5 轮）；讨论可一键沉淀为纪要技能并设为群公告。成员回复里的 Muse 视频会转存到本地并在气泡内直接播放，重启后仍可查看。单聊与群聊记录落盘 `chat-history.json`，重启保留。
@@ -38,7 +38,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.32-x64.exe`（安装版）或 `MuseDeck-2.3.32-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.3.33-x64.exe`（安装版）或 `MuseDeck-2.3.33-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -148,7 +148,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 192 个单元测试
+npm test          # 189 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -159,6 +159,15 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.3.33
+
+- **撤掉「全系列工作台」**：删除左侧全系列入口、`series-ui.js`、`lib/series.js`、`lib/seriesProject.js`、17 个 `series:*` IPC 通道及对应测试；不再写入 `.musedeck/state.json`，不再使用 `exchange/toonflow` 文件桥。旧 `state.json` 里的 `series` 字段会被忽略并在下次保存时自然丢弃。
+- **新增「Toonflow 直连」页**：主进程新增官方本地 MCP 客户端 `src/main/lib/toonflowMcp.js`（自动读取 `mcpRuntime*.json` / `settings.json` 的地址与凭证、Bearer 鉴权、`Mcp-Session-Id` 会话、SSE 解析、会话过期自动重握手一次）；新 IPC `toonflow:status` / `toonflow:connect` / `toonflow:open-project` / `toonflow:canvas`。
+- **不用手动打开软件**：点击「连接 Toonflow」时若本机 MCP 端口未监听，会自动调用 Toonflow 安装目录下的 `startupLauncher.exe` 并轮询等待端口就绪（最长 30 秒），随后完成握手并显示连接、页面、最近项目与设备互联状态。
+- **项目与画布**：项目列表可直接「打开项目」或「读画布」，读取当前画布节点数与节点列表；按 Toonflow 官方限制，画布/节点操作需要 Toonflow 页面已连接（保持窗口打开，最小化即可）。
+- 冒烟测试改为验证 Toonflow 直连页（`smoke-toonflow.png`），`npm test` 共 189 项，无失败。
+- 设计文档 `docs/full-series-integration-design.md` 标记为历史归档，仅保留作设计记录。
 
 ### 2.3.32
 

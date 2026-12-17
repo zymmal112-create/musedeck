@@ -941,66 +941,29 @@ async function runSmoke() {
   }
 
   try {
-    const seriesSmokeDir = path.join(os.tmpdir(), `musedeck-smoke-series-${Date.now()}`);
-    const seriesEpDir = path.join(seriesSmokeDir, '剧集', 'EP001');
-    fs.mkdirSync(seriesEpDir, { recursive: true });
-    fs.writeFileSync(path.join(seriesSmokeDir, 'short-drama.json'), JSON.stringify({
-      project_id: 'SD-SMOKE01',
-      title: '冒烟漫剧',
-      format: { aspect_ratio: '9:16', episode_count: 1, target_seconds_per_episode: 60 },
-    }));
-    for (const name of ['剧本.md', '视觉设定.md', '图片提示词.md', '视频提示词.md']) {
-      fs.writeFileSync(path.join(seriesEpDir, name), `# ${name}\n`);
-    }
-    fs.writeFileSync(path.join(seriesEpDir, '分镜.md'), '# EP001 分镜\n\n## SHOT-EP001-001 · 开场\n');
-    await win.webContents.executeJavaScript(`document.getElementById('nav-series').click()`, true);
-    await delay(1200);
-    result.seriesUi = await win.webContents.executeJavaScript(`(async () => {
-      const pane = document.getElementById('pane-series');
-      const root = document.getElementById('series-root');
-      const catalog = await window.musedeck.seriesCatalog();
-      const installed = await window.musedeck.seriesInstallRoles({ all: true });
-      const emptyState = {
-        hasSidebar: Boolean(root && root.querySelector('.series-sidebar')),
-        hasEmpty: Boolean(root && root.querySelector('.series-empty')),
-      };
-      const added = await window.musedeck.seriesAdd({ projectDir: ${JSON.stringify(seriesSmokeDir)}, trackId: 'motion_comic' });
-      await window.MuseDeckSeriesUI.refresh();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const card = await window.musedeck.seriesTaskCard({
-        id: added.entry.id,
-        roleKey: 'frame',
-        episode: 'EP001',
-        shotIds: ['SHOT-EP001-001'],
-        task: '出首帧候选',
-        compact: true,
-      });
+    await win.webContents.executeJavaScript(`document.getElementById('nav-toonflow').click()`, true);
+    await delay(700);
+    result.toonflowUi = await win.webContents.executeJavaScript(`(async () => {
+      const pane = document.getElementById('pane-toonflow');
+      const root = document.getElementById('toonflow-root');
+      const status = await window.musedeck.toonflowStatus();
       return {
         open: Boolean(pane && pane.offsetParent),
         bodyClass: document.body.className,
-        navActive: Boolean(document.getElementById('nav-series') && document.getElementById('nav-series').classList.contains('active')),
-        tracks: catalog.tracks.length,
-        roles: catalog.roles.length,
-        installed: installed.installed.length,
-        emptyState,
-        added: Boolean(added && added.entry),
-        detailVisible: Boolean(root && root.querySelector('.series-detail')),
-        detailTitle: root && root.querySelector('.series-detail-title .t') ? root.querySelector('.series-detail-title .t').textContent : '',
-        listItems: root ? root.querySelectorAll('.series-list-item').length : 0,
-        gateRows: root ? root.querySelectorAll('.series-gate-row').length : 0,
-        hasTaskCardForm: Boolean(root && root.querySelector('.series-outbox-list, .series-exchange')),
-        cardOk: Boolean(card && card.text),
-        cardLength: card ? card.length : 0,
-        cardLimit: card ? card.limit : 0,
+        navActive: Boolean(document.getElementById('nav-toonflow') && document.getElementById('nav-toonflow').classList.contains('active')),
+        hasConnectButton: Boolean(root && Array.from(root.querySelectorAll('button')).some((b) => b.textContent.includes('连接 Toonflow'))),
+        hasStatusCard: Boolean(root && root.querySelector('.tf-card')),
+        statusShapeOk: Boolean(status && typeof status.running === 'boolean' && typeof status.connected === 'boolean' && Array.isArray(status.projects)),
+        seriesNavGone: !document.getElementById('nav-series'),
       };
     })()`, true);
-    const seriesImage = await win.webContents.capturePage();
-    const seriesFile = path.join(outDir, 'smoke-series.png');
-    fs.writeFileSync(seriesFile, seriesImage.toPNG());
-    result.seriesScreenshot = seriesFile;
+    const toonflowImage = await win.webContents.capturePage();
+    const toonflowFile = path.join(outDir, 'smoke-toonflow.png');
+    fs.writeFileSync(toonflowFile, toonflowImage.toPNG());
+    result.toonflowScreenshot = toonflowFile;
     await delay(240);
   } catch (err) {
-    result.consoleErrors.push(`series UI check failed: ${err.message}`);
+    result.consoleErrors.push(`toonflow UI check failed: ${err.message}`);
   }
 
   try {

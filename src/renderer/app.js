@@ -763,11 +763,11 @@ function renderConvList() {
 }
 
 function setUiPage(page) {
-  state.uiPage = ['chats', 'skills', 'series'].includes(page) ? page : 'accounts';
+  state.uiPage = ['chats', 'skills', 'toonflow'].includes(page) ? page : 'accounts';
   document.body.classList.toggle('page-accounts', state.uiPage === 'accounts');
   document.body.classList.toggle('page-chats', state.uiPage === 'chats');
   document.body.classList.toggle('page-skills', state.uiPage === 'skills');
-  document.body.classList.toggle('page-series', state.uiPage === 'series');
+  document.body.classList.toggle('page-toonflow', state.uiPage === 'toonflow');
   const plus = $('#btn-new-group');
   if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : state.uiPage === 'skills' ? '新建技能' : '添加账号';
 }
@@ -778,16 +778,16 @@ function showPane(kind) {
   els.paneGroup.hidden = !isChat;
   els.paneEmpty.hidden = kind !== 'empty';
   if (els.paneSkills) els.paneSkills.hidden = kind !== 'skills';
-  const seriesPane = $('#pane-series');
-  if (seriesPane) seriesPane.hidden = kind !== 'series';
+  const toonflowPane = $('#pane-toonflow');
+  if (toonflowPane) toonflowPane.hidden = kind !== 'toonflow';
   const accountsBtn = $('#nav-accounts');
   const chatBtn = $('#nav-chat');
   const skillsBtn = $('#nav-skills');
-  const seriesBtn = $('#nav-series');
+  const toonflowBtn = $('#nav-toonflow');
   if (accountsBtn) accountsBtn.classList.toggle('active', kind === 'accounts' || kind === 'empty');
   if (chatBtn) chatBtn.classList.toggle('active', isChat);
   if (skillsBtn) skillsBtn.classList.toggle('active', kind === 'skills');
-  if (seriesBtn) seriesBtn.classList.toggle('active', kind === 'series');
+  if (toonflowBtn) toonflowBtn.classList.toggle('active', kind === 'toonflow');
 }
 
 function ensureConvSelection() {
@@ -3630,11 +3630,11 @@ function bindEvents() {
   syncWindowMaxIcon();
   els.emptyBtn.addEventListener('click', () => openAccountModal());
   $('#nav-settings').addEventListener('click', openSettings);
-  $('#nav-series')?.addEventListener('click', async () => {
+  $('#nav-toonflow')?.addEventListener('click', async () => {
     if (state.workspace && state.workspace.activeId) await backToDashboard();
-    showPane('series');
-    setUiPage('series');
-    window.MuseDeckSeriesUI?.open();
+    showPane('toonflow');
+    setUiPage('toonflow');
+    window.MuseDeckToonflowUI?.open();
   });
   $('#nav-skills').addEventListener('click', showSkillsPage);
   $('#nav-network').addEventListener('click', openNetworkModal);
