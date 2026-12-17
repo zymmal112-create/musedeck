@@ -72,7 +72,7 @@
     state.busy = true;
     state.error = '';
     state.smoke = false;
-    state.message = '正在启动 Toonflow 并在当前窗口打开工作台…';
+    state.message = '正在启动 Toonflow 并进入项目画布…';
     render();
     try {
       const result = await api.toonflowOpenWorkspace();
@@ -82,7 +82,9 @@
       } else if (result && result.external) {
         state.message = '当前为多窗口模式，已在系统浏览器打开 Toonflow 工作台。';
       } else {
-        state.message = 'Toonflow 工作台已嵌入当前窗口。';
+        state.message = result && result.directory
+          ? '已直接进入 Toonflow 项目画布。'
+          : 'Toonflow 工作台已嵌入当前窗口。';
       }
     } catch (err) {
       state.error = err && err.message ? err.message : String(err);
@@ -147,8 +149,8 @@
     host.replaceChildren(h('div', { class: 'tf-page' },
       h('div', { class: 'main-head tf-head' },
         h('div', {},
-          h('div', { class: 't' }, 'Toonflow 工作台'),
-          h('div', { class: 's' }, '内嵌在 MuseDeck 当前窗口，不弹独立应用；Muse 会直接操控它创建项目、画布和媒体。'))),
+          h('div', { class: 't' }, 'Toonflow 画布工作台'),
+          h('div', { class: 's' }, '内嵌在 MuseDeck 当前窗口，直接进入项目画布；Muse 自动驱动项目、画布、节点与媒体，不弹独立应用。'))),
       card));
   }
 

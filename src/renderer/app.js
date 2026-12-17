@@ -1223,7 +1223,14 @@ function applyWorkspaceState() {
   if (wsDesc) wsDesc.textContent = activeExtra
     ? 'Toonflow 在后台运行并嵌入当前窗口，不需要单独打开应用'
     : '通过该账号的代理线路连接 muse.ai，慢一点是正常的';
-  setUiPage(state.uiPage || 'accounts');
+  if (activeExtra) {
+    // The embedded Toonflow workbench owns the main area: hide MuseDeck's
+    // list pane / status bar so there is no blank strip beside the canvas.
+    showPane('toonflow');
+    setUiPage('toonflow');
+  } else {
+    setUiPage(state.uiPage || 'accounts');
+  }
 }
 
 function workspaceAccount(account) {
@@ -1234,9 +1241,27 @@ function workspaceAccount(account) {
 }
 
 async function backToDashboard() {
+  const leavingExtra = Boolean(
+    state.workspace
+    && state.workspace.activeId
+    && Array.isArray(state.workspace.extras)
+    && state.workspace.extras.some((entry) => entry && entry.id === state.workspace.activeId),
+  );
   try {
     state.workspace = await api.backToDashboard();
     applyWorkspaceState();
+    if (leavingExtra && state.uiPage === 'toonflow') {
+      // Leaving the embedded workbench returns to the account workspace
+      // instead of stranding the user on the Toonflow status pane.
+      const targetId = state.activeConv && state.activeConv.kind === 'account'
+        ? state.activeConv.id
+        : ((state.data && state.data.accounts[0]) || {}).id;
+      if (targetId) selectAccountConv(targetId);
+      else {
+        showPane('empty');
+        setUiPage('accounts');
+      }
+    }
   } catch (err) {
     toast('error', err.message);
   }

@@ -36,6 +36,29 @@ const DEFAULT_SIDEBAR_WIDTH = 356;
 const MIN_SIDEBAR_WIDTH = 356;
 const MAX_SIDEBAR_WIDTH = 356;
 const SLEEP_SWEEP_MS = 60 * 1000;
+// MuseDeck shell chrome around the embedded Toonflow workbench: the 60px
+// navigation rail stays visible so the user can switch back to chats, and
+// the 40px custom titlebar stays visible for dragging / window controls.
+const RAIL_WIDTH = 60;
+const TITLEBAR_HEIGHT = 40;
+const EXTRA_BACKGROUND = '#0f1115';
+// Injected into the embedded Toonflow page. The preload script marks the
+// document as "awaiting project" before the SPA renders, which hides
+// Toonflow's marketing home (promo carousel, generic chat box, project
+// cards) until MuseDeck opens a project canvas directly. Promo banners are
+// always hidden in case the user manually exits to Toonflow's home page.
+const EXTRA_CSS = [
+  'html.musedeck-awaiting-project #app > .home { display: none !important; }',
+  'html.musedeck-awaiting-project body { background: #0f1115 !important; }',
+  '.home .promotionGroup, .home .topPromotion, .home .homePromotion { display: none !important; }',
+  // Projects are opened/switched by Muse, so the embedded workbench never
+  // needs to drop back to Toonflow's marketing home / project-card list.
+  '.workspaceMenu button[aria-label="退出项目"] { display: none !important; }',
+  // Toonflow's own floating assistant duplicates Muse and covers the canvas;
+  // keep it dismissed (Muse drives the canvas through the local MCP bridge).
+  'aside.floatingAgent { display: none !important; }',
+  'button.agentButton { display: none !important; }',
+].join('\n');
 
 function withTimeout(promise, timeoutMs, fallback = null) {
   let timer;
@@ -274,9 +297,20 @@ class AccountWindows {
         // view is closing
       }
     }
+    // Embedded Toonflow workbench: fill the area right of the navigation
+    // rail and below the custom titlebar, so there is no blank strip and
+    // the window controls / drag region stay reachable.
+    const extraX = Math.max(0, Math.min(RAIL_WIDTH, width));
+    const extraY = Math.max(0, Math.min(TITLEBAR_HEIGHT, height));
+    const extraBounds = {
+      x: extraX,
+      y: extraY,
+      width: Math.max(0, width - extraX),
+      height: Math.max(0, height - extraY),
+    };
     for (const entry of this.extras.values()) {
       try {
-        entry.view.setBounds(bounds);
+        entry.view.setBounds(extraBounds);
       } catch {
         // view is closing
       }
@@ -1039,6 +1073,7 @@ class AccountWindows {
     const view = new WebContentsView({
       webPreferences: {
         partition,
+        preload: path.join(__dirname, 'toonflow-preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -1048,7 +1083,7 @@ class AccountWindows {
       },
     });
     try {
-      view.setBackgroundColor(this.#themeBackground());
+      view.setBackgroundColor(EXTRA_BACKGROUND);
     } catch {
       // optional on some builds
     }
@@ -1088,6 +1123,11 @@ class AccountWindows {
       entry.error = '';
       this.#applyVisibility();
     });
+    wc.on('dom-ready', () => {
+      if (entry.loadSeq !== seq) return;
+      // Hide Toonflow's marketing home until a project canvas is opened.
+      wc.insertCSS(EXTRA_CSS).catch(() => {});
+    });
     wc.on('did-finish-load', () => {
       if (entry.loadSeq !== seq) return;
       entry.loading = false;
@@ -1095,6 +1135,13 @@ class AccountWindows {
       entry.error = '';
       this.#applyVisibility();
       this.#notifyWorkspace();
+      // Lets the Toonflow bridge re-enter the project canvas after an
+      // in-place reload / renderer crash without showing the home page.
+      try {
+        if (typeof this.onExtraLoaded === 'function') this.onExtraLoaded(entry.id);
+      } catch {
+        // observer must never break view wiring
+      }
     });
     // SPA route/hash updates can fire did-start-loading without a matching
     // did-finish-load; settle the loading flag when the spinner stops.
@@ -1165,6 +1212,19 @@ class AccountWindows {
     }
     this.#notifyWorkspace();
     return true;
+  }
+
+  /** Run a small script inside a mounted extra view (best effort). */
+  async runInExtra(id, code) {
+    const entry = this.extras.get(id);
+    if (!entry) return undefined;
+    const wc = entry.view && entry.view.webContents;
+    if (!wc || wc.isDestroyed()) return undefined;
+    try {
+      return await wc.executeJavaScript(String(code || ''), true);
+    } catch {
+      return undefined;
+    }
   }
 
   closeExtra(id) {

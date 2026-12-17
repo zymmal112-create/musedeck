@@ -2501,6 +2501,7 @@ textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical;
 
 body.page-toonflow .list-pane { display: none; }
 body.page-toonflow .list-foot { display: none; }
+body.page-toonflow .statusbar { display: none; }
 body.page-toonflow .rail-btn#nav-toonflow.active { color: #fff; background: rgba(255, 255, 255, 0.14); }
 
 .chat-system-tool {

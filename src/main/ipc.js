@@ -1304,6 +1304,10 @@ function registerIpc(ctx) {
   // the visible workbench so agent tool calls drive the page the user sees.
   let toonflowViewConnectionId = '';
   const toonflowHostConnectionIds = new Set();
+  // Last project canvas opened in the embedded view; used to land back on
+  // it after an in-place reload or renderer crash.
+  let toonflowLastDirectory = '';
+  let toonflowViewReady = false;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function isPortListening(url) {
@@ -1521,20 +1525,138 @@ function registerIpc(ctx) {
     return state;
   }
 
+  // Runs inside the embedded workbench once a project canvas is on screen:
+  // drop the "awaiting project" veil and dismiss Toonflow's own assistant
+  // overlay so the canvas (driven by Muse) is what the user sees.
+  const TOONFLOW_AWAIT_SCRIPT = "(() => { document.documentElement.classList.add('musedeck-awaiting-project'); return true; })()";
+  const TOONFLOW_SHOW_HOME_SCRIPT = "(() => { document.documentElement.classList.remove('musedeck-awaiting-project'); return true; })()";
+  const TOONFLOW_REVEAL_SCRIPT = `(() => {
+    const ws = document.querySelector('main.workspacePage');
+    if (!ws) return 'waiting';
+    document.documentElement.classList.remove('musedeck-awaiting-project');
+    const aside = document.querySelector('aside.floatingAgent');
+    const visible = aside && getComputedStyle(aside).display !== 'none' && aside.getBoundingClientRect().width > 0;
+    if (!visible) return 'ready';
+    const closeBtn = document.querySelector('button[aria-label="关闭对话"]');
+    if (closeBtn) { closeBtn.click(); return 'closed'; }
+    return 'visible';
+  })()`;
+
+  async function toonflowRunInView(code) {
+    if (typeof windows.runInExtra !== 'function') return undefined;
+    try {
+      return await windows.runInExtra(TOONFLOW_VIEW_ID, code);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function toonflowRevealWorkspace({ timeoutMs = 8000 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    let readyAt = 0;
+    while (Date.now() < deadline) {
+      const result = await toonflowRunInView(TOONFLOW_REVEAL_SCRIPT);
+      if (result === 'closed') return true;
+      if (result === 'ready' || result === 'visible') {
+        if (!readyAt) readyAt = Date.now();
+        // Give Toonflow's assistant overlay a moment to appear so it can be
+        // dismissed too; never leave it covering the canvas.
+        if (Date.now() - readyAt > 1200) return true;
+      }
+      await sleep(250);
+    }
+    await toonflowRunInView(TOONFLOW_SHOW_HOME_SCRIPT);
+    return Boolean(readyAt);
+  }
+
+  // Most recently used existing project, or a fresh default project when
+  // Toonflow has none yet, so the workbench always lands on a usable canvas.
+  function toonflowPickOpenTarget(state, viewId) {
+    const list = connectionList(state);
+    const viewConn = viewId ? list.find((c) => c.id === viewId) : null;
+    const source = (viewConn && viewConn.state)
+      || (list.find((c) => c.state && Array.isArray(c.state.projectList)) || {}).state
+      || {};
+    const projectList = Array.isArray(source.projectList) ? source.projectList : [];
+    const existing = projectList
+      .filter((p) => p && p.directory && fs.existsSync(p.directory))
+      .sort((a, b) => (Number(b.lastOpenedAt) || 0) - (Number(a.lastOpenedAt) || 0));
+    if (existing.length) return existing[0].directory;
+    const root = (projectList[0] && projectList[0].directory ? path.dirname(projectList[0].directory) : '')
+      || state.workspaceRoot || '';
+    if (!root) return '';
+    try {
+      fs.mkdirSync(root, { recursive: true });
+      let dir = path.join(root, '我的项目');
+      let n = 2;
+      while (fs.existsSync(dir)) {
+        dir = path.join(root, `我的项目${n}`);
+        n += 1;
+      }
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    } catch {
+      return '';
+    }
+  }
+
   async function toonflowOpenProjectInView(client, directory) {
     const before = await client.getAppState();
     const viewId = toonflowViewConnection(before);
     const conn = (viewId && connectionList(before).find((c) => c.id === viewId))
       || pickToonflowConnection(before, '', viewId);
     if (!conn) throw new Error('Toonflow 页面尚未连接：请先打开 Toonflow 工作台');
-    await client.callTool('openProject', { target: { connectionId: conn.id }, args: { directory } });
-    for (let i = 0; i < 12; i += 1) {
-      await sleep(300);
-      const next = await client.getAppState();
-      const cur = connectionList(next).find((c) => c.id === conn.id) || pickToonflowConnection(next, directory);
-      if (cur && cur.state && cur.state.directory === directory) return { state: next, connectionId: cur.id };
+    await toonflowRunInView(TOONFLOW_AWAIT_SCRIPT);
+    try {
+      await client.callTool('openProject', { target: { connectionId: conn.id }, args: { directory } });
+      toonflowLastDirectory = directory;
+      for (let i = 0; i < 12; i += 1) {
+        await sleep(300);
+        const next = await client.getAppState();
+        const cur = connectionList(next).find((c) => c.id === conn.id) || pickToonflowConnection(next, directory);
+        if (cur && cur.state && cur.state.directory === directory) {
+          await toonflowRevealWorkspace();
+          return { state: next, connectionId: cur.id };
+        }
+      }
+      const state = await client.getAppState();
+      await toonflowRevealWorkspace({ timeoutMs: 2500 });
+      return { state, connectionId: conn.id };
+    } catch (err) {
+      await toonflowRunInView(TOONFLOW_SHOW_HOME_SCRIPT);
+      throw err;
     }
-    return { state: await client.getAppState(), connectionId: conn.id };
+  }
+
+  // After an in-place reload / renderer crash the embedded page boots back on
+  // Toonflow's home (hidden by CSS); put the user straight back on the canvas.
+  async function toonflowAutoReopen() {
+    if (!toonflowViewReady || ctx.isSmoke) return;
+    const activeId = typeof windows.workspaceState === 'function' ? windows.workspaceState().activeId : '';
+    if (activeId !== TOONFLOW_VIEW_ID) return;
+    try {
+      const { client } = await toonflowClientReady();
+      let state = await client.getAppState();
+      for (let i = 0; i < 20 && !toonflowViewConnection(state); i += 1) {
+        await sleep(500);
+        state = await client.getAppState();
+      }
+      const viewId = toonflowViewConnection(state);
+      if (!viewId) return;
+      const viewConn = connectionList(state).find((c) => c.id === viewId);
+      const current = (viewConn && viewConn.state && viewConn.state.directory) || '';
+      if (current) {
+        await toonflowRevealWorkspace({ timeoutMs: 3000 });
+        return;
+      }
+      const target = toonflowLastDirectory && fs.existsSync(toonflowLastDirectory)
+        ? toonflowLastDirectory
+        : toonflowPickOpenTarget(state, viewId);
+      if (!target) return;
+      await toonflowOpenProjectInView(client, target);
+    } catch (err) {
+      logger.warn('Toonflow 页面重载后回到画布失败', { error: err.message });
+    }
   }
 
   async function toonflowStartHost(config) {
@@ -1688,6 +1810,13 @@ function registerIpc(ctx) {
     return results;
   }
 
+  // Re-enter the project canvas whenever the embedded workbench finishes a
+  // full page load (reload, renderer crash recovery) while it is on screen.
+  windows.onExtraLoaded = (id) => {
+    if (id !== TOONFLOW_VIEW_ID) return;
+    toonflowAutoReopen().catch(() => {});
+  };
+
   handle('toonflow:status', async () => {
     const config = discoverToonflowConfig();
     const running = await isPortListening(config.url);
@@ -1767,19 +1896,43 @@ function registerIpc(ctx) {
       await shell.openExternal(webUrl);
       return { available: false, external: true, url: webUrl, started };
     }
+    const client = toonflowClientFor(config);
+    await client.initialize();
     if (!mounted || !opened.reused) {
-      try {
-        const client = toonflowClientFor(config);
-        await client.initialize();
-        for (let i = 0; i < 16; i += 1) {
-          await sleep(500);
-          if (toonflowViewConnection(await client.getAppState())) break;
-        }
-      } catch {
-        // the view still loads even if connection tracking is delayed
+      for (let i = 0; i < 16; i += 1) {
+        await sleep(500);
+        if (toonflowViewConnection(await client.getAppState())) break;
       }
     }
-    return { available: true, url: webUrl, started, reused: Boolean(opened.reused) };
+    // Land straight on the active project's canvas: never make the user
+    // click through Toonflow's marketing home or project cards.
+    let directory = '';
+    let pageConnected = false;
+    try {
+      const state = await client.getAppState();
+      const viewId = toonflowViewConnection(state);
+      pageConnected = Boolean(viewId);
+      const viewConn = viewId ? connectionList(state).find((c) => c.id === viewId) : null;
+      directory = (viewConn && viewConn.state && viewConn.state.directory) || '';
+      if (!viewId) {
+        await toonflowRunInView(TOONFLOW_SHOW_HOME_SCRIPT);
+      } else if (directory) {
+        await toonflowRevealWorkspace({ timeoutMs: 2500 });
+      } else {
+        const target = toonflowPickOpenTarget(state, viewId);
+        if (target) {
+          await toonflowOpenProjectInView(client, target);
+          directory = target;
+        } else {
+          await toonflowRunInView(TOONFLOW_SHOW_HOME_SCRIPT);
+        }
+      }
+    } catch (err) {
+      logger.warn('自动进入 Toonflow 项目画布失败', { error: err.message });
+      await toonflowRunInView(TOONFLOW_SHOW_HOME_SCRIPT);
+    }
+    toonflowViewReady = pageConnected;
+    return { available: true, url: webUrl, started, reused: Boolean(opened.reused), directory, pageConnected };
   });
 
   handle('toonflow:tools', (actions) => {

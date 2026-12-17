@@ -286,6 +286,30 @@ test('后台 hydration 的账号视图保持在宿主区域内原地渲染', () 
   }
 });
 
+test('内嵌 Toonflow 工作区视图贴合导航栏与标题栏，不留空白条', () => {
+  const windows = new AccountWindows({
+    getAccount: () => null,
+    getAccounts: () => [],
+    getSettings: () => ({ singleWindow: true, maxOpenWindows: 8, theme: 'light' }),
+    onStatus() {},
+    onWorkspace() {},
+    logger: { info() {}, warn() {}, error() {} },
+    iconPath: '',
+  });
+  try {
+    windows.host = {
+      isDestroyed: () => false,
+      getContentSize: () => [1000, 700],
+    };
+    const extraView = { setBounds(bounds) { this.bounds = bounds; } };
+    windows.extras.set('toonflow-workspace', { id: 'toonflow-workspace', view: extraView });
+    windows.syncBounds();
+    assert.deepEqual(extraView.bounds, { x: 60, y: 40, width: 940, height: 660 });
+  } finally {
+    clearInterval(windows.sweeper);
+  }
+});
+
 test('反复切换指纹开关不会累积 destroyed 监听器', async () => {
   const destroyedListeners = [];
   const settings = { fingerprintSpoof: true, singleWindow: true, maxOpenWindows: 8, theme: 'light' };
