@@ -867,6 +867,46 @@ test('揭示脚本把 sandbox/workspace 路径作为候选返回但不误判为�
   assert.ok(result.candidates.includes('https://muse.ai/workspace/original_showcase/deleted.mp4'));
 });
 
+test('揭示脚本不会把页面里已有的头像视频等无关 blob 当成目标视频', async () => {
+  const attrs = { 'data-hatch-video-ready': 'false' };
+  const wrapper = {
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+    closest() { return null; },
+    scrollIntoView() {},
+    click() {},
+    parentElement: null,
+  };
+  const avatar = {
+    currentSrc: 'blob:https://muse.ai/remy-avatar-video',
+    src: 'blob:https://muse.ai/remy-avatar-video',
+  };
+  const document = {
+    querySelector(selector) {
+      return String(selector).includes('data-musedeck-video-cover="tok-avatar"') ? wrapper : null;
+    },
+    querySelectorAll(selector) {
+      const sel = String(selector);
+      if (sel === 'video') return [avatar];
+      if (sel.includes('data-hatch-video-wrapper')) return [wrapper];
+      return [];
+    },
+    dispatchEvent() { return true; },
+  };
+  const result = await vm.runInNewContext(buildRevealVideoScript('tok-avatar', 500), {
+    document,
+    location: { href: 'https://muse.ai/chat' },
+    URL,
+    performance: { getEntriesByType: () => [] },
+    KeyboardEvent: function KeyboardEvent() {},
+    MouseEvent: function MouseEvent() {},
+    setTimeout,
+    clearTimeout,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.src, '');
+  assert.equal(result.candidates.length, 0);
+});
+
 function makeTempMediaDir() {
   const fs = require('node:fs');
   const os = require('node:os');

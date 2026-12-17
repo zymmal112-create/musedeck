@@ -923,10 +923,13 @@ function buildRevealVideoScript(token, waitMs = 5000) {
       || /^blob:/i.test(value)
       || /\\/api\\/(video-proxy|session\\/fileserver-read|videos?\\/)/i.test(value);
   };
-  const readVideoSrcs = () => {
+  const readVideoSrcs = (root) => {
     const found = [];
     let nodes = [];
-    try { nodes = Array.from(document.querySelectorAll('video')); } catch {}
+    try {
+      const scope = root || document;
+      nodes = Array.from(scope.querySelectorAll('video'));
+    } catch {}
     for (const video of nodes) {
       let src = video.currentSrc || video.src || '';
       if (!src && typeof video.querySelector === 'function') {
@@ -962,6 +965,15 @@ function buildRevealVideoScript(token, waitMs = 5000) {
     ? document.querySelector('[data-musedeck-video-cover="' + token + '"]')
     : null;
   const target = el || (document.querySelector ? document.querySelector('[data-hatch-video-wrapper]') : null);
+  // Baseline before any click: unrelated page videos (e.g. Remy's animated
+  // avatar blob) and older cards already in the DOM must never be reported as
+  // the revealed video.
+  const beforeVideoSrcs = new Set(readVideoSrcs().map(abs).filter(Boolean));
+  const beforeAttrSrcs = new Set(readAttrValues('data-hatch-video-src').map(abs).filter(Boolean));
+  let beforeWrappers = new Set();
+  try {
+    beforeWrappers = new Set(Array.from(document.querySelectorAll('[data-hatch-video-wrapper]')));
+  } catch {}
   const fromReact = [];
   const seen = new Set();
   let visited = 0;
@@ -1029,8 +1041,35 @@ function buildRevealVideoScript(token, waitMs = 5000) {
       if (all.indexOf(resolved) === -1) all.push(resolved);
       if (canFetch && fetchable.indexOf(resolved) === -1) fetchable.push(resolved);
     };
-    for (const raw of readAttrValues('data-hatch-video-src')) add(raw, isFetchable(raw));
-    for (const raw of readVideoSrcs()) add(raw, isFetchable(raw));
+    const targetAttr = (name) => {
+      try { return target && target.getAttribute ? (target.getAttribute(name) || '') : ''; } catch { return ''; }
+    };
+    // 1. The tagged card's own resolved source/video wins.
+    const ownSrc = targetAttr('data-hatch-video-src');
+    if (ownSrc) add(ownSrc, isFetchable(ownSrc));
+    if (target) {
+      for (const raw of readVideoSrcs(target)) add(raw, isFetchable(raw));
+    }
+    // 2. A source attribute that appeared after the click (lightbox wrapper).
+    for (const raw of readAttrValues('data-hatch-video-src')) {
+      const resolved = abs(raw);
+      if (!resolved || resolved === abs(ownSrc)) continue;
+      if (!beforeAttrSrcs.has(resolved) || !target) add(raw, isFetchable(raw));
+    }
+    // 3. Newly mounted videos (lightbox player) or videos inside a video dialog.
+    for (const raw of readVideoSrcs()) {
+      const resolved = abs(raw);
+      if (!resolved) continue;
+      if (!beforeVideoSrcs.has(resolved)) add(raw, isFetchable(raw));
+    }
+    try {
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+      for (const dialog of dialogs) {
+        if (dialog && dialog.querySelector && dialog.querySelector('[data-hatch-video-wrapper]')) {
+          for (const raw of readVideoSrcs(dialog)) add(raw, isFetchable(raw));
+        }
+      }
+    } catch {}
     for (const name of resourceNames()) {
       if (!beforeResources.has(name) && looksLikeVideo(name)) add(name, isFetchable(name));
     }
@@ -1074,12 +1113,17 @@ function buildRevealVideoScript(token, waitMs = 5000) {
   } catch {}
   state = collect();
   src = state.fetchable[0] || '';
+  const targetPoster = (() => {
+    try { return target && target.getAttribute ? (target.getAttribute('data-hatch-video-poster') || '') : ''; } catch { return ''; }
+  })();
   const posters = readAttrValues('data-hatch-video-poster');
-  const poster = posters.find((value) => /^(blob:|https?:|data:image)/i.test(value)) || '';
+  const poster = [targetPoster].concat(posters).find((value) => /^(blob:|https?:|data:image)/i.test(value)) || '';
   let ready = false;
   try {
+    if (target && target.getAttribute && target.getAttribute('data-hatch-video-ready') === 'true') ready = true;
     const wrappers = Array.from(document.querySelectorAll('[data-hatch-video-wrapper]'));
-    ready = wrappers.some((node) => node.getAttribute && node.getAttribute('data-hatch-video-ready') === 'true');
+    ready = ready || wrappers.some((node) => !beforeWrappers.has(node)
+      && node.getAttribute && node.getAttribute('data-hatch-video-ready') === 'true');
   } catch {}
   return {
     ok: Boolean(src),

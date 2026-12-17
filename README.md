@@ -38,7 +38,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ## 安装
 
-1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.4.3-x64.exe`（安装版）或 `MuseDeck-2.4.3-portable.exe`（免安装版）。
+1. 打开本仓库的 **Releases** 页面，下载最新的 `MuseDeck-2.4.4-x64.exe`（安装版）或 `MuseDeck-2.4.4-portable.exe`（免安装版）。
 2. 安装版按向导安装；免安装版双击即可运行，数据保存在 exe 同级的 `MuseDeckData` 目录。
 3. 首次启动后点击「新增账号」，填写一个名称即可；点击「打开」登录 muse.ai。
 
@@ -148,7 +148,7 @@ Windows 上的 **Muse（muse.ai）多账号工作台**：每个账号运行在�
 
 ```powershell
 npm install
-npm test          # 227 个单元测试
+npm test          # 228 个单元测试
 npm run test:e2e  # 启动 Electron + 本地 Muse fixture，验证群聊发送/回复链路
 npm run smoke     # 启动 Electron 做 UI 冒烟测试，输出 smoke.png / smoke.json
 npm run dist      # 生成安装版与免安装版到 release/
@@ -159,6 +159,11 @@ npm run dist      # 生成安装版与免安装版到 release/
 发布构建启用了 Electron fuses：禁用 `RUN_AS_NODE`、Node inspect 与 `NODE_OPTIONS`，只从 ASAR 加载应用并启用 Windows ASAR 完整性校验。代码签名是可选步骤，不配置 Secrets 时本地与 CI 仍可产出未签名安装包。
 
 ## 更新记录
+
+### 2.4.4
+
+- **修复揭示脚本误抓页面已有视频**：Remy 头像本身是一个循环播放的 `blob:` `<video>`，当目标视频卡没有源时，旧揭示脚本会把页面里任意 `<video>` 当成目标视频。现在脚本在点击前记录已有视频与卡片的基线，只接受目标卡自身、点击后新挂载的 lightbox 视频或视频弹窗内的 `<video>`，不会把头像或历史卡片视频当成目标。已在 aa 真实页面（页面存在头像 blob 视频）复测：已删除的视频卡仍返回 `ok:false`，候选仅包含该卡自身的 `sandbox://` 路径。
+- 新增对应单测；`npm test` 共 228 项，无失败。
 
 ### 2.4.3
 
