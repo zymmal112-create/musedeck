@@ -61,8 +61,12 @@ test('无限画布只调用已登录的 Muse 生成通道，不依赖 Toonflow',
   const preload = read('src/main/preload.js');
   assert.ok(preload.includes("call('canvas:get')"));
   assert.ok(preload.includes("call('canvas:save', payload)"));
+  assert.ok(preload.includes("call('canvas:import-media', paths)"));
   const ipc = read('src/main/ipc.js');
   assert.ok(ipc.includes("handle('canvas:get'"));
   assert.ok(ipc.includes("handle('canvas:save'"));
+  assert.ok(ipc.includes("handle('canvas:import-media'"), '素材节点只允许把本地文件导入受控媒体目录');
   assert.ok(ipc.includes('resolveMuseReferencePath'), '画布媒体 URL 必须在主进程解析为本地文件后再校验');
+  assert.equal(ipc.includes("handle('canvas:generate'"), false, '画布不能绕过 muse:generate 另开生成通道');
+  assert.equal(ipc.includes('toonflow:generate'), false, '画布不应接入 Toonflow 生成通道');
 });

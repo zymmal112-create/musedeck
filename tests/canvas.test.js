@@ -7,6 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   CanvasStore,
+  CANVAS_VERSION,
+  NODE_KINDS,
+  normalizeNodeKind,
+  normalizeOutput,
   emptyCanvas,
   normalizeCanvas,
   MAX_NODES,
@@ -20,9 +24,89 @@ const {
 test('emptyCanvas 返回独立的默认视口和空节点/连线列表', () => {
   const first = emptyCanvas();
   const second = emptyCanvas();
-  assert.deepEqual(first, { version: 1, viewport: { x: 0, y: 0, scale: 1 }, nodes: [], edges: [] });
+  assert.equal(CANVAS_VERSION, 2);
+  assert.deepEqual(first, { version: 2, viewport: { x: 0, y: 0, scale: 1 }, nodes: [], edges: [] });
   first.nodes.push({ id: 'x' });
   assert.equal(second.nodes.length, 0);
+});
+
+test('节点类型与输出偏好规范化：旧数据回退为图片节点，文本/素材节点保留', () => {
+  assert.deepEqual(NODE_KINDS, ['image', 'video', 'text', 'asset']);
+  assert.equal(normalizeNodeKind('video'), 'video');
+  assert.equal(normalizeNodeKind('text'), 'text');
+  assert.equal(normalizeNodeKind('asset'), 'asset');
+  assert.equal(normalizeNodeKind('unknown'), 'image');
+  assert.equal(normalizeNodeKind(undefined), 'image');
+
+  assert.deepEqual(normalizeOutput('image', null), { aspect: 'auto', duration: 'auto' });
+  assert.deepEqual(normalizeOutput('video', { aspect: '16:9', duration: 10 }), { aspect: '16:9', duration: '10' });
+  assert.deepEqual(normalizeOutput('video', { aspect: '21:9', duration: '7' }), { aspect: 'auto', duration: 'auto' });
+  assert.deepEqual(normalizeOutput('image', { aspect: '1:1', duration: '10' }), { aspect: '1:1', duration: 'auto' });
+
+  const result = normalizeCanvas({
+    version: 1,
+    nodes: [
+      {
+        id: 'legacy-v1',
+        title: '旧图片节点',
+        x: 10,
+        y: 20,
+        prompt: '旧提示词',
+        media: [{ kind: 'image', src: 'musedeck-media://media/old.png' }],
+      },
+      {
+        id: 'video-1',
+        kind: 'video',
+        title: '视频节点',
+        output: { aspect: '9:16', duration: '10' },
+        collapsed: true,
+      },
+      {
+        id: 'text-1',
+        kind: 'text',
+        title: '设定文本',
+        text: '角色设定内容',
+        collapsed: true,
+        output: { aspect: 'bad', duration: '5' },
+      },
+      {
+        id: 'asset-1',
+        kind: 'asset',
+        title: '参考素材',
+        media: [{ kind: 'video', src: 'musedeck-media://media/ref.mp4', name: 'ref.mp4' }],
+      },
+      {
+        id: 'weird-kind',
+        kind: 'gallery',
+        output: { aspect: '4:3', duration: '5' },
+      },
+    ],
+  });
+
+  assert.equal(result.version, 2, '旧版画布应升级为当前版本');
+  const [legacy, video, text, asset, weird] = result.nodes;
+  assert.equal(legacy.kind, 'image');
+  assert.deepEqual(legacy.output, { aspect: 'auto', duration: 'auto' });
+  assert.equal(legacy.collapsed, false);
+  assert.equal(legacy.media.length, 1);
+
+  assert.equal(video.kind, 'video');
+  assert.deepEqual(video.output, { aspect: '9:16', duration: '10' });
+  assert.equal(video.collapsed, true);
+
+  assert.equal(text.kind, 'text');
+  assert.equal(text.text, '角色设定内容');
+  assert.equal(text.collapsed, true);
+  assert.deepEqual(text.output, { aspect: 'auto', duration: 'auto' });
+
+  assert.equal(asset.kind, 'asset');
+  assert.equal(asset.media.length, 1);
+  assert.equal(asset.media[0].name, 'ref.mp4');
+  assert.equal(asset.collapsed, false);
+
+  assert.equal(weird.kind, 'image');
+  assert.deepEqual(weird.output, { aspect: '4:3', duration: 'auto' });
+  assert.equal(weird.collapsed, false);
 });
 
 test('normalizeCanvas 清理无效节点、重复 id、越界视口与危险媒体', () => {
@@ -88,6 +172,9 @@ test('normalizeCanvas 清理无效节点、重复 id、越界视口与危险媒�
   assert.equal(first.prompt.length, MAX_PROMPT);
   assert.equal(first.status, 'idle');
   assert.equal(first.error, '');
+  assert.equal(first.kind, 'image');
+  assert.deepEqual(first.output, { aspect: 'auto', duration: 'auto' });
+  assert.equal(first.collapsed, false);
   assert.equal(first.createdAt, 123);
   assert.equal(first.updatedAt, 456);
   assert.deepEqual(first.references.map((ref) => [ref.kind, ref.name]), [

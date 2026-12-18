@@ -4,7 +4,7 @@ const path = require('node:path');
 const { JsonStore } = require('./store');
 const { mediaUrlFor, mediaFilenameFromUrl } = require('./mediaProtocol');
 
-const CANVAS_VERSION = 1;
+const CANVAS_VERSION = 2;
 const MAX_NODES = 200;
 const MAX_EDGES = 500;
 const MAX_PROMPT = 6000;
@@ -18,6 +18,21 @@ const MIN_SCALE = 0.2;
 const MAX_SCALE = 2.5;
 const WORLD_LIMIT = 200000;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const NODE_KINDS = Object.freeze(['image', 'video', 'text', 'asset']);
+const ASPECT_VALUES = Object.freeze(['auto', '1:1', '16:9', '9:16', '4:3', '3:4']);
+const DURATION_VALUES = Object.freeze(['auto', '5', '10']);
+
+function normalizeNodeKind(value) {
+  return NODE_KINDS.includes(value) ? value : 'image';
+}
+
+function normalizeOutput(kind, raw) {
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const aspect = ASPECT_VALUES.includes(input.aspect) ? input.aspect : 'auto';
+  const durationRaw = input.duration === undefined || input.duration === null ? '' : String(input.duration);
+  const duration = kind === 'video' && DURATION_VALUES.includes(durationRaw) ? durationRaw : 'auto';
+  return { aspect, duration };
+}
 
 function emptyCanvas() {
   return {
@@ -151,13 +166,17 @@ function normalizeNode(raw) {
   }
   const status = raw.status === 'done' || raw.status === 'error' ? raw.status : 'idle';
   const error = status === 'error' ? cleanString(raw.error, MAX_ERROR).trim() : '';
+  const kind = normalizeNodeKind(raw.kind);
   return {
     id,
+    kind,
     title: cleanTitle(raw.title, MAX_TITLE),
     x: Math.round(finiteNumber(raw.x, 0, -WORLD_LIMIT, WORLD_LIMIT)),
     y: Math.round(finiteNumber(raw.y, 0, -WORLD_LIMIT, WORLD_LIMIT)),
     prompt: cleanString(raw.prompt, MAX_PROMPT),
     accountId: cleanString(raw.accountId, 80).trim(),
+    output: normalizeOutput(kind, raw.output),
+    collapsed: raw.collapsed === true,
     references,
     status,
     error,
@@ -244,6 +263,11 @@ module.exports = {
   MAX_TEXT,
   MIN_SCALE,
   MAX_SCALE,
+  NODE_KINDS,
+  ASPECT_VALUES,
+  DURATION_VALUES,
+  normalizeNodeKind,
+  normalizeOutput,
   emptyCanvas,
   normalizeCanvas,
   CanvasStore,

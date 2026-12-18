@@ -53,6 +53,7 @@ const IPC_CONTRACTS = Object.freeze({
   'muse:stop': [STRING],
   'canvas:get': [],
   'canvas:save': [OBJECT],
+  'canvas:import-media': [STRING_ARRAY],
   'agent:models': [OBJECT],
   'agent:create': [OBJECT],
   'agent:update': [STRING, OBJECT],

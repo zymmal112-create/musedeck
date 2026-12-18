@@ -40,6 +40,8 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 6.4"/><path d="M20 4v7h-7"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
     <symbol id="i-forward" viewBox="0 0 24 24"><path d="m4 12 16-7-7 16-2-7z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12h2"/></symbol>
     <symbol id="i-canvas" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h3a2 2 0 0 1 2 2v5"/></symbol>
   </svg>
 
@@ -323,18 +325,46 @@
           <div class="canvas-toolbar">
             <div class="canvas-toolbar-left">
               <h3>无限画布</h3>
-              <span class="canvas-hint">节点直接调用已登录的 Muse 账号生成，只消耗 Muse 额度；把上游节点连到下游即可作为参考素材。</span>
+              <span class="canvas-hint">节点只调用已登录的 Muse 账号生成，只消耗 Muse 额度；连线可传递图片 / 视频参考素材，文本节点会合并进下游提示词。</span>
             </div>
             <div class="canvas-toolbar-actions">
-              <button type="button" class="btn small primary" id="btn-canvas-add">
-                <svg class="icon"><use href="#i-plus"/></svg>新建节点
-              </button>
-              <div class="canvas-zoom" role="group" aria-label="缩放画布">
-                <button type="button" class="btn small ghost" id="btn-canvas-zoom-out" title="缩小" aria-label="缩小">−</button>
-                <span class="canvas-zoom-label" id="canvas-zoom-label">100%</span>
-                <button type="button" class="btn small ghost" id="btn-canvas-zoom-in" title="放大" aria-label="放大">+</button>
+              <div class="canvas-add-wrap">
+                <button type="button" class="btn small primary" id="btn-canvas-add" aria-haspopup="menu" aria-expanded="false">
+                  <svg class="icon"><use href="#i-plus"/></svg>新建节点
+                </button>
+                <div class="canvas-menu canvas-add-menu" id="canvas-add-menu" role="menu" hidden>
+                  <button type="button" class="canvas-menu-item" data-add-kind="image" role="menuitem">
+                    <svg class="icon"><use href="#i-canvas"/></svg>
+                    <span><strong>图片生成</strong><em>用 Muse 生成图片</em></span>
+                  </button>
+                  <button type="button" class="canvas-menu-item" data-add-kind="video" role="menuitem">
+                    <svg class="icon"><use href="#i-play"/></svg>
+                    <span><strong>视频生成</strong><em>用 Muse 生成视频</em></span>
+                  </button>
+                  <button type="button" class="canvas-menu-item" data-add-kind="text" role="menuitem">
+                    <svg class="icon"><use href="#i-edit"/></svg>
+                    <span><strong>文本节点</strong><em>作为下游提示词 / 设定补充</em></span>
+                  </button>
+                  <button type="button" class="canvas-menu-item" data-add-kind="asset" role="menuitem">
+                    <svg class="icon"><use href="#i-upload"/></svg>
+                    <span><strong>参考素材</strong><em>导入本地图片 / 视频</em></span>
+                  </button>
+                </div>
               </div>
-              <button type="button" class="btn small ghost" id="btn-canvas-fit">适应画布</button>
+              <button type="button" class="btn small ghost" id="btn-canvas-arrange" title="按连线依赖自动排版 (Alt+Shift+F)">
+                <svg class="icon"><use href="#i-grid"/></svg>自动排版
+              </button>
+              <div class="canvas-undo-group" role="group" aria-label="撤销与重做">
+                <button type="button" class="btn small ghost" id="btn-canvas-undo" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled>
+                  <svg class="icon"><use href="#i-undo"/></svg>
+                </button>
+                <button type="button" class="btn small ghost" id="btn-canvas-redo" title="重做 (Ctrl+Y)" aria-label="重做" disabled>
+                  <svg class="icon"><use href="#i-redo"/></svg>
+                </button>
+              </div>
+              <button type="button" class="btn small ghost" id="btn-canvas-search" title="搜索节点 (Ctrl+F)">
+                <svg class="icon"><use href="#i-search"/></svg>搜索
+              </button>
               <button type="button" class="btn small danger ghost" id="btn-canvas-clear">清空</button>
             </div>
           </div>
@@ -343,16 +373,56 @@
             <div class="canvas-nodes" id="canvas-nodes"></div>
             <div class="canvas-overlay" id="canvas-overlay">
               <svg class="canvas-edges-temp" id="canvas-edges-temp" aria-hidden="true"><path id="canvas-temp-path" class="canvas-edge-temp" d=""/></svg>
+              <div class="canvas-guides" id="canvas-guides" aria-hidden="true" hidden></div>
               <div class="canvas-edge-tools" id="canvas-edge-tools"></div>
             </div>
             <div class="canvas-empty" id="canvas-empty" hidden>
               <div class="canvas-empty-icon"><svg class="icon"><use href="#i-canvas"/></svg></div>
               <strong>画布还是空的</strong>
-              <p>点击「新建节点」输入提示词开始生成；把节点右侧的圆点拖到另一个节点，就能把生成的图片 / 视频作为参考素材继续创作。</p>
-              <button type="button" class="btn primary" id="btn-canvas-empty-add">
-                <svg class="icon"><use href="#i-plus"/></svg>新建第一个节点
-              </button>
+              <p>从下面的快捷入口开始：生成图片 / 视频、写一段文本作为提示词，或导入参考素材；拖动节点右侧圆点连线，把上游结果交给下游继续创作。</p>
+              <div class="canvas-empty-actions">
+                <button type="button" class="btn primary" id="btn-canvas-empty-add" data-empty-kind="image">
+                  <svg class="icon"><use href="#i-canvas"/></svg>图片生成
+                </button>
+                <button type="button" class="btn" data-empty-kind="video">
+                  <svg class="icon"><use href="#i-play"/></svg>视频生成
+                </button>
+                <button type="button" class="btn" data-empty-kind="text">
+                  <svg class="icon"><use href="#i-edit"/></svg>文本节点
+                </button>
+                <button type="button" class="btn" data-empty-kind="asset">
+                  <svg class="icon"><use href="#i-upload"/></svg>导入参考素材
+                </button>
+              </div>
             </div>
+            <div class="canvas-selection-bar" id="canvas-selection-bar" hidden>
+              <span class="canvas-selection-count" id="canvas-selection-count">已选 0 个节点</span>
+              <button type="button" class="btn small ghost" id="btn-canvas-sel-copy">复制</button>
+              <button type="button" class="btn small ghost" id="btn-canvas-sel-dup">创建副本</button>
+              <button type="button" class="btn small danger ghost" id="btn-canvas-sel-delete">删除</button>
+            </div>
+            <div class="canvas-controls" id="canvas-controls" role="toolbar" aria-label="画布视图控制">
+              <button type="button" class="canvas-control-btn" id="btn-canvas-zoom-out" title="缩小" aria-label="缩小">−</button>
+              <span class="canvas-zoom-label" id="canvas-zoom-label">100%</span>
+              <button type="button" class="canvas-control-btn" id="btn-canvas-zoom-in" title="放大" aria-label="放大">+</button>
+              <span class="canvas-controls-sep" aria-hidden="true"></span>
+              <button type="button" class="canvas-control-btn" id="btn-canvas-fit" title="适应画布 (Ctrl+0)">适应</button>
+              <button type="button" class="canvas-control-btn" id="btn-canvas-snap" title="拖动时吸附到 24px 网格" aria-pressed="false">网格</button>
+              <button type="button" class="canvas-control-btn is-on" id="btn-canvas-toggle-edges" title="显示 / 隐藏连线" aria-pressed="true">连线</button>
+              <button type="button" class="canvas-control-btn is-on" id="btn-canvas-toggle-minimap" title="显示 / 隐藏小地图" aria-pressed="true">小地图</button>
+            </div>
+            <div class="canvas-minimap" id="canvas-minimap" aria-label="画布小地图"></div>
+            <div class="canvas-search" id="canvas-search" hidden>
+              <div class="canvas-search-box">
+                <svg class="icon"><use href="#i-search"/></svg>
+                <input type="text" id="canvas-search-input" placeholder="搜索节点标题、提示词或文本…" aria-label="搜索画布节点" autocomplete="off" spellcheck="false">
+                <button type="button" class="canvas-search-close" id="btn-canvas-search-close" aria-label="关闭搜索">
+                  <svg class="icon"><use href="#i-x"/></svg>
+                </button>
+              </div>
+              <div class="canvas-search-results" id="canvas-search-results"></div>
+            </div>
+            <div class="canvas-context-menu" id="canvas-context-menu" role="menu" hidden></div>
           </div>
         </div>
       </div>

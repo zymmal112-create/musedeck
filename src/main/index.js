@@ -1003,9 +1003,25 @@ async function runSmoke() {
         hasZoom: Boolean(document.getElementById('btn-canvas-zoom-in') && document.getElementById('btn-canvas-zoom-out')),
         hasFit: Boolean(document.getElementById('btn-canvas-fit')),
         hasClear: Boolean(document.getElementById('btn-canvas-clear')),
+        hasArrange: Boolean(document.getElementById('btn-canvas-arrange')),
+        hasUndoRedo: Boolean(document.getElementById('btn-canvas-undo') && document.getElementById('btn-canvas-redo')),
+        hasSearch: Boolean(document.getElementById('btn-canvas-search') && document.getElementById('canvas-search')),
+        hasViewControls: Boolean(
+          document.getElementById('btn-canvas-snap')
+          && document.getElementById('btn-canvas-toggle-edges')
+          && document.getElementById('btn-canvas-toggle-minimap')
+        ),
+        hasMinimap: Boolean(document.getElementById('canvas-minimap')),
+        addMenuItems: document.querySelectorAll('#canvas-add-menu [data-add-kind]').length,
+        emptyQuickItems: document.querySelectorAll('.canvas-empty-actions [data-empty-kind]').length,
         emptyVisible: Boolean(empty && !empty.hidden),
         sidebarHidden: !document.querySelector('.list-pane') || !document.querySelector('.list-pane').offsetParent,
       };
+      const addBtn = document.getElementById('btn-canvas-add');
+      if (addBtn) addBtn.click();
+      base.addMenuOpen = !document.getElementById('canvas-add-menu').hidden;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      base.addMenuClosed = document.getElementById('canvas-add-menu').hidden;
       const first = addCanvasNode({ x: 80, y: 120 });
       const second = addCanvasNode({ x: 560, y: 120 });
       const edge = addCanvasEdge(first.id, second.id);
@@ -1032,8 +1048,11 @@ async function runSmoke() {
         edgeConnected: Boolean(edge),
         emptyAfterAdd: Boolean(empty && !empty.hidden),
         linkedMissing: linkedText.includes('暂无可用'),
+        minimapNodes: document.querySelectorAll('#canvas-minimap .canvas-minimap-node').length,
+        savedVersion: saved ? saved.version : 0,
         savedNodes: savedNodes.length,
         savedEdges: savedEdges.length,
+        savedKind: savedNodes[0] ? savedNodes[0].kind : '',
         savedTitle: savedNodes[0] ? savedNodes[0].title : '',
         savedPrompt: savedNodes[0] ? savedNodes[0].prompt : '',
         savedEdge: savedEdges[0] ? savedEdges[0].from + '->' + savedEdges[0].to : '',

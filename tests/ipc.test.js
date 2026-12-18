@@ -45,6 +45,7 @@ try {
 }
 const { normalizeState } = require('../src/main/lib/validation');
 const { CanvasStore, emptyCanvas } = require('../src/main/lib/canvas');
+const { resolveMediaFile, mediaFilenameFromUrl } = require('../src/main/lib/mediaProtocol');
 const { IPC_CONTRACTS, validateIpcArgs } = require('../src/main/lib/ipcContract');
 
 const TRUSTED_EVENT = { senderFrame: { url: 'file:///C:/MuseDeck/src/renderer/index.html' } };
@@ -918,6 +919,74 @@ test('canvas:get/canvas:save 通过 CanvasStore 校验并落盘画布数据', as
     const invalid = await invoke('canvas:save', 'not-an-object');
     assert.equal(invalid.ok, false);
     assert.match(invalid.error, /object/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('canvas:import-media 把本地图片/视频复制进媒体目录并返回安全本地地址', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-canvas-import-'));
+  const mediaDir = path.join(dir, 'media');
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(mediaDir, { recursive: true });
+  fs.mkdirSync(srcDir, { recursive: true });
+  const image = path.join(srcDir, '海报 参考.png');
+  const video = path.join(srcDir, 'clip.mp4');
+  const bad = path.join(srcDir, 'notes.txt');
+  const existing = path.join(mediaDir, 'existing.png');
+  fs.writeFileSync(image, Buffer.from([1, 2, 3, 4]));
+  fs.writeFileSync(video, Buffer.from([5, 6, 7]));
+  fs.writeFileSync(bad, 'not media');
+  fs.writeFileSync(existing, Buffer.from([8, 9]));
+  try {
+    const state = normalizeState({});
+    const { invoke } = createHarness(state, { ctx: { paths: { dataDir: dir, mediaDir } } });
+    const imported = await invoke('canvas:import-media', [image, video, existing]);
+    assert.equal(imported.ok, true, JSON.stringify(imported));
+    assert.deepEqual(imported.data.map((item) => [item.kind, item.name, item.size]), [
+      ['image', '海报 参考.png', 4],
+      ['video', 'clip.mp4', 3],
+      ['image', 'existing.png', 2],
+    ]);
+    const [imageItem, videoItem, existingItem] = imported.data;
+    for (const item of imported.data) {
+      assert.match(item.src, /^musedeck-media:\/\/media\/[A-Za-z0-9._-]+$/);
+      const resolved = resolveMediaFile(mediaDir, item.src);
+      assert.ok(resolved && fs.existsSync(resolved.filePath), `导入后文件应存在：${item.src}`);
+    }
+    // 含空格/中文的文件名会被重命名为安全文件名并复制；原本就在媒体目录的安全文件直接复用
+    assert.notEqual(mediaFilenameFromUrl(imageItem.src), '海报 参考.png');
+    assert.deepEqual(fs.readFileSync(resolveMediaFile(mediaDir, imageItem.src).filePath), Buffer.from([1, 2, 3, 4]));
+    assert.deepEqual(fs.readFileSync(resolveMediaFile(mediaDir, videoItem.src).filePath), Buffer.from([5, 6, 7]));
+    assert.equal(mediaFilenameFromUrl(existingItem.src), 'existing.png');
+    assert.equal(fs.existsSync(image), true, '原始文件应保留');
+
+    // 已导入媒体再次导入时复用原文件，不重复复制
+    const copiedPath = resolveMediaFile(mediaDir, imageItem.src).filePath;
+    const again = await invoke('canvas:import-media', [copiedPath]);
+    assert.equal(again.ok, true);
+    assert.equal(again.data[0].src, imageItem.src);
+
+    const unsupported = await invoke('canvas:import-media', [bad]);
+    assert.equal(unsupported.ok, false);
+    assert.match(unsupported.error, /不支持的参考素材格式/);
+
+    const missing = await invoke('canvas:import-media', [path.join(srcDir, 'none.png')]);
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /不存在/);
+
+    const overflow = await invoke('canvas:import-media', Array.from({ length: 9 }, () => existing));
+    assert.equal(overflow.ok, false);
+    assert.match(overflow.error, /最多导入 8 个/);
+
+    const wrongType = await invoke('canvas:import-media', 'not-an-array');
+    assert.equal(wrongType.ok, false);
+    assert.match(wrongType.error, /string\[\]/);
+
+    const noDirHarness = createHarness(state, { ctx: { paths: { dataDir: dir } } });
+    const noDir = await noDirHarness.invoke('canvas:import-media', [existing]);
+    assert.equal(noDir.ok, false);
+    assert.match(noDir.error, /媒体目录未就绪/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

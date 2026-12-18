@@ -142,6 +142,191 @@ test('collectNodeReferences 合并手动素材与连线素材，处理去重、�
   assert.equal(overflow.overflow, true);
 });
 
+test('节点类型与输出偏好：默认图片节点，视频时长只在视频节点生效', () => {
+  assert.deepEqual(lib.NODE_KINDS, ['image', 'video', 'text', 'asset']);
+  assert.equal(lib.normalizeNodeKind('text'), 'text');
+  assert.equal(lib.normalizeNodeKind('asset'), 'asset');
+  assert.equal(lib.normalizeNodeKind('nope'), 'image');
+  assert.equal(lib.MAX_NODE_MEDIA, 24);
+  assert.deepEqual(lib.normalizeOutput('image', null), { aspect: 'auto', duration: 'auto' });
+  assert.deepEqual(lib.normalizeOutput('video', { aspect: '16:9', duration: '5' }), { aspect: '16:9', duration: '5' });
+  assert.deepEqual(lib.normalizeOutput('video', { aspect: 'bad', duration: 8 }), { aspect: 'auto', duration: 'auto' });
+  assert.deepEqual(lib.normalizeOutput('asset', { aspect: '1:1', duration: '10' }), { aspect: '1:1', duration: 'auto' });
+});
+
+test('文本连线合并进提示词：collectNodeReferences 与 composeMusePrompt', () => {
+  const refSrc = 'musedeck-media://media/ref.png';
+  const nodes = [
+    { id: 'script', kind: 'text', title: '分镜脚本', text: '  第一幕：主角推门而入  ' },
+    { id: 'empty-text', kind: 'text', title: '空文本', text: '   ' },
+    { id: 'asset', kind: 'asset', title: '参考图', media: [{ kind: 'image', src: refSrc, name: 'ref.png' }] },
+    { id: 'target', kind: 'image', title: '分镜图', prompt: '画成分镜', output: { aspect: '16:9' } },
+    { id: 'video-target', kind: 'video', title: '动态分镜', prompt: '让主角动起来', output: { aspect: '9:16', duration: '10' } },
+    { id: 'empty-target', kind: 'image' },
+  ];
+  const edges = [
+    { id: 't1', from: 'script', to: 'target' },
+    { id: 't2', from: 'empty-text', to: 'target' },
+    { id: 'a1', from: 'asset', to: 'target' },
+  ];
+  const info = lib.collectNodeReferences(nodes[3], edges, nodes);
+  assert.deepEqual(info.tokens, [refSrc], '文本节点不应变成媒体参考素材');
+  assert.equal(info.linked.length, 1, '只有素材节点进入媒体连线列表');
+  assert.equal(info.linked[0].fromTitle, '参考图');
+  assert.equal(info.linked[0].refs[0].name, 'ref.png');
+  assert.equal(info.textLinked.length, 2);
+  assert.equal(info.textLinked[0].fromTitle, '分镜脚本');
+  assert.equal(info.textLinked[0].text, '第一幕：主角推门而入');
+  assert.equal(info.textLinked[0].missing, false);
+  assert.equal(info.textLinked[1].missing, true);
+  assert.equal(info.missingTextEdges.length, 1);
+  assert.equal(info.missingEdges.length, 0);
+
+  assert.equal(
+    lib.composeMusePrompt(nodes[3], info),
+    '画成分镜\n\n【参考文本 · 分镜脚本】\n第一幕：主角推门而入\n\n【输出要求】画幅比例 16:9',
+  );
+
+  const videoInfo = lib.collectNodeReferences(nodes[4], [{ id: 't3', from: 'script', to: 'video-target' }], nodes);
+  assert.equal(
+    lib.composeMusePrompt(nodes[4], videoInfo),
+    '让主角动起来\n\n【参考文本 · 分镜脚本】\n第一幕：主角推门而入\n\n【输出要求】画幅比例 9:16；视频时长 10 秒',
+  );
+  // 画幅/时长为自动且没有文本时只保留提示词本身
+  assert.equal(lib.composeMusePrompt({ prompt: '  只写提示词  ' }, { textLinked: [] }), '只写提示词');
+  assert.equal(lib.composeMusePrompt(nodes[5], { textLinked: [] }), '');
+  assert.equal(lib.composeMusePrompt(null, null), '');
+  assert.equal(lib.composeMusePrompt({ prompt: 'a\u0000b' }, null), 'ab');
+
+  // 超长提示词始终截断到上限
+  const longPrompt = lib.composeMusePrompt({ prompt: 'x'.repeat(lib.MAX_PROMPT + 100) }, { textLinked: [] });
+  assert.equal(longPrompt.length, lib.MAX_PROMPT);
+  const longWithText = lib.composeMusePrompt(
+    { prompt: 'p'.repeat(lib.MAX_PROMPT - 10), output: { aspect: '1:1' } },
+    { textLinked: [{ fromTitle: '很长', text: 't'.repeat(500) }] },
+  );
+  assert.equal(longWithText.length, lib.MAX_PROMPT);
+});
+
+test('arrangeCanvas 按连线分层从左到右排版并兼容环与孤立节点', () => {
+  const sizeOf = () => ({ w: 200, h: 100 });
+  const nodes = [
+    { id: 'sink', x: 0, y: 0 },
+    { id: 'a', x: 0, y: 0 },
+    { id: 'src', x: 900, y: 300 },
+    { id: 'b', x: 0, y: 0 },
+    { id: 'solo', x: 0, y: 0 },
+  ];
+  const edges = [
+    { from: 'src', to: 'a' },
+    { from: 'src', to: 'b' },
+    { from: 'a', to: 'sink' },
+    { from: 'b', to: 'sink' },
+    { from: 'sink', to: 'ghost' },
+    { from: 'a', to: 'a' },
+    { from: 'src', to: 'a' },
+  ];
+  const positions = lib.arrangeCanvas(nodes, edges, { sizeOf, gapX: 50, gapY: 20 });
+  assert.deepEqual(Object.keys(positions).sort(), ['a', 'b', 'sink', 'solo', 'src']);
+  assert.equal(positions.solo.x, 0);
+  assert.equal(positions.solo.y, 0);
+  assert.equal(positions.src.x, 0);
+  assert.equal(positions.src.y, 120, '同层节点按原 y 排序，src 排在 solo 下方');
+  assert.equal(positions.a.x, 250);
+  assert.equal(positions.a.y, 0);
+  assert.equal(positions.b.x, 250);
+  assert.equal(positions.b.y, 120);
+  assert.equal(positions.sink.x, 500);
+  assert.equal(positions.sink.y, 0);
+  assert.ok(positions.sink.x > positions.a.x && positions.a.x > positions.src.x, '按依赖从左到右分层');
+  assert.deepEqual(lib.arrangeCanvas([], [], { sizeOf }), {});
+  assert.deepEqual(lib.arrangeCanvas(null, null), {});
+
+  // 含环依赖也不能死循环，并为所有节点给出坐标
+  const cyc = lib.arrangeCanvas(
+    [{ id: 'x' }, { id: 'y' }, { id: 'z' }],
+    [{ from: 'x', to: 'y' }, { from: 'y', to: 'x' }],
+    { sizeOf, gapX: 50, gapY: 20 },
+  );
+  assert.deepEqual(cyc, { x: { x: 0, y: 0 }, z: { x: 0, y: 120 }, y: { x: 250, y: 0 } });
+});
+
+test('snapToBoxes 对边缘与中线做吸附并返回参考线', () => {
+  const other = { x: 200, y: 120, w: 100, h: 60 };
+  const nearX = lib.snapToBoxes({ x: 103, y: 50, w: 100, h: 60 }, [other], { threshold: 6 });
+  assert.equal(nearX.dx, -3);
+  assert.equal(nearX.dy, 0);
+  assert.equal(nearX.guideV, 200);
+  assert.equal(nearX.guideH, null);
+
+  const nearY = lib.snapToBoxes({ x: 20, y: 118, w: 100, h: 60 }, [other], { threshold: 6 });
+  assert.equal(nearY.dx, 0);
+  assert.equal(nearY.dy, 2);
+  assert.equal(nearY.guideV, null);
+  assert.equal(nearY.guideH, 120);
+
+  const far = lib.snapToBoxes({ x: 20, y: 500, w: 100, h: 60 }, [other], { threshold: 6 });
+  assert.deepEqual(far, { dx: 0, dy: 0, guideV: null, guideH: null });
+  assert.deepEqual(lib.snapToBoxes(null, [other]), { dx: 0, dy: 0, guideV: null, guideH: null });
+  assert.deepEqual(lib.snapToBoxes({ x: 0, y: 0, w: 10, h: 10 }, null, { threshold: 2 }), { dx: 0, dy: 0, guideV: null, guideH: null });
+});
+
+test('searchNodes 按标题、提示词、文本匹配且忽略大小写', () => {
+  const nodes = [
+    { id: 'a', title: '海报设计', prompt: 'Ocean blue', text: '' },
+    { id: 'b', title: '分镜', prompt: '', text: '主角走进雨夜' },
+    { id: 'c', title: '无关节点', prompt: 'nothing', text: 'empty' },
+  ];
+  assert.equal(lib.searchNodes(nodes, '').length, 3);
+  assert.equal(lib.searchNodes(nodes, '  ').length, 3);
+  assert.deepEqual(lib.searchNodes(nodes, '海报').map((n) => n.id), ['a']);
+  assert.deepEqual(lib.searchNodes(nodes, 'OCEAN').map((n) => n.id), ['a']);
+  assert.deepEqual(lib.searchNodes(nodes, '雨夜').map((n) => n.id), ['b']);
+  assert.deepEqual(lib.searchNodes(nodes, '不存在'), []);
+  assert.deepEqual(lib.searchNodes(null, 'x'), []);
+});
+
+test('CanvasHistory 提供有上限的撤销/重做并隔离快照对象', () => {
+  const history = new lib.CanvasHistory(3);
+  assert.equal(history.canUndo(), false);
+  assert.equal(history.canRedo(), false);
+  assert.equal(history.push(undefined), false);
+
+  history.push({ n: 1 });
+  history.push({ n: 2 });
+  history.push({ n: 3 });
+  history.push({ n: 4 });
+  assert.equal(history.canUndo(), true);
+  assert.equal(history.past.length, 3, '超出上限时丢弃最早的快照');
+
+  assert.deepEqual(history.undo({ n: 5 }), { n: 4 });
+  assert.deepEqual(history.undo({ n: 4 }), { n: 3 });
+  assert.deepEqual(history.undo({ n: 3 }), { n: 2 });
+  assert.equal(history.undo({ n: 2 }), null);
+  assert.equal(history.canRedo(), true);
+
+  assert.deepEqual(history.redo({ n: 2 }), { n: 3 });
+  assert.deepEqual(history.redo({ n: 3 }), { n: 4 });
+  assert.equal(history.canRedo(), true);
+  history.push({ n: 9 });
+  assert.equal(history.canRedo(), false, '新操作会清空重做栈');
+  assert.deepEqual(history.undo({ n: 10 }), { n: 9 });
+  assert.deepEqual(history.undo({ n: 9 }), { n: 3 });
+
+  // 快照序列化后互不影响
+  const snapshot = { nodes: [{ id: 'a' }], edges: [] };
+  const h2 = new lib.CanvasHistory(5);
+  h2.push(snapshot);
+  snapshot.nodes[0].id = 'mutated';
+  const restored = h2.undo({ nodes: [{ id: 'current' }], edges: [] });
+  assert.equal(restored.nodes[0].id, 'a');
+  restored.nodes[0].id = 'changed-again';
+  assert.deepEqual(h2.redo({ nodes: [{ id: 'current' }], edges: [] }), { nodes: [{ id: 'current' }], edges: [] });
+  h2.clear();
+  assert.equal(h2.canUndo(), false);
+  assert.equal(h2.canRedo(), false);
+});
+
 test('pickDefaultAccountId 优先已打开的非休眠账号', () => {
   const accounts = [
     { id: 'a', name: '甲' },

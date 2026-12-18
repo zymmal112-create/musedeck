@@ -92,11 +92,22 @@ const state = {
     edges: [],
     viewport: { x: 0, y: 0, scale: 1 },
     running: {},
-    queues: {},
     selectedEdgeId: '',
+    selectedNodeIds: [],
     drag: null,
     pan: null,
     connect: null,
+    history: null,
+    clipboard: null,
+    contextMenu: null,
+    addMenuOpen: false,
+    searchOpen: false,
+    spaceDown: false,
+    snapToGrid: false,
+    showEdges: true,
+    showMinimap: true,
+    minimapView: null,
+    editing: null,
     saveTimer: null,
     saveSeq: 0,
     saveErrorShown: false,
@@ -248,6 +259,20 @@ const els = {
   canvasTempPath: $('#canvas-temp-path'),
   canvasEmpty: $('#canvas-empty'),
   canvasZoomLabel: $('#canvas-zoom-label'),
+  canvasAddMenu: $('#canvas-add-menu'),
+  canvasSelectionBar: $('#canvas-selection-bar'),
+  canvasSelectionCount: $('#canvas-selection-count'),
+  canvasMinimap: $('#canvas-minimap'),
+  canvasSearch: $('#canvas-search'),
+  canvasSearchInput: $('#canvas-search-input'),
+  canvasSearchResults: $('#canvas-search-results'),
+  canvasContextMenu: $('#canvas-context-menu'),
+  canvasGuides: $('#canvas-guides'),
+  canvasUndo: $('#btn-canvas-undo'),
+  canvasRedo: $('#btn-canvas-redo'),
+  canvasSnapBtn: $('#btn-canvas-snap'),
+  canvasEdgesBtn: $('#btn-canvas-toggle-edges'),
+  canvasMinimapBtn: $('#btn-canvas-toggle-minimap'),
   museAccount: $('#muse-account'),
   museOpenAccount: $('#btn-muse-open-account'),
   musePrompt: $('#muse-prompt'),
@@ -3907,11 +3932,52 @@ async function stopMuseGenerate() {
 
 let canvasSaveChain = Promise.resolve();
 
+const CANVAS_NODE_KINDS = {
+  image: { label: '图片生成', short: '图片', icon: 'canvas', runLabel: '生成图片', placeholder: '描述想让 Muse 生成的图片内容，例如：把参考图改成电影感海报，保留主体并换成极简背景。' },
+  video: { label: '视频生成', short: '视频', icon: 'play', runLabel: '生成视频', placeholder: '描述想让 Muse 生成的视频内容，例如：让参考图中的主体缓慢转头，镜头轻微推进。' },
+  text: { label: '文本节点', short: '文本', icon: 'edit', placeholder: '输入角色设定、分镜脚本或提示词补充…' },
+  asset: { label: '参考素材', short: '素材', icon: 'upload', placeholder: '' },
+};
+const CANVAS_ASPECT_OPTIONS = [
+  { value: 'auto', label: '自动画幅' },
+  { value: '1:1', label: '1:1 方形' },
+  { value: '16:9', label: '16:9 横屏' },
+  { value: '9:16', label: '9:16 竖屏' },
+  { value: '4:3', label: '4:3 横版' },
+  { value: '3:4', label: '3:4 竖版' },
+];
+const CANVAS_DURATION_OPTIONS = [
+  { value: 'auto', label: '自动时长' },
+  { value: '5', label: '5 秒' },
+  { value: '10', label: '10 秒' },
+];
+const CANVAS_GRID_SIZE = 24;
+
 function canvasId(prefix) {
   const stamp = Date.now().toString(36);
   let random = '';
   while (random.length < 8) random += Math.random().toString(36).slice(2);
   return `${prefix}-${stamp}-${random.slice(0, 8)}`;
+}
+
+function canvasNodeKind(node) {
+  return canvasLib.normalizeNodeKind(node && node.kind);
+}
+
+function canvasKindMeta(kind) {
+  return CANVAS_NODE_KINDS[canvasLib.normalizeNodeKind(kind)] || CANVAS_NODE_KINDS.image;
+}
+
+function canvasIsGenerationNode(node) {
+  const kind = canvasNodeKind(node);
+  return kind === 'image' || kind === 'video';
+}
+
+function canvasIsTypingTarget(target) {
+  return Boolean(target && (
+    target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+    || target.tagName === 'SELECT' || target.isContentEditable
+  ));
 }
 
 function canvasNodeById(id) {
@@ -3921,28 +3987,6 @@ function canvasNodeById(id) {
 function canvasNodeEl(id) {
   if (!els.canvasNodes) return null;
   return els.canvasNodes.querySelector(`.canvas-node[data-id="${id}"]`);
-}
-
-function canvasEdgeGeometry(edge) {
-  if (!edge) return null;
-  const from = canvasNodeById(edge.from);
-  const to = canvasNodeById(edge.to);
-  if (!from || !to) return null;
-  const a = canvasNodeBox(from);
-  const b = canvasNodeBox(to);
-  return {
-    x1: a.x + a.w,
-    y1: a.y + a.h / 2,
-    x2: b.x,
-    y2: b.y + b.h / 2,
-  };
-}
-
-function canvasNodeBox(node) {
-  const nodeEl = canvasNodeEl(node.id);
-  const w = nodeEl && nodeEl.offsetWidth ? nodeEl.offsetWidth : 312;
-  const h = nodeEl && nodeEl.offsetHeight ? nodeEl.offsetHeight : 240;
-  return { x: Number(node.x) || 0, y: Number(node.y) || 0, w, h };
 }
 
 function canvasViewportSize() {
@@ -3962,6 +4006,48 @@ function canvasScreenToWorld(clientX, clientY) {
 function canvasWorldToScreen(x, y) {
   const vp = state.canvas.viewport;
   return { x: x * (vp.scale || 1) + vp.x, y: y * (vp.scale || 1) + vp.y };
+}
+
+function canvasNodeBox(node) {
+  const nodeEl = canvasNodeEl(node.id);
+  const w = nodeEl && nodeEl.offsetWidth ? nodeEl.offsetWidth : 320;
+  const h = nodeEl && nodeEl.offsetHeight ? nodeEl.offsetHeight : 400;
+  return { x: Number(node.x) || 0, y: Number(node.y) || 0, w, h };
+}
+
+function canvasOutputAnchor(from, fromMedia) {
+  const nodeEl = canvasNodeEl(from.id);
+  if (nodeEl && fromMedia) {
+    const ports = nodeEl.querySelectorAll('.canvas-media-port');
+    for (const port of ports) {
+      if (port.dataset.media !== fromMedia) continue;
+      const portRect = port.getBoundingClientRect();
+      if (portRect.width <= 0 || portRect.height <= 0) continue;
+      const nodeRect = nodeEl.getBoundingClientRect();
+      const scale = state.canvas.viewport.scale || 1;
+      return {
+        x: (Number(from.x) || 0) + (portRect.left + portRect.width / 2 - nodeRect.left) / scale,
+        y: (Number(from.y) || 0) + (portRect.top + portRect.height / 2 - nodeRect.top) / scale,
+      };
+    }
+  }
+  const box = canvasNodeBox(from);
+  return { x: box.x + box.w, y: box.y + box.h / 2 };
+}
+
+function canvasEdgeGeometry(edge) {
+  if (!edge) return null;
+  const from = canvasNodeById(edge.from);
+  const to = canvasNodeById(edge.to);
+  if (!from || !to) return null;
+  const anchor = canvasOutputAnchor(from, edge.fromMedia || '');
+  const target = canvasNodeBox(to);
+  return {
+    x1: anchor.x,
+    y1: anchor.y,
+    x2: target.x,
+    y2: target.y + target.h / 2,
+  };
 }
 
 function canvasProgressDetail(payload) {
@@ -3996,37 +4082,122 @@ function canvasAccountsSignature(accounts, runtime) {
   }).join('|');
 }
 
+/* ---- 撤销 / 重做 ---- */
+
+function canvasHistory() {
+  if (!state.canvas.history) state.canvas.history = new canvasLib.CanvasHistory(80);
+  return state.canvas.history;
+}
+
+function canvasStructuralSnapshot() {
+  return { nodes: state.canvas.nodes, edges: state.canvas.edges };
+}
+
+function recordCanvasHistory() {
+  if (!state.canvas.loaded) return;
+  canvasHistory().push(canvasStructuralSnapshot());
+  updateCanvasHistoryButtons();
+}
+
+function updateCanvasHistoryButtons() {
+  const history = canvasHistory();
+  const busy = canvasHasRunning();
+  if (els.canvasUndo) {
+    els.canvasUndo.disabled = busy || !history.canUndo();
+    els.canvasUndo.title = history.canUndo() ? '撤销 (Ctrl+Z)' : '没有可撤销的操作';
+  }
+  if (els.canvasRedo) {
+    els.canvasRedo.disabled = busy || !history.canRedo();
+    els.canvasRedo.title = history.canRedo() ? '重做 (Ctrl+Y)' : '没有可重做的操作';
+  }
+}
+
+function restoreCanvasSnapshot(snapshot) {
+  if (!snapshot) return;
+  cancelCanvasConnect();
+  closeCanvasContextMenu();
+  state.canvas.nodes = (Array.isArray(snapshot.nodes) ? snapshot.nodes : [])
+    .filter((node) => node && node.id)
+    .map((node) => {
+      const kind = canvasNodeKind(node);
+      return {
+        ...node,
+        kind,
+        output: canvasLib.normalizeOutput(kind, node.output),
+        collapsed: Boolean(node.collapsed),
+        references: Array.isArray(node.references) ? node.references : [],
+        media: Array.isArray(node.media) ? node.media : [],
+        status: node.status === 'done' || node.status === 'error' ? node.status : 'idle',
+        text: typeof node.text === 'string' ? node.text : '',
+        error: typeof node.error === 'string' ? node.error : '',
+      };
+    });
+  state.canvas.edges = Array.isArray(snapshot.edges) ? snapshot.edges.map((edge) => ({ ...edge })) : [];
+  state.canvas.selectedNodeIds = [];
+  state.canvas.selectedEdgeId = '';
+  renderCanvas();
+  scheduleCanvasSave(120);
+}
+
+function undoCanvas() {
+  if (!state.canvas.loaded) return;
+  if (canvasHasRunning()) {
+    toast('info', '有节点正在生成，暂不能撤销');
+    return;
+  }
+  const previous = canvasHistory().undo(canvasStructuralSnapshot());
+  if (!previous) return;
+  restoreCanvasSnapshot(previous);
+}
+
+function redoCanvas() {
+  if (!state.canvas.loaded) return;
+  if (canvasHasRunning()) {
+    toast('info', '有节点正在生成，暂不能重做');
+    return;
+  }
+  const next = canvasHistory().redo(canvasStructuralSnapshot());
+  if (!next) return;
+  restoreCanvasSnapshot(next);
+}
+
 /* ---- 画布持久化 ---- */
 
 function canvasSnapshot() {
   const c = state.canvas;
   return {
-    version: 1,
+    version: 2,
     viewport: {
       x: Math.round(Number(c.viewport.x) || 0),
       y: Math.round(Number(c.viewport.y) || 0),
       scale: Math.round(canvasLib.clampScale(c.viewport.scale) * 1000) / 1000,
     },
-    nodes: c.nodes.map((node) => ({
-      id: node.id,
-      title: node.title || '',
-      x: Math.round(Number(node.x) || 0),
-      y: Math.round(Number(node.y) || 0),
-      prompt: node.prompt || '',
-      accountId: node.accountId || '',
-      references: (Array.isArray(node.references) ? node.references : []).map((ref) => ({
-        path: ref.path,
-        name: ref.name || '',
-        size: Number(ref.size) || 0,
-        kind: ref.kind === 'video' ? 'video' : 'image',
-      })),
-      status: node.status === 'done' || node.status === 'error' ? node.status : 'idle',
-      error: node.error || '',
-      text: node.text || '',
-      media: Array.isArray(node.media) ? node.media.map((item) => (item && typeof item === 'object' ? { ...item } : item)).filter(Boolean) : [],
-      createdAt: Number(node.createdAt) || 0,
-      updatedAt: Number(node.updatedAt) || 0,
-    })),
+    nodes: c.nodes.map((node) => {
+      const kind = canvasNodeKind(node);
+      return {
+        id: node.id,
+        kind,
+        title: node.title || '',
+        x: Math.round(Number(node.x) || 0),
+        y: Math.round(Number(node.y) || 0),
+        prompt: node.prompt || '',
+        accountId: node.accountId || '',
+        output: canvasLib.normalizeOutput(kind, node.output),
+        collapsed: Boolean(node.collapsed),
+        references: (Array.isArray(node.references) ? node.references : []).map((ref) => ({
+          path: ref.path,
+          name: ref.name || '',
+          size: Number(ref.size) || 0,
+          kind: ref.kind === 'video' ? 'video' : 'image',
+        })),
+        status: node.status === 'done' || node.status === 'error' ? node.status : 'idle',
+        error: node.error || '',
+        text: node.text || '',
+        media: Array.isArray(node.media) ? node.media.map((item) => (item && typeof item === 'object' ? { ...item } : item)).filter(Boolean) : [],
+        createdAt: Number(node.createdAt) || 0,
+        updatedAt: Number(node.updatedAt) || 0,
+      };
+    }),
     edges: c.edges.map((edge) => ({
       id: edge.id,
       from: edge.from,
@@ -4081,20 +4252,29 @@ async function ensureCanvasLoaded() {
     const edges = Array.isArray(data && data.edges)
       ? data.edges.filter((edge) => edge && typeof edge === 'object' && edge.id && nodeIds.has(edge.from) && nodeIds.has(edge.to))
       : [];
-    state.canvas.nodes = nodes.map((node) => ({
-      ...node,
-      references: Array.isArray(node.references) ? node.references : [],
-      media: Array.isArray(node.media) ? node.media : [],
-      status: node.status === 'done' || node.status === 'error' ? node.status : 'idle',
-      text: typeof node.text === 'string' ? node.text : '',
-      error: typeof node.error === 'string' ? node.error : '',
-    }));
+    state.canvas.nodes = nodes.map((node) => {
+      const kind = canvasLib.normalizeNodeKind(node.kind);
+      return {
+        ...node,
+        kind,
+        output: canvasLib.normalizeOutput(kind, node.output),
+        collapsed: node.collapsed === true,
+        references: Array.isArray(node.references) ? node.references : [],
+        media: Array.isArray(node.media) ? node.media : [],
+        status: node.status === 'done' || node.status === 'error' ? node.status : 'idle',
+        text: typeof node.text === 'string' ? node.text : '',
+        error: typeof node.error === 'string' ? node.error : '',
+      };
+    });
     state.canvas.edges = edges;
     state.canvas.viewport = {
       x: Number.isFinite(Number(vp.x)) ? Number(vp.x) : 0,
       y: Number.isFinite(Number(vp.y)) ? Number(vp.y) : 0,
       scale: canvasLib.clampScale(vp.scale === undefined ? 1 : vp.scale),
     };
+    state.canvas.history = new canvasLib.CanvasHistory(80);
+    state.canvas.selectedNodeIds = [];
+    state.canvas.selectedEdgeId = '';
     state.canvas.loaded = true;
   } catch (err) {
     toast('error', `读取画布失败：${(err && err.message) || '未知错误'}`);
@@ -4121,47 +4301,87 @@ function applyCanvasViewport() {
   if (els.canvasEdges) els.canvasEdges.style.transform = transform;
   if (els.canvasZoomLabel) els.canvasZoomLabel.textContent = `${Math.round(vp.scale * 100)}%`;
   renderCanvasOverlay();
+  renderCanvasGuides();
+  renderCanvasMinimap();
+}
+
+function syncCanvasViewControls() {
+  if (els.canvasSnapBtn) {
+    els.canvasSnapBtn.classList.toggle('is-on', Boolean(state.canvas.snapToGrid));
+    els.canvasSnapBtn.setAttribute('aria-pressed', state.canvas.snapToGrid ? 'true' : 'false');
+  }
+  if (els.canvasEdgesBtn) {
+    els.canvasEdgesBtn.classList.toggle('is-on', state.canvas.showEdges);
+    els.canvasEdgesBtn.setAttribute('aria-pressed', state.canvas.showEdges ? 'true' : 'false');
+  }
+  if (els.canvasMinimapBtn) {
+    els.canvasMinimapBtn.classList.toggle('is-on', state.canvas.showMinimap);
+    els.canvasMinimapBtn.setAttribute('aria-pressed', state.canvas.showMinimap ? 'true' : 'false');
+  }
+  if (els.canvasEdges) els.canvasEdges.style.display = state.canvas.showEdges ? '' : 'none';
+  if (els.canvasMinimap) els.canvasMinimap.hidden = !state.canvas.showMinimap;
 }
 
 function renderCanvas() {
   if (!els.canvasNodes || !state.canvas.loaded) return;
   els.canvasEmpty.hidden = state.canvas.nodes.length > 0;
+  // Drop stale selections that point at removed nodes/edges.
+  const nodeIds = new Set(state.canvas.nodes.map((node) => node.id));
+  state.canvas.selectedNodeIds = state.canvas.selectedNodeIds.filter((id) => nodeIds.has(id));
+  if (!state.canvas.edges.some((edge) => edge.id === state.canvas.selectedEdgeId)) state.canvas.selectedEdgeId = '';
   els.canvasNodes.replaceChildren(...state.canvas.nodes.map((node) => buildCanvasNode(node)));
+  syncCanvasViewControls();
   applyCanvasViewport();
   refreshCanvasAccounts();
   updateCanvasEdges();
+  updateCanvasSelectionBar();
+  updateCanvasHistoryButtons();
+  if (state.canvas.searchOpen) renderCanvasSearchResults();
 }
 
 function updateCanvasEdges() {
   renderCanvasEdges();
   renderCanvasOverlay();
+  if (!state.canvas.drag) renderCanvasMinimap();
 }
 
 function renderCanvasEdges() {
   const svg = els.canvasEdges;
   if (!svg) return;
   const defs = document.createElementNS(NS, 'defs');
-  const marker = document.createElementNS(NS, 'marker');
-  marker.setAttribute('id', 'canvas-arrow');
-  marker.setAttribute('viewBox', '0 0 10 10');
-  marker.setAttribute('refX', '9');
-  marker.setAttribute('refY', '5');
-  marker.setAttribute('markerWidth', '7');
-  marker.setAttribute('markerHeight', '7');
-  marker.setAttribute('orient', 'auto-start-reverse');
-  const arrow = document.createElementNS(NS, 'path');
-  arrow.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
-  arrow.setAttribute('class', 'canvas-arrow');
-  marker.append(arrow);
-  defs.append(marker);
-
+  const makeMarker = (id, cls) => {
+    const marker = document.createElementNS(NS, 'marker');
+    marker.setAttribute('id', id);
+    marker.setAttribute('viewBox', '0 0 10 10');
+    marker.setAttribute('refX', '9');
+    marker.setAttribute('refY', '5');
+    marker.setAttribute('markerWidth', '7');
+    marker.setAttribute('markerHeight', '7');
+    marker.setAttribute('orient', 'auto-start-reverse');
+    const arrow = document.createElementNS(NS, 'path');
+    arrow.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
+    arrow.setAttribute('class', cls);
+    marker.append(arrow);
+    return marker;
+  };
+  defs.append(makeMarker('canvas-arrow', 'canvas-arrow'), makeMarker('canvas-arrow-text', 'canvas-arrow canvas-arrow-text'));
+  if (!state.canvas.showEdges) {
+    svg.replaceChildren(defs);
+    return;
+  }
   const groups = [];
   for (const edge of state.canvas.edges) {
     const geo = canvasEdgeGeometry(edge);
     if (!geo) continue;
+    const from = canvasNodeById(edge.from);
+    const textEdge = from && canvasNodeKind(from) === 'text';
+    const classes = ['canvas-edge'];
+    if (textEdge) classes.push('text');
+    if (edge.id === state.canvas.selectedEdgeId) classes.push('selected');
     const g = document.createElementNS(NS, 'g');
-    g.setAttribute('class', `canvas-edge${edge.id === state.canvas.selectedEdgeId ? ' selected' : ''}`);
+    g.setAttribute('class', classes.join(' '));
     g.setAttribute('data-id', edge.id);
+    g.setAttribute('data-kind', textEdge ? 'text' : 'media');
     const d = canvasLib.edgePath(geo.x1, geo.y1, geo.x2, geo.y2);
     const hit = document.createElementNS(NS, 'path');
     hit.setAttribute('d', d);
@@ -4174,7 +4394,7 @@ function renderCanvasEdges() {
     const line = document.createElementNS(NS, 'path');
     line.setAttribute('d', d);
     line.setAttribute('class', 'canvas-edge-line');
-    line.setAttribute('marker-end', 'url(#canvas-arrow)');
+    line.setAttribute('marker-end', textEdge ? 'url(#canvas-arrow-text)' : 'url(#canvas-arrow)');
     g.append(hit, line);
     groups.push(g);
   }
@@ -4184,7 +4404,9 @@ function renderCanvasEdges() {
 function renderCanvasOverlay() {
   const tools = els.canvasEdgeTools;
   if (tools) {
-    const edge = state.canvas.edges.find((entry) => entry.id === state.canvas.selectedEdgeId);
+    const edge = state.canvas.showEdges
+      ? state.canvas.edges.find((entry) => entry.id === state.canvas.selectedEdgeId)
+      : null;
     const geo = edge ? canvasEdgeGeometry(edge) : null;
     if (!edge || !geo) {
       tools.replaceChildren();
@@ -4192,11 +4414,13 @@ function renderCanvasOverlay() {
     } else {
       const mid = canvasLib.edgeMidpoint(geo.x1, geo.y1, geo.x2, geo.y2);
       const screen = canvasWorldToScreen(mid.x, mid.y);
+      const from = canvasNodeById(edge.from);
+      const deleteTitle = from && canvasNodeKind(from) === 'text' ? '删除文本连线' : '删除连线';
       const btn = el('button', {
         class: 'canvas-edge-delete',
         type: 'button',
-        title: '删除连线',
-        'aria-label': '删除连线',
+        title: deleteTitle,
+        'aria-label': deleteTitle,
       }, icon('x'));
       btn.addEventListener('pointerdown', (event) => event.stopPropagation());
       btn.addEventListener('click', (event) => {
@@ -4216,7 +4440,7 @@ function renderCanvasTempPath() {
   const path = els.canvasTempPath;
   if (!path) return;
   const connect = state.canvas.connect;
-  if (!connect) {
+  if (!connect || !state.canvas.showEdges) {
     path.setAttribute('d', '');
     return;
   }
@@ -4225,26 +4449,258 @@ function renderCanvasTempPath() {
   path.setAttribute('d', canvasLib.edgePath(start.x, start.y, end.x, end.y));
 }
 
+function renderCanvasGuides() {
+  const host = els.canvasGuides;
+  if (!host) return;
+  const drag = state.canvas.drag;
+  const guides = drag && drag.guides ? drag.guides : null;
+  if (!guides) {
+    host.replaceChildren();
+    host.hidden = true;
+    return;
+  }
+  const size = canvasViewportSize();
+  const lines = [];
+  if (guides.v !== null && guides.v !== undefined && Number.isFinite(Number(guides.v))) {
+    const screenX = canvasWorldToScreen(Number(guides.v), 0).x;
+    lines.push(el('div', { class: 'canvas-guide canvas-guide-v', style: `left:${screenX.toFixed(1)}px; top:0; height:${size.h}px;` }));
+  }
+  if (guides.h !== null && guides.h !== undefined && Number.isFinite(Number(guides.h))) {
+    const screenY = canvasWorldToScreen(0, Number(guides.h)).y;
+    lines.push(el('div', { class: 'canvas-guide canvas-guide-h', style: `top:${screenY.toFixed(1)}px; left:0; width:${size.w}px;` }));
+  }
+  host.replaceChildren(...lines);
+  host.hidden = lines.length === 0;
+}
+
+function renderCanvasMinimap() {
+  const box = els.canvasMinimap;
+  if (!box) return;
+  box.hidden = !state.canvas.showMinimap || !state.canvas.nodes.length;
+  if (box.hidden) {
+    state.canvas.minimapView = null;
+    return;
+  }
+  const width = box.clientWidth || 188;
+  const height = box.clientHeight || 124;
+  const vp = state.canvas.viewport;
+  const size = canvasViewportSize();
+  const boxes = state.canvas.nodes.map((node) => canvasNodeBox(node));
+  const viewWorld = {
+    x: -vp.x / (vp.scale || 1),
+    y: -vp.y / (vp.scale || 1),
+    w: size.w / (vp.scale || 1),
+    h: size.h / (vp.scale || 1),
+  };
+  let minX = viewWorld.x;
+  let minY = viewWorld.y;
+  let maxX = viewWorld.x + viewWorld.w;
+  let maxY = viewWorld.y + viewWorld.h;
+  for (const b of boxes) {
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }
+  const pad = Math.max(80, Math.round(Math.max(maxX - minX, maxY - minY) * 0.08));
+  minX -= pad;
+  minY -= pad;
+  maxX += pad;
+  maxY += pad;
+  const spanW = Math.max(1, maxX - minX);
+  const spanH = Math.max(1, maxY - minY);
+  const scale = Math.min(width / spanW, height / spanH);
+  const offX = (width - spanW * scale) / 2 - minX * scale;
+  const offY = (height - spanH * scale) / 2 - minY * scale;
+  state.canvas.minimapView = { scale, offX, offY };
+  const children = [];
+  state.canvas.nodes.forEach((node, index) => {
+    const b = boxes[index];
+    const kind = canvasNodeKind(node);
+    children.push(el('div', {
+      class: `canvas-minimap-node kind-${kind}`,
+      style: `left:${(b.x * scale + offX).toFixed(1)}px; top:${(b.y * scale + offY).toFixed(1)}px; width:${Math.max(2, b.w * scale).toFixed(1)}px; height:${Math.max(2, b.h * scale).toFixed(1)}px;`,
+    }));
+  });
+  children.push(el('div', {
+    class: 'canvas-minimap-view',
+    style: `left:${(viewWorld.x * scale + offX).toFixed(1)}px; top:${(viewWorld.y * scale + offY).toFixed(1)}px; width:${Math.max(4, viewWorld.w * scale).toFixed(1)}px; height:${Math.max(4, viewWorld.h * scale).toFixed(1)}px;`,
+  }));
+  box.replaceChildren(...children);
+}
+
+function jumpCanvasMinimap(event) {
+  const box = els.canvasMinimap;
+  const view = state.canvas.minimapView;
+  if (!box || !view) return;
+  const rect = box.getBoundingClientRect();
+  const worldX = (event.clientX - rect.left - view.offX) / view.scale;
+  const worldY = (event.clientY - rect.top - view.offY) / view.scale;
+  const size = canvasViewportSize();
+  const scale = state.canvas.viewport.scale || 1;
+  state.canvas.viewport = {
+    x: Math.round(size.w / 2 - worldX * scale),
+    y: Math.round(size.h / 2 - worldY * scale),
+    scale,
+  };
+  applyCanvasViewport();
+  scheduleCanvasSave(250);
+}
+
+/* ---- 选择 ---- */
+
+function isCanvasNodeSelected(id) {
+  return state.canvas.selectedNodeIds.includes(id);
+}
+
+function updateCanvasSelectionClasses() {
+  if (!els.canvasNodes) return;
+  for (const nodeEl of els.canvasNodes.querySelectorAll('.canvas-node')) {
+    nodeEl.classList.toggle('selected', isCanvasNodeSelected(nodeEl.dataset.id));
+  }
+}
+
+function updateCanvasSelectionBar() {
+  const bar = els.canvasSelectionBar;
+  if (!bar) return;
+  const count = state.canvas.selectedNodeIds.length;
+  bar.hidden = count === 0 || state.canvas.searchOpen;
+  if (els.canvasSelectionCount) els.canvasSelectionCount.textContent = `已选 ${count} 个节点`;
+  const deleteBtn = $('#btn-canvas-sel-delete');
+  if (deleteBtn) {
+    const runningSelected = state.canvas.selectedNodeIds.some((id) => isCanvasNodeRunning(id));
+    deleteBtn.disabled = runningSelected;
+  }
+}
+
+function selectCanvasNodes(ids) {
+  const valid = new Set(state.canvas.nodes.map((node) => node.id));
+  const next = [];
+  for (const id of Array.isArray(ids) ? ids : []) {
+    if (valid.has(id) && !next.includes(id)) next.push(id);
+  }
+  state.canvas.selectedNodeIds = next;
+  state.canvas.selectedEdgeId = '';
+  updateCanvasSelectionClasses();
+  updateCanvasSelectionBar();
+  renderCanvasEdges();
+  renderCanvasOverlay();
+}
+
+function selectCanvasNode(id, options = {}) {
+  if (!canvasNodeById(id)) return;
+  if (options.additive) {
+    const current = new Set(state.canvas.selectedNodeIds);
+    if (current.has(id)) current.delete(id);
+    else current.add(id);
+    selectCanvasNodes(Array.from(current));
+    return;
+  }
+  selectCanvasNodes([id]);
+}
+
+function toggleCanvasNodeSelection(id) {
+  selectCanvasNode(id, { additive: true });
+}
+
+function selectAllCanvasNodes() {
+  selectCanvasNodes(state.canvas.nodes.map((node) => node.id));
+}
+
+function selectCanvasEdge(edgeId) {
+  if (state.canvas.selectedEdgeId === edgeId && state.canvas.selectedNodeIds.length === 0) return;
+  state.canvas.selectedNodeIds = [];
+  state.canvas.selectedEdgeId = edgeId;
+  updateCanvasSelectionClasses();
+  updateCanvasSelectionBar();
+  renderCanvasEdges();
+  renderCanvasOverlay();
+}
+
+function clearCanvasSelection() {
+  if (!state.canvas.selectedEdgeId && !state.canvas.selectedNodeIds.length) return;
+  state.canvas.selectedNodeIds = [];
+  state.canvas.selectedEdgeId = '';
+  updateCanvasSelectionClasses();
+  updateCanvasSelectionBar();
+  renderCanvasEdges();
+  renderCanvasOverlay();
+}
+
+/* ---- 节点渲染 ---- */
+
+function bindCanvasHistoryField(field) {
+  field.addEventListener('focus', () => {
+    try {
+      field._canvasBeforeEdit = JSON.stringify({ nodes: state.canvas.nodes, edges: state.canvas.edges });
+    } catch {
+      field._canvasBeforeEdit = '';
+    }
+  });
+  field.addEventListener('blur', () => {
+    const before = field._canvasBeforeEdit;
+    field._canvasBeforeEdit = '';
+    if (!before) return;
+    try {
+      const current = JSON.stringify({ nodes: state.canvas.nodes, edges: state.canvas.edges });
+      if (before === current) return;
+      if (state.canvas.history.push(JSON.parse(before))) updateCanvasHistoryButtons();
+    } catch {
+      // best effort
+    }
+  });
+}
+
 function buildCanvasNode(node) {
   const id = node.id;
+  const kind = canvasNodeKind(node);
+  const meta = canvasKindMeta(kind);
+  const output = canvasLib.normalizeOutput(kind, node.output);
+  if (!node.output) node.output = output;
   const nodeEl = el('article', {
-    class: 'canvas-node',
+    class: `canvas-node${node.collapsed ? ' collapsed' : ''}${isCanvasNodeSelected(id) ? ' selected' : ''}`,
     'data-id': id,
+    'data-kind': kind,
     'data-status': node.status || 'idle',
     style: `left:${Math.round(Number(node.x) || 0)}px; top:${Math.round(Number(node.y) || 0)}px; z-index:${++state.canvas.zCounter}`,
   });
 
+  const collapseBtn = el('button', {
+    class: 'canvas-node-collapse',
+    type: 'button',
+    title: node.collapsed ? '展开节点' : '折叠节点',
+    'aria-label': node.collapsed ? '展开节点' : '折叠节点',
+    'aria-expanded': node.collapsed ? 'false' : 'true',
+  }, icon('chevron'));
+  collapseBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleCanvasNodeCollapse(id);
+  });
+  const grip = el('span', { class: 'canvas-node-grip', title: '拖动节点' }, icon('grip'));
+  const kindBadge = el('span', { class: 'canvas-node-kind', title: meta.label }, icon(meta.icon), meta.short);
   const titleInput = el('input', {
     class: 'canvas-node-title',
     type: 'text',
     maxlength: '60',
-    placeholder: '未命名节点',
+    placeholder: meta.label,
     'aria-label': '节点标题',
   });
   titleInput.value = node.title || '';
   titleInput.addEventListener('input', () => {
     node.title = titleInput.value.slice(0, 60);
     scheduleCanvasSave(400);
+  });
+  bindCanvasHistoryField(titleInput);
+  const moreBtn = el('button', {
+    class: 'canvas-node-more',
+    type: 'button',
+    title: '节点操作',
+    'aria-label': '节点操作',
+  }, icon('dots'));
+  moreBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const rect = moreBtn.getBoundingClientRect();
+    openCanvasNodeMenu(id, rect.left, rect.bottom + 4);
   });
   const deleteBtn = el('button', {
     class: 'canvas-node-del',
@@ -4256,103 +4712,202 @@ function buildCanvasNode(node) {
     event.stopPropagation();
     removeCanvasNode(id);
   });
-  const grip = el('span', { class: 'canvas-node-grip', title: '拖动节点' }, icon('grip'));
-  const head = el('header', { class: 'canvas-node-head' }, grip, titleInput, deleteBtn);
+  const head = el('header', { class: 'canvas-node-head' }, collapseBtn, grip, kindBadge, titleInput, moreBtn, deleteBtn);
   head.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
+    if (state.canvas.spaceDown) return;
     if (event.target.closest('button, input')) return;
     startCanvasNodeDrag(event, id);
   });
 
-  const accountSelect = el('select', { class: 'canvas-node-account', 'aria-label': '选择用于生成的 Muse 账号' });
-  accountSelect.addEventListener('change', () => {
-    if (isCanvasNodeRunning(id)) return;
-    node.accountId = accountSelect.value || '';
-    scheduleCanvasSave(200);
-    refreshCanvasAccounts();
-  });
+  const bodyChildren = [];
+  if (kind === 'image' || kind === 'video') {
+    const accountSelect = el('select', { class: 'canvas-node-account', 'aria-label': '选择用于生成的 Muse 账号' });
+    accountSelect.addEventListener('change', () => {
+      if (isCanvasNodeRunning(id)) return;
+      node.accountId = accountSelect.value || '';
+      node.updatedAt = Date.now();
+      scheduleCanvasSave(200);
+      refreshCanvasAccounts();
+    });
 
-  const promptEl = el('textarea', {
-    class: 'canvas-node-prompt',
-    rows: '3',
-    maxlength: String(canvasLib.MAX_PROMPT),
-    placeholder: '描述想让 Muse 生成的内容，例如：把参考图变成 5 秒竖屏视频。',
-    'aria-label': '提示词',
-  });
-  promptEl.value = node.prompt || '';
-  const promptCount = el('em', { class: 'canvas-node-count' }, `${promptEl.value.length} / ${canvasLib.MAX_PROMPT}`);
-  promptEl.addEventListener('input', () => {
-    node.prompt = promptEl.value.slice(0, canvasLib.MAX_PROMPT);
-    promptCount.textContent = `${node.prompt.length} / ${canvasLib.MAX_PROMPT}`;
-    scheduleCanvasSave(500);
-  });
-  promptEl.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      runCanvasNode(id);
+    const aspectSelect = el('select', { class: 'canvas-node-aspect', 'aria-label': '输出画幅' });
+    aspectSelect.replaceChildren(...CANVAS_ASPECT_OPTIONS.map((opt) => el('option', { value: opt.value }, opt.label)));
+    aspectSelect.value = output.aspect;
+    aspectSelect.addEventListener('change', () => {
+      if (isCanvasNodeRunning(id)) return;
+      node.output = { ...canvasLib.normalizeOutput(kind, node.output), aspect: aspectSelect.value };
+      node.updatedAt = Date.now();
+      scheduleCanvasSave(200);
+    });
+    const prefs = [el('label', { class: 'canvas-node-pref' }, el('span', {}, '输出画幅'), aspectSelect)];
+    if (kind === 'video') {
+      const durationSelect = el('select', { class: 'canvas-node-duration', 'aria-label': '视频时长' });
+      durationSelect.replaceChildren(...CANVAS_DURATION_OPTIONS.map((opt) => el('option', { value: opt.value }, opt.label)));
+      durationSelect.value = output.duration;
+      durationSelect.addEventListener('change', () => {
+        if (isCanvasNodeRunning(id)) return;
+        node.output = { ...canvasLib.normalizeOutput(kind, node.output), duration: durationSelect.value };
+        node.updatedAt = Date.now();
+        scheduleCanvasSave(200);
+      });
+      prefs.push(el('label', { class: 'canvas-node-pref' }, el('span', {}, '视频时长'), durationSelect));
     }
-  });
 
-  const refCount = el('em', { class: 'canvas-node-ref-count' }, `0 / ${canvasLib.MAX_REFS}`);
-  const pickBtn = el('button', {
-    class: 'canvas-node-pick btn small ghost',
-    type: 'button',
-    title: '选择图片或视频作为参考素材',
-  }, icon('plus'), '添加参考');
-  pickBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    pickCanvasNodeReferences(id);
-  });
-  const refList = el('div', { class: 'canvas-node-ref-list' });
-  const refsBlock = el('div', { class: 'canvas-node-refs' },
-    el('div', { class: 'canvas-node-ref-head' },
-      el('span', { class: 'canvas-node-label' }, '参考素材 ', refCount),
-      pickBtn),
-    refList);
+    const promptEl = el('textarea', {
+      class: 'canvas-node-prompt',
+      rows: '3',
+      maxlength: String(canvasLib.MAX_PROMPT),
+      placeholder: meta.placeholder,
+      'aria-label': '提示词',
+    });
+    promptEl.value = node.prompt || '';
+    const promptCount = el('em', { class: 'canvas-node-count' }, `${promptEl.value.length} / ${canvasLib.MAX_PROMPT}`);
+    promptEl.addEventListener('input', () => {
+      node.prompt = promptEl.value.slice(0, canvasLib.MAX_PROMPT);
+      promptCount.textContent = `${node.prompt.length} / ${canvasLib.MAX_PROMPT}`;
+      scheduleCanvasSave(500);
+    });
+    promptEl.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        runCanvasNode(id);
+      }
+    });
+    bindCanvasHistoryField(promptEl);
 
-  const statusEl = el('span', { class: 'canvas-node-status' }, '就绪');
-  const stopBtn = el('button', { class: 'btn small danger ghost canvas-node-stop', type: 'button', hidden: true }, '停止');
-  stopBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    stopCanvasNode(id);
-  });
-  const runBtn = el('button', { class: 'btn small primary canvas-node-run', type: 'button' }, icon('spark'), '生成');
-  runBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    runCanvasNode(id);
-  });
-  const actions = el('div', { class: 'canvas-node-actions' }, statusEl, stopBtn, runBtn);
+    const refCount = el('em', { class: 'canvas-node-ref-count' }, `0 / ${canvasLib.MAX_REFS}`);
+    const pickBtn = el('button', {
+      class: 'canvas-node-pick btn small ghost',
+      type: 'button',
+      title: '选择图片或视频作为参考素材',
+    }, icon('plus'), '添加参考');
+    pickBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      pickCanvasNodeReferences(id);
+    });
+    const refList = el('div', { class: 'canvas-node-ref-list' });
+    const refsBlock = el('div', { class: 'canvas-node-refs' },
+      el('div', { class: 'canvas-node-ref-head' },
+        el('span', { class: 'canvas-node-label' }, '参考素材 ', refCount),
+        pickBtn),
+      refList);
 
-  const errorEl = el('div', { class: 'canvas-node-error', hidden: true });
-  const resultEl = el('div', { class: 'canvas-node-result', hidden: true });
+    const statusEl = el('span', { class: 'canvas-node-status' }, '就绪');
+    const stopBtn = el('button', { class: 'btn small danger ghost canvas-node-stop', type: 'button', hidden: true }, '停止');
+    stopBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      stopCanvasNode(id);
+    });
+    const runBtn = el('button', { class: 'btn small primary canvas-node-run', type: 'button' }, icon('spark'), meta.runLabel);
+    runBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      runCanvasNode(id);
+    });
+    const actions = el('div', { class: 'canvas-node-actions' }, statusEl, stopBtn, runBtn);
 
-  const body = el('div', { class: 'canvas-node-body' },
-    el('label', { class: 'canvas-node-label' }, '使用账号'),
-    accountSelect,
-    el('div', { class: 'canvas-node-label-row' },
-      el('label', { class: 'canvas-node-label' }, '提示词'),
-      promptCount),
-    promptEl,
-    refsBlock,
-    actions,
-    errorEl,
-    resultEl);
+    const errorEl = el('div', { class: 'canvas-node-error', hidden: true });
+    const resultEl = el('div', { class: 'canvas-node-result', hidden: true });
 
-  const portIn = el('span', { class: 'canvas-port canvas-port-in', title: '参考素材输入：从上游节点连线到这里' });
+    bodyChildren.push(
+      el('label', { class: 'canvas-node-label' }, '使用账号'),
+      accountSelect,
+      el('div', { class: `canvas-node-prefs${prefs.length === 1 ? ' single' : ''}` }, ...prefs),
+      el('div', { class: 'canvas-node-label-row' },
+        el('label', { class: 'canvas-node-label' }, '提示词'),
+        promptCount),
+      promptEl,
+      refsBlock,
+      actions,
+      errorEl,
+      resultEl,
+    );
+  } else if (kind === 'text') {
+    const textArea = el('textarea', {
+      class: 'canvas-node-text-edit',
+      rows: '6',
+      maxlength: '200000',
+      placeholder: meta.placeholder,
+      'aria-label': '文本内容',
+    });
+    textArea.value = node.text || '';
+    const textCount = el('em', { class: 'canvas-node-text-count' }, `${textArea.value.length} 字`);
+    textArea.addEventListener('input', () => {
+      node.text = textArea.value.slice(0, 200000);
+      textCount.textContent = `${node.text.length} 字`;
+      scheduleCanvasSave(500);
+    });
+    bindCanvasHistoryField(textArea);
+    bodyChildren.push(
+      el('div', { class: 'canvas-node-label-row' },
+        el('label', { class: 'canvas-node-label' }, '文本内容'),
+        textCount),
+      textArea,
+      el('div', { class: 'canvas-node-tip' }, '把文本节点连线到图片 / 视频节点，这段文本会合并进下游提示词。'),
+    );
+  } else {
+    const importBtn = el('button', {
+      class: 'btn small ghost canvas-node-import canvas-node-pick',
+      type: 'button',
+      title: '导入本地图片或视频作为参考素材',
+    }, icon('upload'), '导入素材');
+    importBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      importCanvasNodeAssets(id);
+    });
+    const assetsEl = el('div', { class: 'canvas-node-media canvas-node-assets' });
+    bodyChildren.push(
+      el('div', { class: 'canvas-node-ref-head' },
+        el('span', { class: 'canvas-node-label' }, '素材库'),
+        importBtn),
+      el('div', { class: 'canvas-node-tip' }, '导入本地图片或视频，连线到生成节点即可作为参考素材。'),
+      assetsEl,
+    );
+  }
+
+  const body = el('div', { class: 'canvas-node-body' }, ...bodyChildren);
+
+  const portIn = canvasIsGenerationNode(node)
+    ? el('span', { class: 'canvas-port canvas-port-in', title: '从上游节点连线到这里，作为参考素材或提示词补充' })
+    : null;
+  const outTitle = kind === 'text'
+    ? '拖到生成节点，把文本合并进提示词'
+    : (kind === 'asset' ? '拖到生成节点，把素材作为参考素材' : '拖到其他生成节点，把生成结果作为参考素材');
   const portOut = el('button', {
     class: 'canvas-port canvas-port-out',
     type: 'button',
-    title: '拖到其他节点，把生成结果作为它们的参考素材',
+    title: outTitle,
     'aria-label': '拖出连线',
   });
   portOut.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
-    startCanvasConnect(event, id);
+    startCanvasConnect(event, id, '');
   });
   portOut.addEventListener('click', (event) => event.stopPropagation());
 
-  nodeEl.append(head, body, portIn, portOut);
-  nodeEl.addEventListener('pointerdown', () => bringCanvasNodeToFront(id));
+  nodeEl.append(head, body);
+  if (portIn) nodeEl.append(portIn);
+  nodeEl.append(portOut);
+
+  // Capture phase: selection happens before header drag starts.
+  nodeEl.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    bringCanvasNodeToFront(id);
+    if (state.canvas.spaceDown) return;
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    if (additive) {
+      toggleCanvasNodeSelection(id);
+      return;
+    }
+    if (!isCanvasNodeSelected(id)) selectCanvasNode(id);
+  }, true);
+  nodeEl.addEventListener('contextmenu', (event) => {
+    if (event.target.closest('input, textarea')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isCanvasNodeSelected(id)) selectCanvasNode(id);
+    openCanvasNodeMenu(id, event.clientX, event.clientY);
+  });
   return nodeEl;
 }
 
@@ -4404,17 +4959,86 @@ function renderCanvasNodeRefs(node, nodeEl) {
         el('span', { class: 'canvas-ref-name' }, `来自「${link.fromTitle}」${link.missing ? ' · 暂无可用图片/视频' : ` · ${names}`}`),
         cut));
     }
+    for (const link of info.textLinked) {
+      const cut = el('button', {
+        class: 'canvas-ref-remove',
+        type: 'button',
+        title: `断开与「${link.fromTitle}」的文本连线`,
+        'aria-label': `断开与「${link.fromTitle}」的文本连线`,
+      }, icon('x'));
+      cut.addEventListener('click', (event) => {
+        event.stopPropagation();
+        removeCanvasEdge(link.edgeId);
+      });
+      const compact = link.text.replace(/\s+/g, ' ').trim();
+      const snippet = compact.length > 26 ? `${compact.slice(0, 26)}…` : compact;
+      rows.push(el('span', {
+        class: `canvas-ref-linked text${link.missing ? ' missing' : ''}`,
+        title: link.text || '来源文本节点还没有内容',
+      },
+        el('span', { class: 'canvas-ref-link-mark' }, '文本'),
+        el('span', { class: 'canvas-ref-name' }, `来自「${link.fromTitle}」${link.missing ? ' · 暂无文本内容' : ` · ${snippet}`}`),
+        cut));
+    }
     if (info.overflow) {
       rows.push(el('div', { class: 'canvas-ref-warning' }, `已连接 ${info.tokens.length} 个参考素材，超过 ${canvasLib.MAX_REFS} 个上限，请移除部分后再生成。`));
     } else if (info.missingEdges.length) {
       rows.push(el('div', { class: 'canvas-ref-warning' }, '有连线的来源节点还没有生成可用的本地图片或视频。'));
+    }
+    if (info.missingTextEdges.length) {
+      rows.push(el('div', { class: 'canvas-ref-warning' }, '有连线的文本节点还没有填写内容。'));
     }
     listEl.replaceChildren(...rows);
   }
   return info;
 }
 
+function buildCanvasMediaList(node, media, options = {}) {
+  const wrap = el('div', { class: options.className || 'canvas-node-media' });
+  const items = [];
+  media.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return;
+    const cards = mediaCardNodes([item]).filter(Boolean);
+    const token = canvasLib.mediaReferenceToken(item);
+    if (!cards.length && !token) return;
+    const itemEl = el('div', { class: 'canvas-media-item', 'data-index': String(index) });
+    itemEl.append(...cards);
+    if (token) {
+      const port = el('button', {
+        class: 'canvas-media-port',
+        type: 'button',
+        title: '拖出连线：只把这一项作为下游参考素材',
+        'aria-label': '拖出单项连线',
+      });
+      port.dataset.media = token;
+      port.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        startCanvasConnect(event, node.id, token);
+      });
+      port.addEventListener('click', (event) => event.stopPropagation());
+      itemEl.append(port);
+    }
+    if (typeof options.onRemove === 'function') {
+      const remove = el('button', {
+        class: 'canvas-media-remove',
+        type: 'button',
+        title: '移除素材',
+        'aria-label': '移除素材',
+      }, icon('x'));
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        options.onRemove(index);
+      });
+      itemEl.append(remove);
+    }
+    items.push(itemEl);
+  });
+  wrap.append(...items);
+  return wrap;
+}
+
 function renderCanvasNodeResult(node, nodeEl) {
+  if (!canvasIsGenerationNode(node)) return;
   const box = nodeEl.querySelector('.canvas-node-result');
   if (!box) return;
   const media = Array.isArray(node.media) ? node.media : [];
@@ -4430,8 +5054,26 @@ function renderCanvasNodeResult(node, nodeEl) {
   box.hidden = false;
   const children = [];
   if (text) children.push(el('div', { class: 'canvas-node-text' }, text));
-  if (media.length) children.push(el('div', { class: 'canvas-node-media' }, ...mediaCardNodes(media)));
+  if (media.length) children.push(buildCanvasMediaList(node, media, { className: 'canvas-node-media' }));
   box.replaceChildren(...children);
+}
+
+function renderCanvasNodeAssets(node, nodeEl) {
+  const box = nodeEl.querySelector('.canvas-node-assets');
+  if (!box) return;
+  const media = Array.isArray(node.media) ? node.media : [];
+  const sig = media.map((item) => `${item && item.kind}:${item && (item.src || item.poster || '')}`).join('|');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  if (!media.length) {
+    box.replaceChildren(el('div', { class: 'canvas-node-empty-hint' }, '还没有素材，点击「导入素材」选择本地图片或视频。'));
+    return;
+  }
+  const list = buildCanvasMediaList(node, media, {
+    className: 'canvas-node-media canvas-node-assets',
+    onRemove: (index) => removeCanvasNodeMediaAt(node.id, index),
+  });
+  box.replaceChildren(...Array.from(list.childNodes));
 }
 
 function updateCanvasNodeStatus(nodeId) {
@@ -4459,6 +5101,14 @@ function updateCanvasNodeStatus(nodeId) {
 }
 
 function updateCanvasNodeControls(node, nodeEl) {
+  const kind = canvasNodeKind(node);
+  const titleInput = nodeEl.querySelector('.canvas-node-title');
+  if (titleInput) titleInput.disabled = false;
+  if (kind === 'text') return;
+  if (kind === 'asset') {
+    renderCanvasNodeAssets(node, nodeEl);
+    return;
+  }
   const accounts = museAccounts();
   const runtime = (state.data && state.data.runtime) || {};
   const run = state.canvas.running[node.id];
@@ -4489,10 +5139,13 @@ function updateCanvasNodeControls(node, nodeEl) {
     select.disabled = running || !accounts.length;
   }
 
-  const titleInput = nodeEl.querySelector('.canvas-node-title');
   if (titleInput) titleInput.disabled = running;
   const promptEl = nodeEl.querySelector('.canvas-node-prompt');
   if (promptEl) promptEl.disabled = running;
+  const aspectSelect = nodeEl.querySelector('.canvas-node-aspect');
+  if (aspectSelect) aspectSelect.disabled = running;
+  const durationSelect = nodeEl.querySelector('.canvas-node-duration');
+  if (durationSelect) durationSelect.disabled = running;
 
   const info = renderCanvasNodeRefs(node, nodeEl);
   const busyElsewhere = !running && Boolean(node.accountId) && canvasAccountBusy(node.accountId, node.id);
@@ -4540,7 +5193,7 @@ function refreshCanvasAccounts() {
   }
 }
 
-/* ---- 画布节点/连线操作 ---- */
+/* ---- 画布节点 / 连线操作 ---- */
 
 function bringCanvasNodeToFront(nodeId) {
   const nodeEl = canvasNodeEl(nodeId);
@@ -4551,6 +5204,11 @@ function bringCanvasNodeToFront(nodeId) {
 
 function addCanvasNode(options = {}) {
   if (!state.canvas.loaded) return null;
+  if (state.canvas.nodes.length >= canvasLib.MAX_NODES) {
+    toast('info', `画布节点最多 ${canvasLib.MAX_NODES} 个`);
+    return null;
+  }
+  const kind = canvasLib.normalizeNodeKind(options.kind);
   const size = canvasViewportSize();
   const vp = state.canvas.viewport;
   const hasExplicit = options && Number.isFinite(Number(options.x)) && Number.isFinite(Number(options.y));
@@ -4560,11 +5218,14 @@ function addCanvasNode(options = {}) {
   const now = Date.now();
   const node = {
     id: canvasId('node'),
-    title: '',
-    x: Math.round(hasExplicit ? Number(options.x) : worldCenter.x - 156 + offset),
-    y: Math.round(hasExplicit ? Number(options.y) : worldCenter.y - 170 + offset),
+    kind,
+    title: typeof options.title === 'string' ? options.title.slice(0, 60) : '',
+    x: Math.round(hasExplicit ? Number(options.x) : worldCenter.x - 160 + offset),
+    y: Math.round(hasExplicit ? Number(options.y) : worldCenter.y - 180 + offset),
     prompt: '',
     accountId: '',
+    output: { aspect: 'auto', duration: 'auto' },
+    collapsed: false,
     references: [],
     status: 'idle',
     error: '',
@@ -4573,39 +5234,56 @@ function addCanvasNode(options = {}) {
     createdAt: now,
     updatedAt: now,
   };
+  if (options && options.noHistory !== true) recordCanvasHistory();
   state.canvas.nodes.push(node);
   els.canvasEmpty.hidden = true;
   const nodeEl = buildCanvasNode(node);
   els.canvasNodes.append(nodeEl);
   refreshCanvasNode(node.id);
+  if (options && options.select !== false) selectCanvasNode(node.id);
   updateCanvasEdges();
   scheduleCanvasSave(150);
-  const promptEl = nodeEl.querySelector('.canvas-node-prompt');
-  if (promptEl) {
-    try { promptEl.focus({ preventScroll: true }); } catch { promptEl.focus(); }
+  const focusEl = kind === 'text' ? nodeEl.querySelector('.canvas-node-text-edit') : nodeEl.querySelector('.canvas-node-prompt');
+  if (focusEl) {
+    try { focusEl.focus({ preventScroll: true }); } catch { focusEl.focus(); }
   }
   return node;
 }
 
-async function removeCanvasNode(nodeId) {
-  const node = canvasNodeById(nodeId);
-  if (!node) return;
-  if (isCanvasNodeRunning(nodeId)) {
-    toast('info', '节点正在生成，请先停止再删除');
+function createCanvasNodeQuick(kind, point) {
+  const node = addCanvasNode({ ...(point || {}), kind });
+  if (node && kind === 'asset') importCanvasNodeAssets(node.id);
+  return node;
+}
+
+function deleteCanvasNodes(ids) {
+  const set = new Set(Array.isArray(ids) ? ids : []);
+  const targets = state.canvas.nodes.filter((node) => set.has(node.id));
+  if (!targets.length) return;
+  if (targets.some((node) => isCanvasNodeRunning(node.id))) {
+    toast('info', '有节点正在生成，请先停止再删除');
     return;
   }
-  if (state.canvas.connect && state.canvas.connect.fromId === nodeId) cancelCanvasConnect();
-  const nodeEl = canvasNodeEl(nodeId);
-  state.canvas.nodes = state.canvas.nodes.filter((entry) => entry.id !== nodeId);
-  state.canvas.edges = state.canvas.edges.filter((edge) => edge.from !== nodeId && edge.to !== nodeId);
-  if (!state.canvas.edges.some((edge) => edge.id === state.canvas.selectedEdgeId)) {
-    state.canvas.selectedEdgeId = '';
-  }
-  if (nodeEl) nodeEl.remove();
-  els.canvasEmpty.hidden = state.canvas.nodes.length > 0;
-  updateCanvasEdges();
-  refreshCanvasAccounts();
+  if (state.canvas.connect && set.has(state.canvas.connect.fromId)) cancelCanvasConnect();
+  recordCanvasHistory();
+  state.canvas.nodes = state.canvas.nodes.filter((node) => !set.has(node.id));
+  state.canvas.edges = state.canvas.edges.filter((edge) => !set.has(edge.from) && !set.has(edge.to));
+  state.canvas.selectedNodeIds = state.canvas.selectedNodeIds.filter((id) => !set.has(id));
+  if (!state.canvas.edges.some((edge) => edge.id === state.canvas.selectedEdgeId)) state.canvas.selectedEdgeId = '';
+  renderCanvas();
   scheduleCanvasSave(150);
+}
+
+async function removeCanvasNode(nodeId) {
+  deleteCanvasNodes([nodeId]);
+}
+
+function removeSelectedCanvasNodes() {
+  if (state.canvas.selectedNodeIds.length) {
+    deleteCanvasNodes(state.canvas.selectedNodeIds.slice());
+    return;
+  }
+  if (state.canvas.selectedEdgeId) removeCanvasEdge(state.canvas.selectedEdgeId);
 }
 
 async function clearCanvasBoard() {
@@ -4627,8 +5305,10 @@ async function clearCanvasBoard() {
     danger: true,
   });
   if (!ok) return;
+  recordCanvasHistory();
   state.canvas.nodes = [];
   state.canvas.edges = [];
+  state.canvas.selectedNodeIds = [];
   state.canvas.selectedEdgeId = '';
   state.canvas.viewport = { x: 0, y: 0, scale: 1 };
   renderCanvas();
@@ -4639,16 +5319,22 @@ function removeCanvasManualRef(nodeId, token) {
   const node = canvasNodeById(nodeId);
   if (!node || isCanvasNodeRunning(nodeId)) return;
   const key = String(token || '').toLowerCase();
-  node.references = (Array.isArray(node.references) ? node.references : [])
+  const before = (Array.isArray(node.references) ? node.references : []).length;
+  const next = (Array.isArray(node.references) ? node.references : [])
     .filter((ref) => !(ref && String(ref.path || '').toLowerCase() === key));
+  if (next.length === before) return;
+  recordCanvasHistory();
+  node.references = next;
   node.updatedAt = Date.now();
   refreshCanvasNode(nodeId);
+  updateCanvasEdges();
   scheduleCanvasSave(150);
 }
 
 async function pickCanvasNodeReferences(nodeId) {
   const node = canvasNodeById(nodeId);
   if (!node || isCanvasNodeRunning(nodeId)) return;
+  if (!canvasIsGenerationNode(node)) return;
   const info = canvasLib.collectNodeReferences(node, state.canvas.edges, state.canvas.nodes);
   if (info.tokens.length >= canvasLib.MAX_REFS) {
     toast('info', `参考素材最多 ${canvasLib.MAX_REFS} 个`);
@@ -4662,7 +5348,7 @@ async function pickCanvasNodeReferences(nodeId) {
     const current = canvasLib.collectNodeReferences(target, state.canvas.edges, state.canvas.nodes);
     const seen = new Set(current.tokens.map((token) => String(token).toLowerCase()));
     let count = current.tokens.length;
-    if (!Array.isArray(target.references)) target.references = [];
+    const additions = [];
     for (const ref of picked) {
       if (!ref || !ref.path) continue;
       const key = String(ref.path).toLowerCase();
@@ -4673,35 +5359,132 @@ async function pickCanvasNodeReferences(nodeId) {
       }
       seen.add(key);
       count += 1;
-      target.references.push({
+      additions.push({
         path: ref.path,
         name: ref.name || ref.path,
         size: Number(ref.size) || 0,
         kind: ref.kind === 'video' ? 'video' : 'image',
       });
     }
+    if (!additions.length) return;
+    recordCanvasHistory();
+    if (!Array.isArray(target.references)) target.references = [];
+    target.references.push(...additions);
     target.updatedAt = Date.now();
     refreshCanvasNode(nodeId);
+    updateCanvasEdges();
     scheduleCanvasSave(150);
   } catch (err) {
     toast('error', (err && err.message) || '选择参考素材失败');
   }
 }
 
-function addCanvasEdge(fromId, toId) {
+async function importCanvasNodeAssets(nodeId) {
+  const node = canvasNodeById(nodeId);
+  if (!node || canvasNodeKind(node) !== 'asset') return;
+  const currentCount = Array.isArray(node.media) ? node.media.length : 0;
+  if (currentCount >= canvasLib.MAX_NODE_MEDIA) {
+    toast('info', `每个素材节点最多 ${canvasLib.MAX_NODE_MEDIA} 个素材`);
+    return;
+  }
+  try {
+    const picked = await api.pickMuseReferences();
+    if (!Array.isArray(picked) || !picked.length) return;
+    const target = canvasNodeById(nodeId);
+    if (!target) return;
+    const room = canvasLib.MAX_NODE_MEDIA - (Array.isArray(target.media) ? target.media.length : 0);
+    if (room <= 0) {
+      toast('info', `每个素材节点最多 ${canvasLib.MAX_NODE_MEDIA} 个素材`);
+      return;
+    }
+    const paths = picked.map((ref) => (ref && ref.path ? ref.path : '')).filter(Boolean).slice(0, room);
+    if (!paths.length) return;
+    const imported = await api.importCanvasMedia(paths);
+    const items = (Array.isArray(imported) ? imported : []).filter((item) => item
+      && (item.kind === 'image' || item.kind === 'video') && typeof item.src === 'string' && item.src);
+    if (!items.length) return;
+    const live = canvasNodeById(nodeId);
+    if (!live) return;
+    if (!Array.isArray(live.media)) live.media = [];
+    const seenSrc = new Set(live.media.map((item) => String((item && item.src) || '').toLowerCase()));
+    const additions = [];
+    for (const item of items) {
+      if (live.media.length + additions.length >= canvasLib.MAX_NODE_MEDIA) break;
+      const key = item.src.toLowerCase();
+      if (seenSrc.has(key)) continue;
+      seenSrc.add(key);
+      additions.push({
+        kind: item.kind,
+        src: item.src,
+        name: item.name || '',
+      });
+    }
+    if (!additions.length) return;
+    recordCanvasHistory();
+    live.media.push(...additions);
+    live.status = 'done';
+    live.error = '';
+    live.updatedAt = Date.now();
+    refreshCanvasNode(nodeId);
+    updateCanvasEdges();
+    scheduleCanvasSave(150);
+  } catch (err) {
+    toast('error', (err && err.message) || '导入素材失败');
+  }
+}
+
+function removeCanvasNodeMediaAt(nodeId, index) {
+  const node = canvasNodeById(nodeId);
+  if (!node || !Array.isArray(node.media)) return;
+  if (!Number.isInteger(index) || index < 0 || index >= node.media.length) return;
+  recordCanvasHistory();
+  node.media.splice(index, 1);
+  if (!node.media.length) node.status = 'idle';
+  node.updatedAt = Date.now();
+  const nodeEl = canvasNodeEl(nodeId);
+  if (nodeEl) {
+    const box = nodeEl.querySelector('.canvas-node-assets');
+    if (box) box.dataset.sig = '';
+  }
+  refreshCanvasNode(nodeId);
+  updateCanvasEdges();
+  scheduleCanvasSave(150);
+}
+
+function addCanvasEdge(fromId, toId, fromMedia = '') {
   if (!fromId || !toId || fromId === toId) return null;
   const from = canvasNodeById(fromId);
   const to = canvasNodeById(toId);
   if (!from || !to) return null;
-  if (state.canvas.edges.some((edge) => edge.from === fromId && edge.to === toId)) {
+  if (!canvasIsGenerationNode(to)) {
+    toast('info', `只能连线到图片 / 视频生成节点，「${canvasKindMeta(canvasNodeKind(to)).label}」不支持作为连线目标`);
+    return null;
+  }
+  let mediaToken = '';
+  if (fromMedia && canvasNodeKind(from) !== 'text') {
+    const items = Array.isArray(from.media) ? from.media : [];
+    const matched = items.find((item) => item && item.src === fromMedia && canvasLib.mediaReferenceToken(item));
+    if (!matched) {
+      toast('info', '来源素材已失效，无法只连接这一项');
+      return null;
+    }
+    mediaToken = fromMedia;
+  }
+  const exists = state.canvas.edges.some((edge) => (
+    edge.from === fromId && edge.to === toId
+    && String(edge.fromMedia || '').toLowerCase() === mediaToken.toLowerCase()
+  ));
+  if (exists) {
     toast('info', '这两个节点已经连接');
     return null;
   }
-  const edge = { id: canvasId('edge'), from: fromId, to: toId };
+  recordCanvasHistory();
+  const edge = { id: canvasId('edge'), from: fromId, to: toId, ...(mediaToken ? { fromMedia: mediaToken } : {}) };
   state.canvas.edges.push(edge);
   renderCanvasEdges();
   renderCanvasOverlay();
   refreshCanvasNode(toId);
+  updateCanvasEdges();
   scheduleCanvasSave(150);
   return edge;
 }
@@ -4709,43 +5492,206 @@ function addCanvasEdge(fromId, toId) {
 function removeCanvasEdge(edgeId) {
   const edge = state.canvas.edges.find((entry) => entry.id === edgeId);
   if (!edge) return;
+  recordCanvasHistory();
   state.canvas.edges = state.canvas.edges.filter((entry) => entry.id !== edgeId);
   if (state.canvas.selectedEdgeId === edgeId) state.canvas.selectedEdgeId = '';
   renderCanvasEdges();
   renderCanvasOverlay();
   refreshCanvasNode(edge.to);
+  updateCanvasEdges();
   scheduleCanvasSave(150);
 }
 
-function selectCanvasEdge(edgeId) {
-  if (state.canvas.selectedEdgeId === edgeId) return;
-  state.canvas.selectedEdgeId = edgeId;
-  renderCanvasEdges();
-  renderCanvasOverlay();
+/* ---- 复制 / 粘贴 / 自动排版 / 节点操作 ---- */
+
+function copySelectedCanvasNodes() {
+  const ids = state.canvas.selectedNodeIds.slice();
+  if (!ids.length) return false;
+  const set = new Set(ids);
+  const nodes = state.canvas.nodes
+    .filter((node) => set.has(node.id))
+    .map((node) => JSON.parse(JSON.stringify(node)));
+  const edges = state.canvas.edges
+    .filter((edge) => set.has(edge.from) && set.has(edge.to))
+    .map((edge) => ({ ...edge }));
+  state.canvas.clipboard = { nodes, edges };
+  return true;
 }
 
-function clearCanvasSelection() {
-  if (!state.canvas.selectedEdgeId) return;
-  state.canvas.selectedEdgeId = '';
-  renderCanvasEdges();
-  renderCanvasOverlay();
+function pasteCanvasClipboard(offset = 40) {
+  const clip = state.canvas.clipboard;
+  if (!clip || !Array.isArray(clip.nodes) || !clip.nodes.length) return [];
+  if (state.canvas.nodes.length + clip.nodes.length > canvasLib.MAX_NODES) {
+    toast('info', `画布节点最多 ${canvasLib.MAX_NODES} 个`);
+    return [];
+  }
+  recordCanvasHistory();
+  const idMap = new Map();
+  const now = Date.now();
+  const created = [];
+  for (const source of clip.nodes) {
+    if (!source || !source.id) continue;
+    const kind = canvasNodeKind(source);
+    const id = canvasId('node');
+    idMap.set(source.id, id);
+    const copy = JSON.parse(JSON.stringify(source));
+    const node = {
+      ...copy,
+      id,
+      kind,
+      x: Math.round((Number(source.x) || 0) + offset),
+      y: Math.round((Number(source.y) || 0) + offset),
+      references: Array.isArray(source.references) ? JSON.parse(JSON.stringify(source.references)) : [],
+      output: canvasLib.normalizeOutput(kind, source.output),
+      collapsed: Boolean(source.collapsed),
+      status: kind === 'text' || kind === 'asset' ? 'done' : 'idle',
+      error: '',
+      text: kind === 'text' ? (source.text || '') : '',
+      media: kind === 'asset' && Array.isArray(source.media) ? JSON.parse(JSON.stringify(source.media)) : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.canvas.nodes.push(node);
+    created.push(node);
+  }
+  if (!created.length) return [];
+  const byOldId = new Map();
+  for (const source of clip.nodes) if (source && source.id) byOldId.set(source.id, source);
+  for (const edge of Array.isArray(clip.edges) ? clip.edges : []) {
+    if (!edge || !idMap.has(edge.from) || !idMap.has(edge.to)) continue;
+    // Generation-node copies do not carry generated results, so a per-media
+    // edge from such a source would be dangling; only keep it when copied
+    // source media actually contains that token.
+    if (edge.fromMedia) {
+      const original = byOldId.get(edge.from);
+      const sourceKind = canvasNodeKind(original);
+      const sourceMedia = sourceKind === 'asset' && Array.isArray(original && original.media) ? original.media : [];
+      if (!sourceMedia.some((item) => item && item.src === edge.fromMedia)) continue;
+    }
+    state.canvas.edges.push({
+      id: canvasId('edge'),
+      from: idMap.get(edge.from),
+      to: idMap.get(edge.to),
+      ...(edge.fromMedia ? { fromMedia: edge.fromMedia } : {}),
+    });
+  }
+  renderCanvas();
+  selectCanvasNodes(created.map((node) => node.id));
+  scheduleCanvasSave(150);
+  return created;
 }
 
-/* ---- 画布生成 ---- */
+function duplicateSelectedCanvasNodes() {
+  if (!state.canvas.selectedNodeIds.length) return;
+  if (state.canvas.selectedNodeIds.some((id) => isCanvasNodeRunning(id))) {
+    toast('info', '有节点正在生成，暂不能创建副本');
+    return;
+  }
+  if (!copySelectedCanvasNodes()) return;
+  pasteCanvasClipboard(40);
+}
+
+function toggleCanvasNodeCollapse(nodeId) {
+  const node = canvasNodeById(nodeId);
+  if (!node) return;
+  recordCanvasHistory();
+  node.collapsed = !node.collapsed;
+  node.updatedAt = Date.now();
+  const nodeEl = canvasNodeEl(nodeId);
+  if (nodeEl) {
+    nodeEl.classList.toggle('collapsed', node.collapsed);
+    const btn = nodeEl.querySelector('.canvas-node-collapse');
+    if (btn) {
+      btn.title = node.collapsed ? '展开节点' : '折叠节点';
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-expanded', node.collapsed ? 'false' : 'true');
+    }
+  }
+  updateCanvasEdges();
+  scheduleCanvasSave(150);
+}
+
+function arrangeCanvasBoard() {
+  if (!state.canvas.loaded) return;
+  if (!state.canvas.nodes.length) {
+    toast('info', '画布上还没有节点');
+    return;
+  }
+  recordCanvasHistory();
+  const sizes = {};
+  for (const node of state.canvas.nodes) {
+    const box = canvasNodeBox(node);
+    sizes[node.id] = { w: box.w, h: box.h };
+  }
+  const positions = canvasLib.arrangeCanvas(state.canvas.nodes, state.canvas.edges, {
+    sizeOf: (node) => sizes[node.id],
+    gapX: 100,
+    gapY: 40,
+  });
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const node of state.canvas.nodes) {
+    minX = Math.min(minX, Number(node.x) || 0);
+    minY = Math.min(minY, Number(node.y) || 0);
+  }
+  if (!Number.isFinite(minX)) minX = 0;
+  if (!Number.isFinite(minY)) minY = 0;
+  const now = Date.now();
+  for (const node of state.canvas.nodes) {
+    const position = positions[node.id];
+    if (!position) continue;
+    node.x = Math.round(minX + position.x);
+    node.y = Math.round(minY + position.y);
+    node.updatedAt = now;
+    const nodeEl = canvasNodeEl(node.id);
+    if (nodeEl) {
+      nodeEl.style.left = `${node.x}px`;
+      nodeEl.style.top = `${node.y}px`;
+    }
+  }
+  updateCanvasEdges();
+  fitCanvasView();
+  scheduleCanvasSave(150);
+  toast('info', '已按连线依赖自动排版');
+}
+
+/* ---- 画布生成（只走已登录 Muse 账号的 muse:generate） ---- */
 
 async function runCanvasNode(nodeId) {
   const node = canvasNodeById(nodeId);
   if (!node || isCanvasNodeRunning(nodeId)) return;
-  const prompt = String(node.prompt || '').trim();
-  if (!prompt) {
+  if (!canvasIsGenerationNode(node)) return;
+  const nodeEl = canvasNodeEl(nodeId);
+  const info = canvasLib.collectNodeReferences(node, state.canvas.edges, state.canvas.nodes);
+  if (info.overflow) {
+    toast('error', `参考素材最多 ${canvasLib.MAX_REFS} 个，请减少连线或移除部分素材`);
+    return;
+  }
+  if (info.missingEdges.length) {
+    const titles = [...new Set(info.missingEdges.map((entry) => entry.fromTitle))].join('、');
+    toast('error', `连线的来源节点「${titles}」还没有可用的本地图片或视频`);
+    return;
+  }
+  if (info.missingTextEdges.length) {
+    const titles = [...new Set(info.missingTextEdges.map((entry) => entry.fromTitle))].join('、');
+    toast('error', `连线的文本节点「${titles}」还没有填写内容`);
+    return;
+  }
+  const basePrompt = String(node.prompt || '').replace(/\u0000/g, '').trim();
+  const hasLinkedText = info.textLinked.some((link) => link.text && link.text.trim());
+  if (!basePrompt && !hasLinkedText) {
     toast('error', '请输入提示词');
-    const nodeEl = canvasNodeEl(nodeId);
     const promptEl = nodeEl && nodeEl.querySelector('.canvas-node-prompt');
     if (promptEl) promptEl.focus();
     return;
   }
-  if (prompt.length > canvasLib.MAX_PROMPT) {
+  if (String(node.prompt || '').length > canvasLib.MAX_PROMPT) {
     toast('error', `提示词不能超过 ${canvasLib.MAX_PROMPT} 字`);
+    return;
+  }
+  const prompt = canvasLib.composeMusePrompt(node, info);
+  if (!prompt) {
+    toast('error', '请输入提示词');
     return;
   }
   const accounts = museAccounts();
@@ -4768,20 +5714,9 @@ async function runCanvasNode(nodeId) {
     toast('info', `账号「${account.name}」正在生成其他节点，请稍候或先停止`);
     return;
   }
-  const info = canvasLib.collectNodeReferences(node, state.canvas.edges, state.canvas.nodes);
-  if (info.overflow) {
-    toast('error', `参考素材最多 ${canvasLib.MAX_REFS} 个，请减少连线或移除部分素材`);
-    return;
-  }
-  if (info.missingEdges.length) {
-    const titles = [...new Set(info.missingEdges.map((entry) => entry.fromTitle))].join('、');
-    toast('error', `连线的来源节点「${titles}」还没有可用的本地图片或视频`);
-    return;
-  }
   const tokens = info.tokens;
-  const nodeEl = canvasNodeEl(nodeId);
   if (!node.title) {
-    const compact = prompt.replace(/\s+/g, ' ').trim();
+    const compact = (basePrompt || node.prompt || '').replace(/\s+/g, ' ').trim();
     node.title = compact.length > 18 ? `${compact.slice(0, 18)}…` : compact;
     const titleInput = nodeEl && nodeEl.querySelector('.canvas-node-title');
     if (titleInput) titleInput.value = node.title;
@@ -4798,6 +5733,7 @@ async function runCanvasNode(nodeId) {
   node.error = '';
   node.updatedAt = Date.now();
   refreshCanvasAccounts();
+  updateCanvasHistoryButtons();
   scheduleCanvasSave(300);
   try {
     const response = await api.museGenerate({ id: account.id, prompt, references: tokens });
@@ -4826,6 +5762,7 @@ async function runCanvasNode(nodeId) {
     delete state.canvas.running[nodeId];
     refreshCanvasAccounts();
     updateCanvasEdges();
+    updateCanvasHistoryButtons();
     scheduleCanvasSave(0);
   }
 }
@@ -4854,7 +5791,7 @@ async function stopCanvasNode(nodeId) {
   }
 }
 
-/* ---- 画布交互：平移 / 缩放 / 拖动 / 连线 ---- */
+/* ---- 画布交互：平移 / 缩放 / 拖动 / 对齐 / 连线 ---- */
 
 function zoomCanvasBy(factor) {
   const size = canvasViewportSize();
@@ -4874,10 +5811,60 @@ function fitCanvasView() {
   }
   const boxes = state.canvas.nodes.map((node) => canvasNodeBox(node));
   const size = canvasViewportSize();
-  const next = canvasLib.fitViewport(boxes, size, 56);
+  const next = canvasLib.fitViewport(boxes, size, 72);
   if (next) state.canvas.viewport = next;
   applyCanvasViewport();
   scheduleCanvasSave(150);
+}
+
+function focusCanvasNode(nodeId) {
+  const node = canvasNodeById(nodeId);
+  if (!node) return;
+  selectCanvasNode(nodeId);
+  const box = canvasNodeBox(node);
+  const size = canvasViewportSize();
+  const scale = canvasLib.clampScale(state.canvas.viewport.scale || 1);
+  state.canvas.viewport = {
+    x: Math.round(size.w / 2 - (box.x + box.w / 2) * scale),
+    y: Math.round(size.h / 2 - (box.y + box.h / 2) * scale),
+    scale,
+  };
+  applyCanvasViewport();
+  scheduleCanvasSave(200);
+  const nodeEl = canvasNodeEl(nodeId);
+  if (nodeEl) {
+    nodeEl.classList.add('flash');
+    setTimeout(() => nodeEl.classList.remove('flash'), 700);
+  }
+}
+
+function toggleCanvasSnap() {
+  state.canvas.snapToGrid = !state.canvas.snapToGrid;
+  syncCanvasViewControls();
+  scheduleCanvasSave(200);
+  toast('info', state.canvas.snapToGrid ? '已开启网格吸附（24px）' : '已关闭网格吸附');
+}
+
+function toggleCanvasEdgesVisibility() {
+  state.canvas.showEdges = !state.canvas.showEdges;
+  syncCanvasViewControls();
+  renderCanvasEdges();
+  renderCanvasOverlay();
+  scheduleCanvasSave(200);
+}
+
+function toggleCanvasMinimap() {
+  state.canvas.showMinimap = !state.canvas.showMinimap;
+  syncCanvasViewControls();
+  renderCanvasMinimap();
+  scheduleCanvasSave(200);
+}
+
+function setCanvasSpacePan(active) {
+  const next = Boolean(active);
+  if (state.canvas.spaceDown === next) return;
+  state.canvas.spaceDown = next;
+  if (els.canvasViewport) els.canvasViewport.classList.toggle('space-pan', next);
 }
 
 function startCanvasPan(event) {
@@ -4889,8 +5876,9 @@ function startCanvasPan(event) {
     originX: vp.x,
     originY: vp.y,
     moved: false,
+    clearOnEnd: event.button === 0 && !state.canvas.spaceDown,
   };
-  clearCanvasSelection();
+  if (!state.canvas.spaceDown) clearCanvasSelection();
   els.canvasViewport.classList.add('panning');
   try { els.canvasViewport.focus({ preventScroll: true }); } catch { /* ignore */ }
   window.addEventListener('pointermove', onCanvasPanMove);
@@ -4922,22 +5910,34 @@ function onCanvasPanEnd() {
   els.canvasViewport.classList.remove('panning');
   state.canvas.pan = null;
   if (pan.moved) scheduleCanvasSave(200);
+  else if (pan.clearOnEnd) clearCanvasSelection();
 }
 
 function startCanvasNodeDrag(event, nodeId) {
   const node = canvasNodeById(nodeId);
-  if (!node || isCanvasNodeRunning(nodeId)) return;
+  if (!node || state.canvas.spaceDown) return;
   event.preventDefault();
   event.stopPropagation();
   bringCanvasNodeToFront(nodeId);
+  if (!isCanvasNodeSelected(nodeId)) selectCanvasNode(nodeId);
+  const memberIds = state.canvas.selectedNodeIds.includes(nodeId) ? state.canvas.selectedNodeIds.slice() : [nodeId];
+  const members = memberIds
+    .map((id) => canvasNodeById(id))
+    .filter(Boolean)
+    .map((entry) => ({ id: entry.id, originX: Number(entry.x) || 0, originY: Number(entry.y) || 0 }));
+  if (!members.some((entry) => entry.id === nodeId)) members.push({ id: nodeId, originX: Number(node.x) || 0, originY: Number(node.y) || 0 });
   state.canvas.drag = {
     nodeId,
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
-    originX: node.x,
-    originY: node.y,
+    originX: Number(node.x) || 0,
+    originY: Number(node.y) || 0,
     scale: state.canvas.viewport.scale || 1,
+    members,
+    before: JSON.stringify({ nodes: state.canvas.nodes, edges: state.canvas.edges }),
+    guides: null,
+    moved: false,
   };
   const nodeEl = canvasNodeEl(nodeId);
   if (nodeEl) nodeEl.classList.add('dragging');
@@ -4951,16 +5951,43 @@ function startCanvasNodeDrag(event, nodeId) {
 function onCanvasDragMove(event) {
   const drag = state.canvas.drag;
   if (!drag || event.pointerId !== drag.pointerId) return;
-  const node = canvasNodeById(drag.nodeId);
-  if (!node) return;
-  node.x = Math.round(drag.originX + (event.clientX - drag.startX) / drag.scale);
-  node.y = Math.round(drag.originY + (event.clientY - drag.startY) / drag.scale);
-  const nodeEl = canvasNodeEl(drag.nodeId);
-  if (nodeEl) {
-    nodeEl.style.left = `${node.x}px`;
-    nodeEl.style.top = `${node.y}px`;
+  const primary = drag.members.find((entry) => entry.id === drag.nodeId) || drag.members[0];
+  const memberIds = new Set(drag.members.map((entry) => entry.id));
+  let dx = (event.clientX - drag.startX) / drag.scale;
+  let dy = (event.clientY - drag.startY) / drag.scale;
+  const primaryNode = canvasNodeById(drag.nodeId);
+  const primaryEl = canvasNodeEl(drag.nodeId);
+  const width = primaryEl && primaryEl.offsetWidth ? primaryEl.offsetWidth : 320;
+  const height = primaryEl && primaryEl.offsetHeight ? primaryEl.offsetHeight : 400;
+  const others = state.canvas.nodes
+    .filter((node) => !memberIds.has(node.id))
+    .map((node) => canvasNodeBox(node));
+  const threshold = 6 / (drag.scale || 1);
+  const rawBox = { x: primary.originX + dx, y: primary.originY + dy, w: width, h: height };
+  const snap = canvasLib.snapToBoxes(rawBox, others, { threshold });
+  dx += snap.dx;
+  dy += snap.dy;
+  if (state.canvas.snapToGrid) {
+    if (snap.guideV === null) dx = Math.round(rawBox.x / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE - primary.originX;
+    if (snap.guideH === null) dy = Math.round(rawBox.y / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE - primary.originY;
   }
-  updateCanvasEdges();
+  drag.guides = { v: snap.guideV, h: snap.guideH };
+  for (const member of drag.members) {
+    const node = canvasNodeById(member.id);
+    if (!node) continue;
+    node.x = Math.round(member.originX + dx);
+    node.y = Math.round(member.originY + dy);
+    const nodeEl = canvasNodeEl(member.id);
+    if (nodeEl) {
+      nodeEl.style.left = `${node.x}px`;
+      nodeEl.style.top = `${node.y}px`;
+    }
+  }
+  if (primaryNode) drag.moved = true;
+  renderCanvasEdges();
+  renderCanvasOverlay();
+  renderCanvasGuides();
+  renderCanvasMinimap();
 }
 
 function onCanvasDragEnd() {
@@ -4973,24 +6000,49 @@ function onCanvasDragEnd() {
   if (nodeEl) nodeEl.classList.remove('dragging');
   els.canvasViewport.classList.remove('dragging-node');
   state.canvas.drag = null;
-  const node = canvasNodeById(drag.nodeId);
-  if (node && (node.x !== drag.originX || node.y !== drag.originY)) {
-    node.updatedAt = Date.now();
-    scheduleCanvasSave(150);
+  renderCanvasGuides();
+  try {
+    const current = JSON.stringify({ nodes: state.canvas.nodes, edges: state.canvas.edges });
+    if (drag.before && drag.before !== current) {
+      state.canvas.history.push(JSON.parse(drag.before));
+      const now = Date.now();
+      for (const member of drag.members) {
+        const node = canvasNodeById(member.id);
+        if (node) node.updatedAt = now;
+      }
+      updateCanvasHistoryButtons();
+      scheduleCanvasSave(150);
+    }
+  } catch {
+    // ignore history errors
   }
+  renderCanvasEdges();
+  renderCanvasOverlay();
+  renderCanvasMinimap();
 }
 
-function startCanvasConnect(event, fromId) {
+function startCanvasConnect(event, fromId, fromMedia = '') {
   const from = canvasNodeById(fromId);
   if (!from) return;
   event.preventDefault();
   event.stopPropagation();
   bringCanvasNodeToFront(fromId);
-  const box = canvasNodeBox(from);
-  const startWorld = { x: box.x + box.w, y: box.y + box.h / 2 };
-  const startScreen = canvasWorldToScreen(startWorld.x, startWorld.y);
+  const viewportRect = els.canvasViewport.getBoundingClientRect();
+  const portEl = event.currentTarget && event.currentTarget.getBoundingClientRect ? event.currentTarget : null;
+  let startScreen;
+  if (portEl) {
+    const portRect = portEl.getBoundingClientRect();
+    startScreen = {
+      x: portRect.left + portRect.width / 2 - viewportRect.left,
+      y: portRect.top + portRect.height / 2 - viewportRect.top,
+    };
+  } else {
+    const anchor = canvasOutputAnchor(from, fromMedia);
+    startScreen = canvasWorldToScreen(anchor.x, anchor.y);
+  }
   state.canvas.connect = {
     fromId,
+    fromMedia: fromMedia || '',
     pointerId: event.pointerId,
     startScreen,
     endScreen: startScreen,
@@ -5009,7 +6061,10 @@ function canvasConnectTargetAt(clientX, clientY, fromId) {
   const hoverEl = document.elementFromPoint(clientX, clientY);
   const nodeEl = hoverEl && hoverEl.closest ? hoverEl.closest('.canvas-node') : null;
   const targetId = nodeEl && nodeEl.dataset.id && nodeEl.dataset.id !== fromId ? nodeEl.dataset.id : '';
-  return { targetId, nodeEl: targetId ? nodeEl : null };
+  if (!targetId) return { targetId: '', nodeEl: null };
+  const target = canvasNodeById(targetId);
+  if (!target || !canvasIsGenerationNode(target)) return { targetId: '', nodeEl: null };
+  return { targetId, nodeEl };
 }
 
 function onCanvasConnectMove(event) {
@@ -5037,8 +6092,9 @@ function onCanvasConnectUp(event) {
   if (!connect) return;
   const { targetId } = canvasConnectTargetAt(event.clientX, event.clientY, connect.fromId);
   const fromId = connect.fromId;
+  const fromMedia = connect.fromMedia || '';
   cancelCanvasConnect();
-  if (targetId) addCanvasEdge(fromId, targetId);
+  if (targetId) addCanvasEdge(fromId, targetId, fromMedia);
 }
 
 function cancelCanvasConnect() {
@@ -5059,6 +6115,311 @@ function cancelCanvasConnect() {
     if (fromEl) fromEl.classList.remove('connect-source');
   }
 }
+
+/* ---- 创建菜单 / 右键菜单 / 搜索 ---- */
+
+function toggleCanvasAddMenu(force) {
+  const menu = els.canvasAddMenu;
+  if (!menu) return;
+  const open = typeof force === 'boolean' ? force : menu.hidden;
+  menu.hidden = !open;
+  state.canvas.addMenuOpen = open;
+  const btn = $('#btn-canvas-add');
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function closeCanvasAddMenu() {
+  const menu = els.canvasAddMenu;
+  if (!menu || menu.hidden) {
+    state.canvas.addMenuOpen = false;
+    return;
+  }
+  menu.hidden = true;
+  state.canvas.addMenuOpen = false;
+  const btn = $('#btn-canvas-add');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function openCanvasContextMenu(items, clientX, clientY) {
+  const menu = els.canvasContextMenu;
+  if (!menu) return;
+  const buttons = [];
+  for (const item of items) {
+    if (!item) continue;
+    if (item.separator) {
+      buttons.push(el('div', { class: 'canvas-menu-sep' }));
+      continue;
+    }
+    const btn = el('button', {
+      class: `canvas-menu-item${item.danger ? ' danger' : ''}`,
+      type: 'button',
+      role: 'menuitem',
+      disabled: Boolean(item.disabled),
+    },
+      item.icon ? icon(item.icon) : null,
+      el('span', { class: 'canvas-menu-text' }, el('strong', {}, item.label), item.hint ? el('em', {}, item.hint) : null));
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeCanvasContextMenu();
+      if (!btn.disabled && typeof item.action === 'function') item.action();
+    });
+    buttons.push(btn);
+  }
+  menu.replaceChildren(...buttons);
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect();
+  const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+  const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+  menu.style.left = `${Math.min(Math.max(8, clientX), maxLeft)}px`;
+  menu.style.top = `${Math.min(Math.max(8, clientY), maxTop)}px`;
+  state.canvas.contextMenu = { open: true };
+}
+
+function closeCanvasContextMenu() {
+  const menu = els.canvasContextMenu;
+  if (menu) {
+    menu.hidden = true;
+    menu.replaceChildren();
+  }
+  state.canvas.contextMenu = null;
+}
+
+function openCanvasNodeMenu(nodeId, clientX, clientY) {
+  const node = canvasNodeById(nodeId);
+  if (!node) return;
+  const kind = canvasNodeKind(node);
+  const items = [];
+  if (kind === 'image' || kind === 'video') {
+    items.push({
+      label: canvasKindMeta(kind).runLabel,
+      icon: 'spark',
+      disabled: isCanvasNodeRunning(nodeId),
+      action: () => runCanvasNode(nodeId),
+    });
+    items.push({ separator: true });
+  }
+  items.push({
+    label: '复制',
+    action: () => {
+      if (!isCanvasNodeSelected(nodeId)) selectCanvasNode(nodeId);
+      if (copySelectedCanvasNodes()) toast('info', `已复制 ${state.canvas.selectedNodeIds.length} 个节点`);
+    },
+  });
+  items.push({
+    label: '创建副本',
+    action: () => {
+      if (!isCanvasNodeSelected(nodeId)) selectCanvasNode(nodeId);
+      duplicateSelectedCanvasNodes();
+    },
+  });
+  items.push({
+    label: node.collapsed ? '展开节点' : '折叠节点',
+    action: () => toggleCanvasNodeCollapse(nodeId),
+  });
+  items.push({
+    label: '置于顶层',
+    action: () => bringCanvasNodeToFront(nodeId),
+  });
+  items.push({ separator: true });
+  items.push({
+    label: '删除节点',
+    icon: 'trash',
+    danger: true,
+    disabled: isCanvasNodeRunning(nodeId),
+    action: () => removeCanvasNode(nodeId),
+  });
+  openCanvasContextMenu(items, clientX, clientY);
+}
+
+function openCanvasCanvasMenu(world, clientX, clientY) {
+  const spawn = (kind) => createCanvasNodeQuick(kind, { x: world.x - 160, y: world.y - 40 });
+  openCanvasContextMenu([
+    { label: '新建图片生成节点', icon: 'canvas', action: () => spawn('image') },
+    { label: '新建视频生成节点', icon: 'play', action: () => spawn('video') },
+    { label: '新建文本节点', icon: 'edit', action: () => spawn('text') },
+    { label: '导入参考素材', icon: 'upload', action: () => spawn('asset') },
+    { separator: true },
+    { label: '自动排版', icon: 'grid', action: () => arrangeCanvasBoard() },
+    { label: '适应画布', icon: 'focus', action: () => fitCanvasView() },
+    {
+      label: '粘贴节点',
+      icon: 'plus',
+      disabled: !(state.canvas.clipboard && state.canvas.clipboard.nodes && state.canvas.clipboard.nodes.length),
+      action: () => pasteCanvasClipboard(40),
+    },
+  ], clientX, clientY);
+}
+
+function openCanvasSearch() {
+  if (!state.canvas.loaded || !els.canvasSearch) return;
+  state.canvas.searchOpen = true;
+  els.canvasSearch.hidden = false;
+  updateCanvasSelectionBar();
+  if (els.canvasSearchInput) {
+    els.canvasSearchInput.value = '';
+    renderCanvasSearchResults();
+    try { els.canvasSearchInput.focus({ preventScroll: true }); } catch { els.canvasSearchInput.focus(); }
+    els.canvasSearchInput.select();
+  }
+}
+
+function closeCanvasSearch() {
+  if (!els.canvasSearch) return;
+  state.canvas.searchOpen = false;
+  els.canvasSearch.hidden = true;
+  updateCanvasSelectionBar();
+}
+
+function renderCanvasSearchResults() {
+  const host = els.canvasSearchResults;
+  if (!host) return;
+  const query = els.canvasSearchInput ? els.canvasSearchInput.value : '';
+  const matches = canvasLib.searchNodes(state.canvas.nodes, query);
+  if (!matches.length) {
+    host.replaceChildren(el('div', { class: 'canvas-search-empty' }, query ? '没有匹配的节点' : '输入关键词搜索节点标题、提示词或文本'));
+    return;
+  }
+  const rows = matches.slice(0, 20).map((node) => {
+    const kind = canvasNodeKind(node);
+    const meta = canvasKindMeta(kind);
+    const title = node.title || `未命名${meta.short}`;
+    const snippet = String(kind === 'text' ? (node.text || '') : (node.prompt || node.text || '')).replace(/\s+/g, ' ').trim().slice(0, 48);
+    const row = el('button', { class: 'canvas-search-item', type: 'button' },
+      el('span', { class: `canvas-search-kind kind-${kind}` }, meta.short),
+      el('span', { class: 'canvas-search-text' },
+        el('strong', {}, title),
+        snippet ? el('em', {}, snippet) : null));
+    row.addEventListener('click', () => {
+      focusCanvasNode(node.id);
+      closeCanvasSearch();
+    });
+    return row;
+  });
+  host.replaceChildren(...rows);
+}
+
+function handleCanvasShortcut(event) {
+  if (state.uiPage !== 'canvas' || !state.canvas.loaded || state.modalStack.length) return false;
+  const key = event.key;
+  const lower = key.length === 1 ? key.toLowerCase() : key;
+  const mod = event.ctrlKey || event.metaKey;
+  const typing = canvasIsTypingTarget(event.target);
+  if (key === 'Escape') {
+    if (state.canvas.contextMenu) {
+      event.preventDefault();
+      closeCanvasContextMenu();
+      return true;
+    }
+    if (state.canvas.addMenuOpen) {
+      event.preventDefault();
+      closeCanvasAddMenu();
+      return true;
+    }
+    if (state.canvas.searchOpen) {
+      event.preventDefault();
+      closeCanvasSearch();
+      return true;
+    }
+    if (state.canvas.connect) {
+      event.preventDefault();
+      cancelCanvasConnect();
+      return true;
+    }
+    if (state.canvas.selectedEdgeId || state.canvas.selectedNodeIds.length) {
+      event.preventDefault();
+      clearCanvasSelection();
+      return true;
+    }
+    return false;
+  }
+  if (state.canvas.searchOpen) {
+    if (mod && lower === 'f') {
+      event.preventDefault();
+      if (els.canvasSearchInput) {
+        try { els.canvasSearchInput.focus({ preventScroll: true }); } catch { els.canvasSearchInput.focus(); }
+        els.canvasSearchInput.select();
+      }
+      return true;
+    }
+    if (key === 'Enter' && event.target === els.canvasSearchInput) {
+      const first = els.canvasSearchResults && els.canvasSearchResults.querySelector('.canvas-search-item');
+      if (first) {
+        event.preventDefault();
+        first.click();
+      }
+    }
+    return false;
+  }
+  if (mod && lower === 'f') {
+    event.preventDefault();
+    openCanvasSearch();
+    return true;
+  }
+  if (typing) return false;
+  if (mod && lower === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) redoCanvas();
+    else undoCanvas();
+    return true;
+  }
+  if (mod && lower === 'y') {
+    event.preventDefault();
+    redoCanvas();
+    return true;
+  }
+  if (mod && lower === 'd') {
+    event.preventDefault();
+    duplicateSelectedCanvasNodes();
+    return true;
+  }
+  if (mod && lower === 'c') {
+    if (!state.canvas.selectedNodeIds.length) return false;
+    event.preventDefault();
+    if (copySelectedCanvasNodes()) toast('info', `已复制 ${state.canvas.selectedNodeIds.length} 个节点`);
+    return true;
+  }
+  if (mod && lower === 'v') {
+    if (!(state.canvas.clipboard && state.canvas.clipboard.nodes && state.canvas.clipboard.nodes.length)) return false;
+    event.preventDefault();
+    pasteCanvasClipboard(40);
+    return true;
+  }
+  if (mod && lower === 'a') {
+    event.preventDefault();
+    selectAllCanvasNodes();
+    return true;
+  }
+  if (mod && key === '0') {
+    event.preventDefault();
+    fitCanvasView();
+    return true;
+  }
+  if (event.altKey && event.shiftKey && lower === 'f') {
+    event.preventDefault();
+    arrangeCanvasBoard();
+    return true;
+  }
+  if (key === 'Delete' || key === 'Backspace') {
+    if (state.canvas.selectedEdgeId) {
+      event.preventDefault();
+      removeCanvasEdge(state.canvas.selectedEdgeId);
+      return true;
+    }
+    if (state.canvas.selectedNodeIds.length) {
+      event.preventDefault();
+      removeSelectedCanvasNodes();
+      return true;
+    }
+    return false;
+  }
+  if (key === ' ') {
+    event.preventDefault();
+    setCanvasSpacePan(true);
+    return true;
+  }
+  return false;
+}
+
 
 /* ---------------- events ---------------- */
 
@@ -5233,26 +6594,70 @@ function bindEvents() {
     renderMuseResult();
   });
 
-  $('#btn-canvas-add')?.addEventListener('click', () => {
-    if (state.canvas.loaded) addCanvasNode();
+  $('#btn-canvas-add')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (state.canvas.loaded) toggleCanvasAddMenu();
   });
-  $('#btn-canvas-empty-add')?.addEventListener('click', () => {
-    if (state.canvas.loaded) addCanvasNode();
+  els.canvasAddMenu?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-add-kind]');
+    if (!item) return;
+    event.stopPropagation();
+    closeCanvasAddMenu();
+    if (state.canvas.loaded) createCanvasNodeQuick(item.dataset.addKind);
+  });
+  els.canvasEmpty?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-empty-kind]');
+    if (!item) return;
+    event.stopPropagation();
+    if (state.canvas.loaded) createCanvasNodeQuick(item.dataset.emptyKind);
   });
   $('#btn-canvas-zoom-in')?.addEventListener('click', () => zoomCanvasBy(1.2));
   $('#btn-canvas-zoom-out')?.addEventListener('click', () => zoomCanvasBy(1 / 1.2));
   $('#btn-canvas-fit')?.addEventListener('click', fitCanvasView);
+  $('#btn-canvas-arrange')?.addEventListener('click', arrangeCanvasBoard);
+  $('#btn-canvas-undo')?.addEventListener('click', undoCanvas);
+  $('#btn-canvas-redo')?.addEventListener('click', redoCanvas);
+  $('#btn-canvas-search')?.addEventListener('click', () => {
+    if (!state.canvas.loaded) return;
+    if (state.canvas.searchOpen) closeCanvasSearch();
+    else openCanvasSearch();
+  });
+  $('#btn-canvas-search-close')?.addEventListener('click', closeCanvasSearch);
+  els.canvasSearchInput?.addEventListener('input', renderCanvasSearchResults);
+  els.canvasSnapBtn?.addEventListener('click', toggleCanvasSnap);
+  els.canvasEdgesBtn?.addEventListener('click', toggleCanvasEdgesVisibility);
+  els.canvasMinimapBtn?.addEventListener('click', toggleCanvasMinimap);
+  els.canvasMinimap?.addEventListener('click', jumpCanvasMinimap);
+  $('#btn-canvas-sel-copy')?.addEventListener('click', () => {
+    if (copySelectedCanvasNodes()) toast('info', `已复制 ${state.canvas.selectedNodeIds.length} 个节点`);
+  });
+  $('#btn-canvas-sel-dup')?.addEventListener('click', duplicateSelectedCanvasNodes);
+  $('#btn-canvas-sel-delete')?.addEventListener('click', removeSelectedCanvasNodes);
   $('#btn-canvas-clear')?.addEventListener('click', clearCanvasBoard);
   els.canvasViewport?.addEventListener('pointerdown', (event) => {
+    if (!state.canvas.loaded) return;
     if (event.button !== 0 && event.button !== 1) return;
-    if (event.target.closest('.canvas-node, .canvas-edge-hit, .canvas-edge-delete, .canvas-edge-tools, .canvas-empty')) return;
+    if (event.target.closest('button, input, textarea, select, .canvas-controls, .canvas-selection-bar, .canvas-minimap, .canvas-search, .canvas-context-menu, .canvas-empty, .canvas-edge-tools, .canvas-edge-delete, .canvas-edge-hit')) return;
+    const inNode = event.target.closest('.canvas-node');
+    if (inNode && !(state.canvas.spaceDown || event.button === 1)) return;
     event.preventDefault();
     startCanvasPan(event);
   });
   els.canvasViewport?.addEventListener('dblclick', (event) => {
-    if (event.target.closest('.canvas-node, .canvas-edge-hit, .canvas-edge-delete, .canvas-edge-tools, .canvas-empty, button, input, textarea, select')) return;
+    if (event.target.closest('.canvas-node, .canvas-edge-hit, .canvas-edge-delete, .canvas-edge-tools, .canvas-empty, .canvas-controls, .canvas-selection-bar, .canvas-minimap, .canvas-search, .canvas-context-menu, button, input, textarea, select')) return;
     const world = canvasScreenToWorld(event.clientX, event.clientY);
-    addCanvasNode({ x: world.x - 156, y: world.y - 40 });
+    addCanvasNode({ kind: 'image', x: world.x - 160, y: world.y - 40 });
+  });
+  els.canvasViewport?.addEventListener('contextmenu', (event) => {
+    if (!state.canvas.loaded) return;
+    if (event.target.closest('.canvas-node, .canvas-edge-hit, .canvas-edge-delete, .canvas-edge-tools, .canvas-search, .canvas-context-menu, .canvas-controls, .canvas-selection-bar, .canvas-minimap, button, input, textarea, select')) {
+      if (event.target.closest('.canvas-edge-hit')) event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    closeCanvasAddMenu();
+    const world = canvasScreenToWorld(event.clientX, event.clientY);
+    openCanvasCanvasMenu(world, event.clientX, event.clientY);
   });
   els.canvasViewport?.addEventListener('wheel', (event) => {
     if (!state.canvas.loaded) return;
@@ -5276,6 +6681,19 @@ function bindEvents() {
     applyCanvasViewport();
     scheduleCanvasSave(250);
   }, { passive: false });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (state.canvas.addMenuOpen && !event.target.closest('.canvas-add-wrap')) closeCanvasAddMenu();
+    if (state.canvas.contextMenu && !event.target.closest('#canvas-context-menu')) closeCanvasContextMenu();
+    if (state.canvas.searchOpen && !event.target.closest('.canvas-search') && !event.target.closest('#btn-canvas-search')) closeCanvasSearch();
+  }, true);
+  window.addEventListener('keyup', (event) => {
+    if (event.key === ' ') setCanvasSpacePan(false);
+  });
+  window.addEventListener('blur', () => setCanvasSpacePan(false));
+  window.addEventListener('resize', () => {
+    if (state.canvas.loaded && state.uiPage === 'canvas') renderCanvasMinimap();
+  });
 
   els.search.addEventListener('input', () => {
     state.search = els.search.value;
@@ -5439,6 +6857,7 @@ function bindEvents() {
   }
 
   document.addEventListener('keydown', (event) => {
+    if (handleCanvasShortcut(event)) return;
     if (event.key === 'Escape') {
       const top = state.modalStack[state.modalStack.length - 1];
       if (top) {
@@ -5446,18 +6865,6 @@ function bindEvents() {
         if (top === els.confirmModal) settleConfirm(false);
         else closeModal(top);
         return;
-      }
-      if (state.uiPage === 'canvas') {
-        if (state.canvas.connect) {
-          event.preventDefault();
-          cancelCanvasConnect();
-          return;
-        }
-        if (state.canvas.selectedEdgeId) {
-          event.preventDefault();
-          clearCanvasSelection();
-          return;
-        }
       }
       if (state.workspace && state.workspace.activeId) {
         event.preventDefault();
@@ -5499,17 +6906,6 @@ function bindEvents() {
       event.preventDefault();
       els.search.focus();
       els.search.select();
-    }
-    if (state.uiPage === 'canvas' && state.canvas.loaded
-      && (event.key === 'Delete' || event.key === 'Backspace')
-      && state.canvas.selectedEdgeId && !state.modalStack.length) {
-      const target = event.target;
-      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
-        || target.tagName === 'SELECT' || target.isContentEditable);
-      if (!typing) {
-        event.preventDefault();
-        removeCanvasEdge(state.canvas.selectedEdgeId);
-      }
     }
   });
 

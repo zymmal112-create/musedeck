@@ -30,7 +30,7 @@ const {
   MAX_NOTICE,
   MAX_MEMBERS,
 } = require('./lib/chatroom');
-const { resolveMediaFile } = require('./lib/mediaProtocol');
+const { resolveMediaFile, mediaUrlFor, MEDIA_FILE_RE } = require('./lib/mediaProtocol');
 const { emptyCanvas } = require('./lib/canvas');
 const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
@@ -845,6 +845,37 @@ function registerIpc(ctx) {
   handle('canvas:save', (payload) => {
     if (!ctx.canvasStore) throw new Error('画布存储未就绪');
     return ctx.canvasStore.save(payload);
+  });
+
+  // 画布素材节点：把用户选中的本地图片/视频复制进受控媒体目录，返回 musedeck-media:// 地址，
+  // 这样素材节点可以直接预览，也能像生成结果一样再次作为 Muse 参考素材。
+  handle('canvas:import-media', async (paths) => {
+    if (!Array.isArray(paths)) throw new Error('素材列表格式无效');
+    if (!paths.length) return [];
+    if (paths.length > MUSE_MAX_REFS) throw new Error(`一次最多导入 ${MUSE_MAX_REFS} 个素材`);
+    const mediaDir = ctx.paths && ctx.paths.mediaDir;
+    if (!mediaDir) throw new Error('媒体目录未就绪');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const root = path.resolve(mediaDir);
+    const imported = [];
+    for (const input of paths) {
+      if (typeof input !== 'string') throw new Error('素材路径格式无效');
+      const ref = describeMuseReference(input);
+      if (!path.isAbsolute(ref.path)) throw new Error('素材路径无效');
+      const sourcePath = path.resolve(ref.path);
+      const ext = path.extname(sourcePath).toLowerCase();
+      const inMediaDir = path.dirname(sourcePath).toLowerCase() === root.toLowerCase()
+        && MEDIA_FILE_RE.test(path.basename(sourcePath));
+      let filename = path.basename(sourcePath);
+      if (!inMediaDir) {
+        filename = `canvas-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}${ext}`;
+        fs.copyFileSync(sourcePath, path.join(root, filename));
+      }
+      const url = mediaUrlFor(filename);
+      if (!url) throw new Error('素材文件名无效');
+      imported.push({ kind: ref.kind, src: url, name: ref.name, size: ref.size });
+    }
+    return imported;
   });
 
   handle('agent:models', async (payload) => {
