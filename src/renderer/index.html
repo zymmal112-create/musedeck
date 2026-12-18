@@ -43,6 +43,7 @@
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12h2"/></symbol>
     <symbol id="i-canvas" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h3a2 2 0 0 1 2 2v5"/></symbol>
+    <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M4 7.5 12 12l8-4.5"/><path d="M12 12v9"/></symbol>
   </svg>
 
   <div class="window-titlebar">
@@ -77,6 +78,9 @@
       </button>
       <button type="button" class="rail-btn" id="nav-canvas" title="无限画布">
         <svg class="icon"><use href="#i-canvas"/></svg>
+      </button>
+      <button type="button" class="rail-btn" id="nav-toonflow" title="Toonflow 工作台（首页 / 项目 / 素材库 / 插件市场 / 白模预演 TrumanMap）">
+        <svg class="icon"><use href="#i-cube"/></svg>
       </button>
       <button type="button" class="rail-btn" id="nav-skills" title="技能库">
         <svg class="icon"><use href="#i-spark"/></svg>
@@ -351,6 +355,9 @@
                   </button>
                 </div>
               </div>
+              <button type="button" class="btn small ghost" id="btn-canvas-truman" title="打开 Toonflow 白模预演 TrumanMap（官方工作台内）">
+                <svg class="icon"><use href="#i-cube"/></svg>白模预演
+              </button>
               <button type="button" class="btn small ghost" id="btn-canvas-arrange" title="按连线依赖自动排版 (Alt+Shift+F)">
                 <svg class="icon"><use href="#i-grid"/></svg>自动排版
               </button>
@@ -393,6 +400,9 @@
                 <button type="button" class="btn" data-empty-kind="asset">
                   <svg class="icon"><use href="#i-upload"/></svg>导入参考素材
                 </button>
+                <button type="button" class="btn" id="btn-canvas-empty-truman" title="打开 Toonflow 白模预演 TrumanMap">
+                  <svg class="icon"><use href="#i-cube"/></svg>白模预演
+                </button>
               </div>
             </div>
             <div class="canvas-selection-bar" id="canvas-selection-bar" hidden>
@@ -423,6 +433,31 @@
               <div class="canvas-search-results" id="canvas-search-results"></div>
             </div>
             <div class="canvas-context-menu" id="canvas-context-menu" role="menu" hidden></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="pane-toonflow" class="pane-view" hidden>
+        <div class="tf-root">
+          <div class="tf-page">
+            <div class="main-head tf-head">
+              <div>
+                <div class="t">Toonflow 工作台</div>
+                <div class="s">完整嵌入官方 Toonflow 界面：首页、项目画布、探索、素材库、插件市场与白模预演 TrumanMap。所有生成均由你在界面内手动操作，MuseDeck 不会自动提交。</div>
+              </div>
+            </div>
+            <section class="tf-card">
+              <div class="tf-card-title">工作台入口</div>
+              <p class="tf-msg" id="toonflow-pane-status">点击左侧 Toonflow 图标或下方按钮，即可在 MuseDeck 内打开官方 Toonflow 工作台。</p>
+              <div class="tf-actions">
+                <button type="button" class="btn primary" id="btn-toonflow-open">
+                  <svg class="icon"><use href="#i-cube"/></svg>打开 Toonflow 工作台
+                </button>
+                <button type="button" class="btn ghost" id="btn-toonflow-truman">
+                  <svg class="icon"><use href="#i-cube"/></svg>白模预演 TrumanMap
+                </button>
+              </div>
+            </section>
           </div>
         </div>
       </div>

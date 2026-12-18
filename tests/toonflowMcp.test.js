@@ -273,6 +273,10 @@ test('toonflow IPC 契约校验参数类型', () => {
   assert.deepEqual(validateIpcArgs('toonflow:status', []), []);
   assert.deepEqual(validateIpcArgs('toonflow:connect', []), []);
   assert.deepEqual(validateIpcArgs('toonflow:workspace-open', []), []);
+  assert.deepEqual(validateIpcArgs('toonflow:open-studio', ['trumanMap']), ['trumanMap']);
+  assert.deepEqual(validateIpcArgs('toonflow:open-studio', ['']), ['']);
+  assert.throws(() => validateIpcArgs('toonflow:open-studio', []), /缺少第 1 个参数/);
+  assert.throws(() => validateIpcArgs('toonflow:open-studio', [123]), /应为 string/);
   assert.deepEqual(validateIpcArgs('toonflow:tools', [[{ tool: 'getAppState', arguments: {} }]]), [[{ tool: 'getAppState', arguments: {} }]]);
   assert.deepEqual(
     validateIpcArgs('toonflow:tools', [[{ tool: 'importMuseMedia', arguments: {} }], { turnMedia: [{ src: 'musedeck-media://media/a.webp' }] }]),

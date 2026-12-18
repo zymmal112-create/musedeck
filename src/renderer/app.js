@@ -85,6 +85,11 @@ const state = {
     statusError: false,
     result: null,
   },
+  toonflow: {
+    opening: false,
+    section: '',
+    error: '',
+  },
   canvas: {
     loaded: false,
     loading: false,
@@ -252,6 +257,8 @@ const els = {
   paneSkills: $('#pane-skills'),
   paneMuse: $('#pane-muse'),
   paneCanvas: $('#pane-canvas'),
+  paneToonflow: $('#pane-toonflow'),
+  toonflowPaneStatus: $('#toonflow-pane-status'),
   canvasViewport: $('#canvas-viewport'),
   canvasNodes: $('#canvas-nodes'),
   canvasEdges: $('#canvas-edges'),
@@ -836,12 +843,13 @@ function renderConvList() {
 }
 
 function setUiPage(page) {
-  state.uiPage = ['chats', 'skills', 'muse', 'canvas'].includes(page) ? page : 'accounts';
+  state.uiPage = ['chats', 'skills', 'muse', 'canvas', 'toonflow'].includes(page) ? page : 'accounts';
   document.body.classList.toggle('page-accounts', state.uiPage === 'accounts');
   document.body.classList.toggle('page-chats', state.uiPage === 'chats');
   document.body.classList.toggle('page-skills', state.uiPage === 'skills');
   document.body.classList.toggle('page-muse', state.uiPage === 'muse');
   document.body.classList.toggle('page-canvas', state.uiPage === 'canvas');
+  document.body.classList.toggle('page-toonflow', state.uiPage === 'toonflow');
   const plus = $('#btn-new-group');
   if (plus) plus.title = state.uiPage === 'chats' ? '新建群聊' : state.uiPage === 'skills' ? '新建技能' : '添加账号';
 }
@@ -854,16 +862,19 @@ function showPane(kind) {
   if (els.paneSkills) els.paneSkills.hidden = kind !== 'skills';
   if (els.paneMuse) els.paneMuse.hidden = kind !== 'muse';
   if (els.paneCanvas) els.paneCanvas.hidden = kind !== 'canvas';
+  if (els.paneToonflow) els.paneToonflow.hidden = kind !== 'toonflow';
   const accountsBtn = $('#nav-accounts');
   const chatBtn = $('#nav-chat');
   const skillsBtn = $('#nav-skills');
   const museBtn = $('#nav-muse');
   const canvasBtn = $('#nav-canvas');
+  const toonflowBtn = $('#nav-toonflow');
   if (accountsBtn) accountsBtn.classList.toggle('active', kind === 'accounts' || kind === 'empty');
   if (chatBtn) chatBtn.classList.toggle('active', isChat);
   if (skillsBtn) skillsBtn.classList.toggle('active', kind === 'skills');
   if (museBtn) museBtn.classList.toggle('active', kind === 'muse');
   if (canvasBtn) canvasBtn.classList.toggle('active', kind === 'canvas');
+  if (toonflowBtn) toonflowBtn.classList.toggle('active', kind === 'toonflow');
 }
 
 function ensureConvSelection() {
@@ -881,7 +892,7 @@ function ensureConvSelection() {
     return;
   }
   state.activeConv = null;
-  if (state.uiPage === 'muse' || state.uiPage === 'canvas' || state.uiPage === 'skills') return;
+  if (state.uiPage === 'muse' || state.uiPage === 'canvas' || state.uiPage === 'skills' || state.uiPage === 'toonflow') return;
   showPane('empty');
 }
 
@@ -1281,13 +1292,27 @@ function applyWorkspaceState() {
   const extras = (state.workspace && Array.isArray(state.workspace.extras)) ? state.workspace.extras : [];
   const activeExtra = activeId ? extras.find((entry) => entry && entry.id === activeId) : null;
   const runtime = (state.data && state.data.runtime && activeId) ? state.data.runtime[activeId] : null;
-  const loading = activeExtra ? !activeExtra.loaded : Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
+  const loading = activeExtra
+    ? (!activeExtra.loaded && !activeExtra.error)
+    : Boolean(activeId && runtime && runtime.loading && runtime.mode === 'embedded');
   document.body.classList.toggle('workspace-loading', loading);
   if (els.wsLoading) els.wsLoading.hidden = !loading;
+  if (activeExtra && activeExtra.error) {
+    setToonflowPaneStatus(`Toonflow 工作台加载失败：${activeExtra.error}`, true);
+    if (state.uiPage !== 'toonflow') {
+      state.uiPage = 'toonflow';
+      setUiPage('toonflow');
+    }
+    showPane('toonflow');
+  }
   const wsTitle = $('#ws-loading-title');
   const wsDesc = $('#ws-loading-desc');
-  if (wsTitle) wsTitle.textContent = '正在加载账号页面';
-  if (wsDesc) wsDesc.textContent = '通过该账号的代理线路连接 muse.ai，慢一点是正常的';
+  if (wsTitle) wsTitle.textContent = activeExtra ? '正在打开 Toonflow 工作台' : '正在加载账号页面';
+  if (wsDesc) {
+    wsDesc.textContent = activeExtra
+      ? '正在嵌入官方 Toonflow 界面（首页 / 项目 / 白模预演 TrumanMap）…'
+      : '通过该账号的代理线路连接 muse.ai，慢一点是正常的';
+  }
   setUiPage(state.uiPage || 'accounts');
 }
 
@@ -4292,6 +4317,51 @@ async function openCanvasPage() {
   renderCanvas();
 }
 
+/* ---------------- Toonflow 官方工作台 ---------------- */
+
+function setToonflowPaneStatus(message, isError) {
+  const node = els.toonflowPaneStatus;
+  if (!node) return;
+  node.textContent = message;
+  node.classList.toggle('tf-err', Boolean(isError));
+}
+
+async function openToonflowStudio(section) {
+  const wanted = section === 'trumanMap' ? 'trumanMap' : 'home';
+  const activeId = state.workspace && state.workspace.activeId;
+  if (activeId && activeId !== 'toonflow-workspace') await backToDashboard();
+  showPane('toonflow');
+  setUiPage('toonflow');
+  if (state.toonflow.opening) return;
+  state.toonflow.opening = true;
+  state.toonflow.section = wanted;
+  state.toonflow.error = '';
+  setToonflowPaneStatus(wanted === 'trumanMap'
+    ? '正在打开 Toonflow 白模预演 TrumanMap…'
+    : '正在打开 Toonflow 官方工作台（首页 / 项目 / 素材库 / 插件市场 / 白模预演）…');
+  try {
+    const result = await api.toonflowOpenStudio(wanted);
+    if (result && result.smoke) {
+      setToonflowPaneStatus('冒烟测试模式：不会启动 Toonflow 工作台，也不会提交任何生成。');
+    } else if (result && result.external) {
+      setToonflowPaneStatus('当前环境无法内嵌工作台，已在系统浏览器打开 Toonflow。');
+      if (state.workspace && state.workspace.activeId === 'toonflow-workspace') await backToDashboard();
+    } else {
+      if (wanted === 'trumanMap' && result && result.sectionFocused === false) {
+        toast('info', 'Toonflow 已打开，请在左侧导航点击「白模预演」');
+      }
+      setToonflowPaneStatus('Toonflow 工作台已打开。');
+    }
+  } catch (err) {
+    if (state.workspace && state.workspace.activeId === 'toonflow-workspace') await backToDashboard();
+    state.toonflow.error = (err && err.message) || '未知错误';
+    setToonflowPaneStatus(`Toonflow 工作台打开失败：${state.toonflow.error}`, true);
+    toast('error', `Toonflow 工作台打开失败：${state.toonflow.error}`);
+  } finally {
+    state.toonflow.opening = false;
+  }
+}
+
 /* ---- 画布渲染 ---- */
 
 function applyCanvasViewport() {
@@ -6118,11 +6188,36 @@ function cancelCanvasConnect() {
 
 /* ---- 创建菜单 / 右键菜单 / 搜索 ---- */
 
+function positionCanvasAddMenu() {
+  const menu = els.canvasAddMenu;
+  if (!menu || menu.hidden) return;
+  const wrap = menu.parentElement;
+  if (!wrap) return;
+  menu.style.left = '';
+  menu.style.top = '';
+  menu.style.bottom = '';
+  const wrapRect = wrap.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const margin = 8;
+  if (menuRect.right > window.innerWidth - margin) {
+    const shift = Math.min(0, window.innerWidth - margin - menuRect.right);
+    const nextLeft = Math.max(margin - wrapRect.left, menuRect.left - wrapRect.left + shift);
+    menu.style.left = `${Math.round(nextLeft)}px`;
+  } else if (menuRect.left < margin) {
+    menu.style.left = `${Math.round(margin - wrapRect.left)}px`;
+  }
+  if (menuRect.bottom > window.innerHeight - margin && wrapRect.top - 6 - menuRect.height >= margin) {
+    menu.style.top = 'auto';
+    menu.style.bottom = 'calc(100% + 6px)';
+  }
+}
+
 function toggleCanvasAddMenu(force) {
   const menu = els.canvasAddMenu;
   if (!menu) return;
   const open = typeof force === 'boolean' ? force : menu.hidden;
   menu.hidden = !open;
+  if (open) positionCanvasAddMenu();
   state.canvas.addMenuOpen = open;
   const btn = $('#btn-canvas-add');
   if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -6448,6 +6543,9 @@ function bindEvents() {
     syncWindowMaxIcon();
   });
   window.addEventListener('resize', syncWindowMaxIcon);
+  window.addEventListener('resize', () => {
+    if (state.canvas.addMenuOpen) positionCanvasAddMenu();
+  });
   window.addEventListener('beforeunload', () => {
     clearTimeout(chatHistoryTimer);
     persistChatHistoryNow();
@@ -6462,6 +6560,11 @@ function bindEvents() {
   $('#nav-settings').addEventListener('click', openSettings);
   $('#nav-muse')?.addEventListener('click', openMusePage);
   $('#nav-canvas')?.addEventListener('click', openCanvasPage);
+  $('#nav-toonflow')?.addEventListener('click', () => openToonflowStudio('home'));
+  $('#btn-toonflow-open')?.addEventListener('click', () => openToonflowStudio('home'));
+  $('#btn-toonflow-truman')?.addEventListener('click', () => openToonflowStudio('trumanMap'));
+  $('#btn-canvas-truman')?.addEventListener('click', () => openToonflowStudio('trumanMap'));
+  $('#btn-canvas-empty-truman')?.addEventListener('click', () => openToonflowStudio('trumanMap'));
   $('#nav-skills').addEventListener('click', showSkillsPage);
   $('#nav-network').addEventListener('click', openNetworkModal);
   $('#nav-chat').addEventListener('click', () => {

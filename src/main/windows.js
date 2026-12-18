@@ -42,22 +42,14 @@ const SLEEP_SWEEP_MS = 60 * 1000;
 const RAIL_WIDTH = 60;
 const TITLEBAR_HEIGHT = 40;
 const EXTRA_BACKGROUND = '#0f1115';
-// Injected into the embedded Toonflow page. The preload script marks the
-// document as "awaiting project" before the SPA renders, which hides
-// Toonflow's marketing home (promo carousel, generic chat box, project
-// cards) until MuseDeck opens a project canvas directly. Promo banners are
-// always hidden in case the user manually exits to Toonflow's home page.
+// Injected into the embedded Toonflow page. The official Toonflow UI stays
+// intact (home, projects, explore, assets, plugin market, TrumanMap previs
+// and the project workspace). MuseDeck already draws its own window chrome,
+// so only Toonflow's duplicate window-control buttons are hidden and its
+// drag region is neutralized inside the embedded view.
 const EXTRA_CSS = [
-  'html.musedeck-awaiting-project #app > .home { display: none !important; }',
-  'html.musedeck-awaiting-project body { background: #0f1115 !important; }',
-  '.home .promotionGroup, .home .topPromotion, .home .homePromotion { display: none !important; }',
-  // Projects are opened/switched by Muse, so the embedded workbench never
-  // needs to drop back to Toonflow's marketing home / project-card list.
-  '.workspaceMenu button[aria-label="退出项目"] { display: none !important; }',
-  // Toonflow's own floating assistant duplicates Muse and covers the canvas;
-  // keep it dismissed (Muse drives the canvas through the local MCP bridge).
-  'aside.floatingAgent { display: none !important; }',
-  'button.agentButton { display: none !important; }',
+  'html.musedeck-toonflow-embedded .titleBar { -webkit-app-region: no-drag !important; }',
+  'html.musedeck-toonflow-embedded .titleBar > .divider, html.musedeck-toonflow-embedded .titleBar > .windowControls { display: none !important; }',
 ].join('\n');
 
 function withTimeout(promise, timeoutMs, fallback = null) {
@@ -1063,7 +1055,27 @@ class AccountWindows {
     const existing = this.extras.get(id);
     if (existing) {
       existing.lastUsed = Date.now();
+      // A previously failed load must be retried, otherwise the reused view
+      // stays hidden behind its error state forever.
+      if (existing.error) {
+        const wc = existing.view && existing.view.webContents;
+        if (wc && !wc.isDestroyed()) {
+          existing.error = '';
+          existing.loading = true;
+          existing.loaded = false;
+          wc.loadURL(url).catch((err) => {
+            existing.loading = false;
+            existing.error = err && err.message ? err.message : String(err);
+            this.#applyVisibility();
+            this.#notifyWorkspace();
+          });
+        }
+      }
       if (activate) this.#showExtra(id);
+      else if (this.activeId === id) {
+        this.#applyVisibility();
+        this.#notifyWorkspace();
+      }
       return { reused: true, mode: 'embedded' };
     }
     const ses = session.fromPartition(partition);
@@ -1125,7 +1137,7 @@ class AccountWindows {
     });
     wc.on('dom-ready', () => {
       if (entry.loadSeq !== seq) return;
-      // Hide Toonflow's marketing home until a project canvas is opened.
+      // Scope embed-only tweaks; the official Toonflow UI stays fully visible.
       wc.insertCSS(EXTRA_CSS).catch(() => {});
     });
     wc.on('did-finish-load', () => {

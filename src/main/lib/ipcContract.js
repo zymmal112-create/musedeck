@@ -80,6 +80,7 @@ const IPC_CONTRACTS = Object.freeze({
   'settings:update': [OBJECT],
   'toonflow:status': [],
   'toonflow:connect': [],
+  'toonflow:open-studio': [STRING],
   'toonflow:workspace-open': [],
   'toonflow:tools': [OBJECT_ARRAY, { type: 'object', optional: true }],
   'toonflow:open-project': [STRING],

@@ -974,7 +974,7 @@ async function runSmoke() {
         hasSendButton: Boolean(document.getElementById('btn-muse-send')),
         hasStopButton: Boolean(document.getElementById('btn-muse-stop')),
         hasResultArea: Boolean(document.getElementById('muse-result-body')),
-        toonflowNavGone: !document.getElementById('nav-toonflow'),
+        toonflowNav: Boolean(document.getElementById('nav-toonflow')),
         seriesNavGone: !document.getElementById('nav-series'),
       };
     })()`, true);
@@ -1000,6 +1000,7 @@ async function runSmoke() {
         hasViewport: Boolean(document.getElementById('canvas-viewport')),
         hasEdges: Boolean(document.getElementById('canvas-edges')),
         hasAdd: Boolean(document.getElementById('btn-canvas-add')),
+        hasTruman: Boolean(document.getElementById('btn-canvas-truman') && document.getElementById('btn-canvas-empty-truman')),
         hasZoom: Boolean(document.getElementById('btn-canvas-zoom-in') && document.getElementById('btn-canvas-zoom-out')),
         hasFit: Boolean(document.getElementById('btn-canvas-fit')),
         hasClear: Boolean(document.getElementById('btn-canvas-clear')),
@@ -1018,10 +1019,18 @@ async function runSmoke() {
         sidebarHidden: !document.querySelector('.list-pane') || !document.querySelector('.list-pane').offsetParent,
       };
       const addBtn = document.getElementById('btn-canvas-add');
+      const addMenu = document.getElementById('canvas-add-menu');
       if (addBtn) addBtn.click();
-      base.addMenuOpen = !document.getElementById('canvas-add-menu').hidden;
+      base.addMenuOpen = !addMenu.hidden;
+      const menuRect = addMenu ? addMenu.getBoundingClientRect() : null;
+      base.addMenuInViewport = Boolean(menuRect
+        && menuRect.left >= 0
+        && menuRect.top >= 0
+        && menuRect.right <= window.innerWidth
+        && menuRect.bottom <= window.innerHeight);
+      base.addMenuRect = menuRect ? { left: Math.round(menuRect.left), right: Math.round(menuRect.right), width: Math.round(menuRect.width) } : null;
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      base.addMenuClosed = document.getElementById('canvas-add-menu').hidden;
+      base.addMenuClosed = addMenu.hidden;
       const first = addCanvasNode({ x: 80, y: 120 });
       const second = addCanvasNode({ x: 560, y: 120 });
       const edge = addCanvasEdge(first.id, second.id);
@@ -1066,6 +1075,22 @@ async function runSmoke() {
     await delay(240);
   } catch (err) {
     result.consoleErrors.push(`canvas UI check failed: ${err.message}`);
+  }
+
+  try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-toonflow').click()`, true);
+    await delay(420);
+    result.toonflowStudio = await win.webContents.executeJavaScript(`(() => ({
+      open: Boolean(document.getElementById('pane-toonflow') && document.getElementById('pane-toonflow').offsetParent),
+      bodyClass: document.body.className,
+      navActive: Boolean(document.getElementById('nav-toonflow') && document.getElementById('nav-toonflow').classList.contains('active')),
+      status: (document.getElementById('toonflow-pane-status') || {}).textContent || '',
+      hasOpen: Boolean(document.getElementById('btn-toonflow-open')),
+      hasTruman: Boolean(document.getElementById('btn-toonflow-truman')),
+    }))()`, true);
+    await delay(200);
+  } catch (err) {
+    result.consoleErrors.push(`toonflow studio entry check failed: ${err.message}`);
   }
 
   try {
