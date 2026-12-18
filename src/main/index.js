@@ -17,6 +17,7 @@ const { createQuotaManager } = require('./quota');
 const { createGroupManager } = require('./group');
 const { isExhausted, chooseAutoCandidate } = require('./lib/quota');
 const { ChatHistoryStore } = require('./lib/chatHistory');
+const { CanvasStore } = require('./lib/canvas');
 const { MEDIA_SCHEME, registerMediaProtocol } = require('./lib/mediaProtocol');
 const { syncMediaSkillPack } = require('./lib/skills');
 
@@ -70,6 +71,7 @@ if (isSmoke) {
 let state = null;
 let store = null;
 let chatHistory = null;
+let canvasStore = null;
 let logger = null;
 let paths = null;
 let windows = null;
@@ -132,6 +134,12 @@ async function start() {
   const defaults = { version: 1, settings: normalizeSettings({}), accounts: [], skills: [] };
   store = new JsonStore(paths.stateFile, { defaults, normalize: normalizeWithSecrets });
   chatHistory = new ChatHistoryStore(path.join(paths.dataDir, 'chat-history.json'));
+  canvasStore = new CanvasStore(path.join(paths.dataDir, 'canvas.json'));
+  try {
+    canvasStore.load();
+  } catch (err) {
+    logger.warn('画布数据恢复', { error: err.message });
+  }
   try {
     state = store.load();
   } catch (err) {
@@ -223,6 +231,7 @@ async function start() {
     updater,
     quota,
     group,
+    canvasStore,
     logger,
     paths,
     dashboard: () => dashboard,
@@ -976,6 +985,68 @@ async function runSmoke() {
     await delay(240);
   } catch (err) {
     result.consoleErrors.push(`muse UI check failed: ${err.message}`);
+  }
+
+  try {
+    await win.webContents.executeJavaScript(`document.getElementById('nav-canvas').click()`, true);
+    await delay(500);
+    result.canvasUi = await win.webContents.executeJavaScript(`(async () => {
+      const pane = document.getElementById('pane-canvas');
+      const empty = document.getElementById('canvas-empty');
+      const base = {
+        open: Boolean(pane && pane.offsetParent),
+        bodyClass: document.body.className,
+        navActive: Boolean(document.getElementById('nav-canvas') && document.getElementById('nav-canvas').classList.contains('active')),
+        hasViewport: Boolean(document.getElementById('canvas-viewport')),
+        hasEdges: Boolean(document.getElementById('canvas-edges')),
+        hasAdd: Boolean(document.getElementById('btn-canvas-add')),
+        hasZoom: Boolean(document.getElementById('btn-canvas-zoom-in') && document.getElementById('btn-canvas-zoom-out')),
+        hasFit: Boolean(document.getElementById('btn-canvas-fit')),
+        hasClear: Boolean(document.getElementById('btn-canvas-clear')),
+        emptyVisible: Boolean(empty && !empty.hidden),
+        sidebarHidden: !document.querySelector('.list-pane') || !document.querySelector('.list-pane').offsetParent,
+      };
+      const first = addCanvasNode({ x: 80, y: 120 });
+      const second = addCanvasNode({ x: 560, y: 120 });
+      const edge = addCanvasEdge(first.id, second.id);
+      const firstEl = document.querySelector('.canvas-node[data-id="' + first.id + '"]');
+      if (firstEl) {
+        const title = firstEl.querySelector('.canvas-node-title');
+        const prompt = firstEl.querySelector('.canvas-node-prompt');
+        if (title) { title.value = '冒烟节点'; title.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (prompt) { prompt.value = '画布冒烟测试'; prompt.dispatchEvent(new Event('input', { bubbles: true })); }
+      }
+      const nodes = document.querySelectorAll('#canvas-nodes .canvas-node').length;
+      const edgeLines = document.querySelectorAll('#canvas-edges .canvas-edge').length;
+      const accountOptions = firstEl ? firstEl.querySelectorAll('.canvas-node-account option').length : 0;
+      const linkedText = second ? (document.querySelector('.canvas-node[data-id="' + second.id + '"] .canvas-node-ref-list') || {}).textContent || '' : '';
+      await persistCanvasNow();
+      const saved = await window.musedeck.getCanvas();
+      const savedNodes = saved && Array.isArray(saved.nodes) ? saved.nodes : [];
+      const savedEdges = saved && Array.isArray(saved.edges) ? saved.edges : [];
+      return {
+        ...base,
+        nodes,
+        edgeLines,
+        accountOptions,
+        edgeConnected: Boolean(edge),
+        emptyAfterAdd: Boolean(empty && !empty.hidden),
+        linkedMissing: linkedText.includes('暂无可用'),
+        savedNodes: savedNodes.length,
+        savedEdges: savedEdges.length,
+        savedTitle: savedNodes[0] ? savedNodes[0].title : '',
+        savedPrompt: savedNodes[0] ? savedNodes[0].prompt : '',
+        savedEdge: savedEdges[0] ? savedEdges[0].from + '->' + savedEdges[0].to : '',
+      };
+    })()`, true);
+    await delay(240);
+    const canvasImage = await win.webContents.capturePage();
+    const canvasFile = path.join(outDir, 'smoke-canvas.png');
+    fs.writeFileSync(canvasFile, canvasImage.toPNG());
+    result.canvasScreenshot = canvasFile;
+    await delay(240);
+  } catch (err) {
+    result.consoleErrors.push(`canvas UI check failed: ${err.message}`);
   }
 
   try {

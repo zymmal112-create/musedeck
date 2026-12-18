@@ -44,6 +44,7 @@ try {
   Module._load = originalLoad;
 }
 const { normalizeState } = require('../src/main/lib/validation');
+const { CanvasStore, emptyCanvas } = require('../src/main/lib/canvas');
 const { IPC_CONTRACTS, validateIpcArgs } = require('../src/main/lib/ipcContract');
 
 const TRUSTED_EVENT = { senderFrame: { url: 'file:///C:/MuseDeck/src/renderer/index.html' } };
@@ -862,6 +863,133 @@ test('muse:stop 转发到 group.stop 并返回是否点到停止按钮', async (
   const ghost = await invoke('muse:stop', 'ghost');
   assert.equal(ghost.ok, false);
   assert.match(ghost.error, /账号不存在/);
+});
+
+test('canvas:get/canvas:save 通过 CanvasStore 校验并落盘画布数据', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-canvas-ipc-'));
+  try {
+    const store = new CanvasStore(path.join(dir, 'canvas.json'));
+    const state = normalizeState({});
+    const noStore = createHarness(state);
+    const fallback = await noStore.invoke('canvas:get');
+    assert.equal(fallback.ok, true);
+    assert.deepEqual(fallback.data, emptyCanvas());
+    const unsaved = await noStore.invoke('canvas:save', { nodes: [] });
+    assert.equal(unsaved.ok, false);
+    assert.match(unsaved.error, /画布存储未就绪/);
+
+    const { invoke } = createHarness(state, { ctx: { canvasStore: store } });
+    const initial = await invoke('canvas:get');
+    assert.equal(initial.ok, true);
+    assert.deepEqual(initial.data, emptyCanvas());
+
+    const saved = await invoke('canvas:save', {
+      viewport: { x: 40, y: -25, scale: 9 },
+      nodes: [
+        {
+          id: 'node-a',
+          title: '主视觉',
+          x: 100,
+          y: 80,
+          prompt: '生成海报',
+          accountId: 'acct-a',
+          references: [{ path: 'musedeck-media://media/ref.png', name: 'ref.png' }],
+          status: 'done',
+          text: '完成',
+          media: [{ kind: 'image', src: 'musedeck-media://media/out.png' }],
+        },
+        { id: 'node-b', x: 520, y: 80 },
+      ],
+      edges: [
+        { id: 'edge-1', from: 'node-a', to: 'node-b' },
+        { id: 'edge-2', from: 'node-a', to: 'ghost' },
+      ],
+    });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.deepEqual(saved.data.viewport, { x: 40, y: -25, scale: 2.5 });
+    assert.equal(saved.data.nodes.length, 2);
+    assert.equal(saved.data.edges.length, 1);
+    assert.equal(saved.data.edges[0].from, 'node-a');
+
+    const reloaded = await invoke('canvas:get');
+    assert.equal(reloaded.ok, true);
+    assert.deepEqual(reloaded.data, saved.data);
+
+    const invalid = await invoke('canvas:save', 'not-an-object');
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.error, /object/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('muse:generate 把画布本地媒体 URL 解析为磁盘路径并校验失效引用', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'musedeck-muse-media-'));
+  const mediaDir = path.join(dir, 'media');
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const image = path.join(mediaDir, 'poster.png');
+  const video = path.join(mediaDir, 'clip.mp4');
+  fs.writeFileSync(image, Buffer.from([1, 2, 3, 4]));
+  fs.writeFileSync(video, Buffer.from([5, 6, 7]));
+  const state = normalizeState({ accounts: [{ id: 'acct-muse', name: 'aa' }] });
+  const calls = [];
+  const { invoke } = createHarness(state, {
+    ctx: {
+      paths: { dataDir: dir, mediaDir },
+      group: {
+        turn: async (payload) => {
+          calls.push(payload);
+          return { ok: true, text: '已参考', media: [] };
+        },
+      },
+    },
+  });
+  try {
+    const result = await invoke('muse:generate', {
+      id: 'acct-muse',
+      prompt: '参考这两个素材生成新画面',
+      references: [
+        'musedeck-media://media/poster.png',
+        'musedeck-media://media/clip.mp4',
+        image,
+        'musedeck-media://media/poster.png',
+      ],
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].attachments, [image, video]);
+    assert.deepEqual(result.data.references.map((ref) => [ref.path, ref.kind, ref.size]), [
+      [image, 'image', 4],
+      [video, 'video', 3],
+    ]);
+
+    const invalid = await invoke('muse:generate', {
+      id: 'acct-muse',
+      prompt: '生成',
+      references: ['musedeck-media://media/%2e%2e%2fsecret.png'],
+    });
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.error, /参考素材链接无效或已失效/);
+
+    const missing = await invoke('muse:generate', {
+      id: 'acct-muse',
+      prompt: '生成',
+      references: ['musedeck-media://media/ghost.png'],
+    });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /参考素材不存在或已失效/);
+
+    const tooMany = await invoke('muse:generate', {
+      id: 'acct-muse',
+      prompt: '生成',
+      references: Array.from({ length: 9 }, () => 'musedeck-media://media/poster.png'),
+    });
+    assert.equal(tooMany.ok, false);
+    assert.match(tooMany.error, /最多 8 个/);
+    assert.equal(calls.length, 1, '校验失败不应调用 group.turn');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('所有 IPC 通道都有参数契约，且契约拒绝缺失、多余与错误类型参数', () => {

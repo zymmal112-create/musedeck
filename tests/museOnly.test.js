@@ -13,6 +13,8 @@ test('Muse-only 默认链路：启动不再自动拉起 Toonflow，聊天不再�
   assert.equal(/ipcApi\.toonflowAutoStart\s*\(/.test(main), false, '启动时不应调用 toonflowAutoStart');
   assert.ok(main.includes("getElementById('nav-muse').click()"), '冒烟测试应点击 Muse 创作页');
   assert.ok(main.includes('result.museUi'), '冒烟测试应记录 Muse 创作页检查结果');
+  assert.ok(main.includes('result.canvasUi'), '冒烟测试应记录无限画布检查结果');
+  assert.ok(main.includes("getElementById('nav-canvas').click()"), '冒烟测试应点击无限画布页');
   assert.equal(main.includes("getElementById('nav-toonflow').click()"), false);
 
   const app = read('src/renderer/app.js');
@@ -43,4 +45,24 @@ test('Muse 创作页替换 Toonflow 入口并保留提示词、参考素材与�
   assert.ok(preload.includes("call('muse:pick-references')"));
   assert.ok(preload.includes("call('muse:generate', payload)"));
   assert.ok(preload.includes("call('muse:stop', id)"));
+});
+
+test('无限画布只调用已登录的 Muse 生成通道，不依赖 Toonflow', () => {
+  const app = read('src/renderer/app.js');
+  const start = app.indexOf('async function runCanvasNode(');
+  const end = app.indexOf('/* ---------------- events ---------------- */', start);
+  assert.ok(start > 0 && end > start, '应能找到 runCanvasNode 函数');
+  const runCanvasSource = app.slice(start, end);
+  assert.ok(runCanvasSource.includes('api.museGenerate('), '画布节点必须走 muse:generate');
+  assert.ok(runCanvasSource.includes('api.museStop('), '画布节点应支持停止生成');
+  assert.equal(/toonflow/i.test(runCanvasSource), false, '画布节点生成不应调用 Toonflow');
+  assert.equal(app.includes('toonflowTools'), false);
+
+  const preload = read('src/main/preload.js');
+  assert.ok(preload.includes("call('canvas:get')"));
+  assert.ok(preload.includes("call('canvas:save', payload)"));
+  const ipc = read('src/main/ipc.js');
+  assert.ok(ipc.includes("handle('canvas:get'"));
+  assert.ok(ipc.includes("handle('canvas:save'"));
+  assert.ok(ipc.includes('resolveMuseReferencePath'), '画布媒体 URL 必须在主进程解析为本地文件后再校验');
 });

@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('musedeck', {
   pickMuseReferences: () => call('muse:pick-references'),
   museGenerate: (payload) => call('muse:generate', payload),
   museStop: (id) => call('muse:stop', id),
+  getCanvas: () => call('canvas:get'),
+  saveCanvas: (payload) => call('canvas:save', payload),
   listAgentModels: (payload) => call('agent:models', payload),
   createAgent: (payload) => call('agent:create', payload),
   updateAgent: (id, payload) => call('agent:update', id, payload),

@@ -31,6 +31,7 @@ const {
   MAX_MEMBERS,
 } = require('./lib/chatroom');
 const { resolveMediaFile } = require('./lib/mediaProtocol');
+const { emptyCanvas } = require('./lib/canvas');
 const { executeAgentTurn } = require('./lib/agentProvider');
 const { suggestionFromGeo } = require('./lib/fingerprint');
 const { buildPoolProxy, pickState, pickCity, poolAppliesTo, timezoneForState, geoForCity, poolLocale } = require('./lib/proxypool');
@@ -761,6 +762,18 @@ function registerIpc(ctx) {
     return { path: raw, name: path.basename(raw), size: stat.size, kind };
   }
 
+  // Canvas edges reference Muse output through its local custom-scheme URL.
+  // Resolve those back to the media file on disk before attaching, so the
+  // same validation (type, size, existence) applies to manual and linked refs.
+  function resolveMuseReferencePath(item) {
+    const raw = String(item || '').trim();
+    if (!/^musedeck-media:\/\//i.test(raw)) return raw;
+    const resolved = resolveMediaFile(ctx.paths && ctx.paths.mediaDir, raw);
+    if (!resolved) throw new Error('参考素材链接无效或已失效');
+    if (!fs.existsSync(resolved.filePath)) throw new Error('参考素材不存在或已失效（画布媒体文件未找到）');
+    return resolved.filePath;
+  }
+
   function normalizeMuseReferences(input) {
     if (input === undefined || input === null) return [];
     if (!Array.isArray(input)) throw new Error('参考素材列表格式无效');
@@ -769,7 +782,7 @@ function registerIpc(ctx) {
     const list = [];
     for (const item of input) {
       if (typeof item !== 'string') throw new Error('参考素材路径格式无效');
-      const ref = describeMuseReference(item);
+      const ref = describeMuseReference(resolveMuseReferencePath(item));
       const key = ref.path.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -821,6 +834,17 @@ function registerIpc(ctx) {
     if (typeof ctx.group.stop !== 'function') return { stopped: false, reason: 'unsupported' };
     const result = await ctx.group.stop(account.id);
     return { stopped: Boolean(result && result.ok), reason: (result && result.reason) || '' };
+  });
+
+  // ---- 无限画布：节点/连线/视口由主进程校验并落盘到 canvas.json ----
+  handle('canvas:get', () => {
+    if (!ctx.canvasStore) return emptyCanvas();
+    return ctx.canvasStore.load();
+  });
+
+  handle('canvas:save', (payload) => {
+    if (!ctx.canvasStore) throw new Error('画布存储未就绪');
+    return ctx.canvasStore.save(payload);
   });
 
   handle('agent:models', async (payload) => {

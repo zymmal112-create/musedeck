@@ -51,6 +51,8 @@ const IPC_CONTRACTS = Object.freeze({
   'muse:pick-references': [],
   'muse:generate': [OBJECT],
   'muse:stop': [STRING],
+  'canvas:get': [],
+  'canvas:save': [OBJECT],
   'agent:models': [OBJECT],
   'agent:create': [OBJECT],
   'agent:update': [STRING, OBJECT],

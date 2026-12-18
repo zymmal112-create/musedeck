@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' musedeck-media:; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: musedeck-media: https:; media-src 'self' musedeck-media: https: blob:; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MuseDeck</title>
   <link rel="stylesheet" href="styles.css">
@@ -40,6 +40,7 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 6.4"/><path d="M20 4v7h-7"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
     <symbol id="i-forward" viewBox="0 0 24 24"><path d="m4 12 16-7-7 16-2-7z"/></symbol>
+    <symbol id="i-canvas" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h3a2 2 0 0 1 2 2v5"/></symbol>
   </svg>
 
   <div class="window-titlebar">
@@ -71,6 +72,9 @@
       </button>
       <button type="button" class="rail-btn" id="nav-muse" title="Muse 创作">
         <svg class="icon"><use href="#i-focus"/></svg>
+      </button>
+      <button type="button" class="rail-btn" id="nav-canvas" title="无限画布">
+        <svg class="icon"><use href="#i-canvas"/></svg>
       </button>
       <button type="button" class="rail-btn" id="nav-skills" title="技能库">
         <svg class="icon"><use href="#i-spark"/></svg>
@@ -309,6 +313,45 @@
             </div>
             <div class="muse-result-body" id="muse-result-body">
               <p class="hint" id="muse-result-empty">还没有生成结果。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="pane-canvas" class="pane-view" hidden>
+        <div class="canvas-page">
+          <div class="canvas-toolbar">
+            <div class="canvas-toolbar-left">
+              <h3>无限画布</h3>
+              <span class="canvas-hint">节点直接调用已登录的 Muse 账号生成，只消耗 Muse 额度；把上游节点连到下游即可作为参考素材。</span>
+            </div>
+            <div class="canvas-toolbar-actions">
+              <button type="button" class="btn small primary" id="btn-canvas-add">
+                <svg class="icon"><use href="#i-plus"/></svg>新建节点
+              </button>
+              <div class="canvas-zoom" role="group" aria-label="缩放画布">
+                <button type="button" class="btn small ghost" id="btn-canvas-zoom-out" title="缩小" aria-label="缩小">−</button>
+                <span class="canvas-zoom-label" id="canvas-zoom-label">100%</span>
+                <button type="button" class="btn small ghost" id="btn-canvas-zoom-in" title="放大" aria-label="放大">+</button>
+              </div>
+              <button type="button" class="btn small ghost" id="btn-canvas-fit">适应画布</button>
+              <button type="button" class="btn small danger ghost" id="btn-canvas-clear">清空</button>
+            </div>
+          </div>
+          <div class="canvas-viewport" id="canvas-viewport" tabindex="0" aria-label="无限画布">
+            <svg class="canvas-edges" id="canvas-edges" aria-hidden="true"></svg>
+            <div class="canvas-nodes" id="canvas-nodes"></div>
+            <div class="canvas-overlay" id="canvas-overlay">
+              <svg class="canvas-edges-temp" id="canvas-edges-temp" aria-hidden="true"><path id="canvas-temp-path" class="canvas-edge-temp" d=""/></svg>
+              <div class="canvas-edge-tools" id="canvas-edge-tools"></div>
+            </div>
+            <div class="canvas-empty" id="canvas-empty" hidden>
+              <div class="canvas-empty-icon"><svg class="icon"><use href="#i-canvas"/></svg></div>
+              <strong>画布还是空的</strong>
+              <p>点击「新建节点」输入提示词开始生成；把节点右侧的圆点拖到另一个节点，就能把生成的图片 / 视频作为参考素材继续创作。</p>
+              <button type="button" class="btn primary" id="btn-canvas-empty-add">
+                <svg class="icon"><use href="#i-plus"/></svg>新建第一个节点
+              </button>
             </div>
           </div>
         </div>
@@ -887,6 +930,7 @@
 
   <script src="chat-history-sync.js"></script>
   <script src="pipeline-policy.js"></script>
+  <script src="canvas-lib.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
